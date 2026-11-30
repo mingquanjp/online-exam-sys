@@ -111,7 +111,10 @@ export function withTransaction<T>(
     result = work(db);
     if (typeof result?.ok !== 'boolean') throw new TypeError('Expected a synchronous transaction result');
   } catch (error) {
-    return rollbackOrStop(db, databaseError(diagnostic('WORK', error)));
+    const failure = databaseError(diagnostic('WORK', error));
+    // Wrapper chưa COMMIT. Nếu SQLite đã kết thúc transaction, dữ liệu đã rollback.
+    if (db.isOpen && !db.isTransaction) return failure;
+    return rollbackOrStop(db, failure);
   }
 
   if (!result.ok) return rollbackOrStop(db, result);

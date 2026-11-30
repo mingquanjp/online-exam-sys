@@ -192,6 +192,41 @@ test('writer khác giữ khóa thì trả BUSY trước khi gọi hàm nghiệp 
   assert.equal(called, false);
 });
 
+test('SQLITE_FULL tự rollback trong WORK thì trả DATABASE_ERROR/NONE', (t) => {
+  const path = databasePath(t);
+  {
+    using db = openDatabase(path);
+    const { page_count: pageCount } = db.prepare('PRAGMA page_count').get();
+    db.exec(`PRAGMA max_page_count = ${pageCount}`);
+
+    const result = withTransaction(db, (tx) => {
+      createUser(tx);
+      const insert = tx.prepare('INSERT INTO topics (name, name_key, created_at, updated_at) VALUES (?, ?, 1, 1)');
+      try {
+        // Tăng số hàng trong transaction tới khi SQLite cần cấp thêm page.
+        for (let i = 0; i < 1024; i++) {
+          const name = `${i}-${'x'.repeat(90)}`;
+          insert.run(name, name);
+        }
+      } catch (error) {
+        assert.equal(error.errcode, 13);
+        assert.equal(tx.isOpen, true);
+        assert.equal(tx.isTransaction, false);
+        throw error;
+      }
+      assert.fail('Expected SQLITE_FULL');
+    });
+
+    assert.deepEqual(result, {
+      ok: false, error: { code: 'DATABASE_ERROR', effect: 'NONE' },
+      diagnostics: [{ step: 'WORK', sqliteCode: 13 }],
+    });
+  }
+  using reopened = openDatabase(path);
+  assert.equal(new UsersRepository(reopened).findByUsername('tester'), null);
+  assert.equal(reopened.prepare('SELECT count(*) AS count FROM topics').get().count, 0);
+});
+
 test('COMMIT mất kết quả thì ngừng dùng kết nối và đọc lại sau khi mở DB', (t) => {
   const path = databasePath(t);
   using db = openDatabase(path);
