@@ -1,0 +1,296 @@
+[
+  {
+    "name": "request-read",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":{}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "request-write",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"answer.save\",\"operation_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"body\":{}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "write-missing-operation",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"answer.save\",\"operation_id\":null,\"body\":{}}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "read-extra-operation",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"body\":{}}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "request-body-owner-validates",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":null}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "request-unknown-net",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"unknown.type\",\"operation_id\":null,\"body\":{}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "request-unknown-ipc",
+    "channel": "IPC",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"unknown.type\",\"operation_id\":null,\"body\":{}}",
+    "expected_status": "INVALID_ARGUMENT"
+  },
+  {
+    "name": "local-ipc",
+    "channel": "IPC",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"local.connect\",\"operation_id\":null,\"body\":{}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "resume-not-exposed-ipc",
+    "channel": "IPC",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"auth.resume\",\"operation_id\":null,\"body\":{}}",
+    "expected_status": "INVALID_ARGUMENT"
+  },
+  {
+    "name": "request-invalid-id",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"request_id\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"type\":\"room.list\",\"operation_id\":null,\"body\":{}}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "request-version",
+    "channel": "NET",
+    "raw": "{\"v\":2,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":{}}",
+    "expected_status": "UNSUPPORTED_VERSION"
+  },
+  {
+    "name": "envelope-extra-key",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":{},\"extra\":1}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "response-error",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":null,\"ok\":false,\"effect\":\"NONE\",\"replayed\":false,\"error\":{\"code\":\"INVALID_ARGUMENT\",\"message\":\"Dữ liệu sai.\",\"retry_after_ms\":null,\"details\":{}}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "response-success",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":{},\"ok\":true,\"effect\":\"NONE\",\"replayed\":false,\"error\":null}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "response-unknown-net",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"unknown.type\",\"operation_id\":null,\"body\":null,\"ok\":false,\"effect\":\"NONE\",\"replayed\":false,\"error\":{\"code\":\"INVALID_ARGUMENT\",\"message\":\"Dữ liệu sai.\",\"retry_after_ms\":null,\"details\":{}}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "response-unknown-ipc",
+    "channel": "IPC",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"unknown.type\",\"operation_id\":null,\"body\":null,\"ok\":false,\"effect\":\"NONE\",\"replayed\":false,\"error\":{\"code\":\"INVALID_ARGUMENT\",\"message\":\"Dữ liệu sai.\",\"retry_after_ms\":null,\"details\":{}}}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "response-unknown-success",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"unknown.type\",\"operation_id\":null,\"body\":{},\"ok\":true,\"effect\":\"NONE\",\"replayed\":false,\"error\":null}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "response-shape",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":{},\"ok\":false,\"effect\":\"NONE\",\"replayed\":false,\"error\":{\"code\":\"INVALID_ARGUMENT\",\"message\":\"Dữ liệu sai.\",\"retry_after_ms\":null,\"details\":{}}}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "response-local-NET",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":null,\"ok\":false,\"effect\":\"NONE\",\"replayed\":false,\"error\":{\"code\":\"LOCAL_TIMEOUT\",\"message\":\"Dữ liệu sai.\",\"retry_after_ms\":null,\"details\":{}}}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "response-local-IPC",
+    "channel": "IPC",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":null,\"ok\":false,\"effect\":\"NONE\",\"replayed\":false,\"error\":{\"code\":\"LOCAL_TIMEOUT\",\"message\":\"Dữ liệu sai.\",\"retry_after_ms\":null,\"details\":{}}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "event-net",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"event\",\"type\":\"room.changed\",\"event_seq\":\"0\",\"body\":{}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "event-ipc",
+    "channel": "IPC",
+    "raw": "{\"v\":1,\"kind\":\"event\",\"type\":\"local.ready\",\"event_seq\":\"0\",\"body\":{}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "event-local-not-net",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"event\",\"type\":\"local.ready\",\"event_seq\":\"0\",\"body\":{}}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "event-leading-zero",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"event\",\"type\":\"room.changed\",\"event_seq\":\"01\",\"body\":{}}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "event-negative",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"event\",\"type\":\"room.changed\",\"event_seq\":\"-1\",\"body\":{}}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "event-sequence-large-string",
+    "channel": "NET",
+    "raw": "{\"v\":1,\"kind\":\"event\",\"type\":\"room.changed\",\"event_seq\":\"9223372036854775808\",\"body\":{}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-init",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"init\",\"server_config_path\":\"/tmp/server.json\"}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-ready",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"ready\",\"server_instance_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"protocol_version\":1,\"bridge_max_payload_bytes\":69632}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-event_credit",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"event_credit\",\"frames\":960,\"bytes\":7864320}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-opened",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"opened\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"peer_ip\":\"::1\"}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-request",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"request\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"payload\":{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":{}}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-closed",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"closed\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"reason\":\"EOF\"}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-binding",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"binding\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"user_id\":null,\"binding_epoch\":null,\"authenticated\":false}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-response",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"response\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"authority_epoch\":null,\"terminal_auth\":false,\"payload\":{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":null,\"ok\":false,\"effect\":\"NONE\",\"replayed\":false,\"error\":{\"code\":\"INVALID_ARGUMENT\",\"message\":\"Dữ liệu sai.\",\"retry_after_ms\":null,\"details\":{}}}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-event",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"event\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"authority_epoch\":\"1\",\"type\":\"room.changed\",\"body\":{}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-close",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"close\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"reason\":\"PROTOCOL_ERROR\"}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-shutdown",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"shutdown\"}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-stopped",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"stopped\"}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-extra",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"shutdown\",\"body\":{}}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "bp-relative-config",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"init\",\"server_config_path\":\"relative.json\"}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "bp-credit-over",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"event_credit\",\"frames\":961,\"bytes\":0}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "bp-numeric-id",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"opened\",\"connection_id\":1,\"generation\":1,\"peer_ip\":\"127.0.0.1\"}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "bp-id-overflow",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"opened\",\"connection_id\":\"9223372036854775808\",\"generation\":1,\"peer_ip\":\"127.0.0.1\"}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "bp-invalid-ip",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"opened\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"peer_ip\":\"localhost\"}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "bp-owned-ping",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"request\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"payload\":{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"sys.ping\",\"operation_id\":null,\"body\":{}}}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "bp-unknown-net-type",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"request\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"payload\":{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"unknown.type\",\"operation_id\":null,\"body\":{}}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-local-error",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"response\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"authority_epoch\":null,\"terminal_auth\":false,\"payload\":{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":null,\"ok\":false,\"effect\":\"NONE\",\"replayed\":false,\"error\":{\"code\":\"LOCAL_TIMEOUT\",\"message\":\"Dữ liệu sai.\",\"retry_after_ms\":null,\"details\":{}}}}",
+    "expected_status": "ENVELOPE"
+  },
+  {
+    "name": "bp-net-depth-16",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"request\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"payload\":{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{}}}}}}}}}}}}}}}}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "bp-net-depth-17",
+    "channel": "BP",
+    "raw": "{\"bridge_v\":1,\"kind\":\"request\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"payload\":{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{}}}}}}}}}}}}}}}}}}",
+    "expected_status": "DEPTH"
+  }
+]

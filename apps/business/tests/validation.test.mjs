@@ -189,3 +189,17 @@ test('schema vectors bàn giao C: required/null/default/integer/ID', async () =>
   const { checkSchemaVectors } = await import('../../../tests/fixtures/validation/check-schema-vectors.mjs');
   checkSchemaVectors(decodeObject, schema);
 });
+
+test('envelope vectors chung C/TS của SCRUM-35', () => {
+  const vectors = JSON.parse(readFileSync(new URL('../../../tests/fixtures/validation/envelope-vectors.json', import.meta.url)));
+  for (const vector of vectors) {
+    let status = 'OK';
+    try { decodeEnvelope(Buffer.from(vector.raw), vector.channel); }
+    catch (error) {
+      assert.equal(error instanceof schema.ValidationError, true, vector.name);
+      status = error.layer === 'body' ? 'INVALID_ARGUMENT' :
+        ['UNSUPPORTED_VERSION', 'DEPTH', 'LENGTH'].includes(error.reason) ? error.reason : 'ENVELOPE';
+    }
+    assert.equal(status, vector.expected_status, vector.name);
+  }
+});

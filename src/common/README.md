@@ -67,3 +67,44 @@ Chạy `ctest --preset dev -R transport.rx --output-on-failure` để kiểm RX;
 `npm run check:native` chạy thêm TX và các version smoke test hiện có.
 EOF trong test được mô phỏng bằng `rx_finish`, chưa là kiểm chứng TCP/LAN.
 EOF không được dùng thay việc xử lý LENGTH_ERROR/NO_MEMORY trước đó.
+
+## SCRUM-35 — JSON và envelope
+
+`exam/validation.h` tách hai bước để config và transport cùng tái sử dụng:
+
+1. `json_decode_channel(frame.data, frame.len, VALID_NET/VALID_IPC/VALID_BP, &tree)`:
+   kiểm cap, UTF-8, token/escape/depth trước parse; dùng cJSON length/end-pointer,
+   kiểm root object và duplicate decoded keys ở mọi cấp.
+2. `validate_envelope(tree, channel)`: kiểm exact keys/type/ID và schema envelope
+   đúng kênh, không thực thi command hoặc quyết định quyền/receipt/deadline.
+
+`json_decode` có max byte/depth do boundary nội bộ chọn để config T47 dùng schema
+riêng, không coi file config là NET envelope. Không lấy hai limit này từ peer.
+
+- Parse thành công: caller sở hữu tree, gọi `cJSON_Delete` kể cả envelope sai.
+  Cây giữ bản sao chuỗi riêng; payload RX có thể free sau parse.
+- Parse thất bại: `tree=NULL`, validator đã dọn cây dở. Không gọi handler.
+- `VALID_OK`: envelope hợp lệ; handler vẫn kiểm schema body/quyền.
+- `VALID_BODY`: đủ envelope để trả INVALID_ARGUMENT; không chạy command đó.
+- `VALID_UNSUPPORTED_VERSION`: có thể trả lỗi v1 rồi đóng theo 03 §2.4.
+- Lỗi khác: caller áp chính sách đóng kênh tương ứng. Validator không tự close fd
+  hoặc gửi ACK; reactor/client/BP consumer chịu trách nhiệm các thao tác đó.
+
+Body vẫn được kiểm ở TS/owner handler. C chỉ chặn thêm number không hữu hạn
+trước khi serialize, vì cJSON sẽ đổi Infinity thành null. Chặn này không thay
+validation kiểu/range/default của body. Response/event có dữ liệu này là lỗi
+boundary; request đủ envelope trả lỗi body.
+
+NET type chưa biết được giữ để dispatcher trả lỗi tương quan. IPC request chỉ
+nhận whitelist. LOCAL_* chỉ có trên response IPC, không được nhận từ NET/BP.
+BP giữ max depth 18, payload NET vẫn max 16; payload/body chuyển ra NET phải vừa
+65536 byte. Metadata BP (bỏ payload/body) tối đa 4096 byte. Consumer vẫn kiểm
+byte frame NET cuối sau thêm event_seq.
+
+```sh
+ctest --preset dev -R validation.c --output-on-failure
+./build/dev/bin/exam-validation-test
+```
+
+Các ca RX→validator dùng framer thật; chưa phải server/socket/LAN hoặc nghiệm
+thu tải 50 người. Bằng chứng tại `docs/planning/scrum-35-validation-evidence.md`.
