@@ -11,8 +11,10 @@ Nguồn 03 §3.1/5.1 và PT-24. Không chứa credential/key thật.
 - `check-schema-vectors.mjs`: adapter test Node/main, không phải validator thứ
   hai. C viết adapter tương ứng ở T44; so byte/string ID/giá trị nguyên/default,
   không bắt enum lỗi nội bộ C có cùng giá trị số với TS.
+- `canonical-vectors.json`: vector `answer.save` của 03 §13.5, gồm input đảo key,
+  JSON canonical, độ dài UTF-8 và digest SHA-256. Chạy qua `test:validation` của business.
 
 NET/IPC depth tính root object=1, BP=18 nhưng payload NET có root riêng=1/max16.
 Các ca envelope/BP/IPC source đang được kiểm thêm trong business/desktop tests.
-C chưa chạy những vector này; không ghi PT-24 toàn phần PASS hoặc canonical hash
-đạt từ expected DTO ở đây. Fingerprint thuộc T45.
+Kết quả vector fingerprint chỉ xác minh codec Node. PT-24 còn cần đối chiếu
+validator C với các vector wire và schema.
