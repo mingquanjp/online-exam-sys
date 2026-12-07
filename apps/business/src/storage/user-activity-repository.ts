@@ -44,6 +44,21 @@ export class UserActivityRepository {
   }
 
   /**
+   * @brief Kiểm liên kết/state trước khi thêm reservation mới; không thay authority hoặc kiểm deadline.
+   * @param userId User đã xác thực, cùng transaction tạo membership/bài luyện tập.
+   * @param ref Phòng WAITING có membership hoặc bài PRACTICE OPEN chính chủ.
+   * @returns true khi resource hợp lệ; caller rollback nếu invariant này bị vi phạm.
+   */
+  canReserve(userId: DbId, ref: ActivityRef): boolean {
+    requireTransaction(this.db);
+    const sql = ref.kind === 'ROOM'
+      ? `SELECT 1 FROM rooms JOIN room_members ON room_members.room_id = rooms.id
+         WHERE rooms.id = ? AND room_members.user_id = ? AND rooms.state = 'WAITING'`
+      : `SELECT 1 FROM attempts WHERE id = ? AND user_id = ? AND kind = 'PRACTICE' AND state = 'OPEN'`;
+    return this.db.prepare(sql).get(bindId(ref.id), bindId(userId)) !== undefined;
+  }
+
+  /**
    * @brief Chèn reservation mới, PK chặn người dùng có hoạt động thứ hai; không thay thế hàng cũ.
    * @param userId Người dùng đã được helper nghiệp vụ kiểm điều kiện.
    * @param ref Resource đúng user/state; helper kiểm cap hoặc cùng ref trước khi gọi.

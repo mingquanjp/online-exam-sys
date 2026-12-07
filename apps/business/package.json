@@ -12,7 +12,8 @@
     "check:runtime": "node dist/main.js --version",
     "test:storage": "npm run build && node --test tests/storage.test.mjs tests/database.test.mjs tests/operations.test.mjs",
     "test:validation": "npm run build && node --test tests/validation.test.mjs tests/operation-fingerprint.test.mjs",
-    "test:config": "npm run build && node --test tests/config.test.mjs"
+    "test:config": "npm run build && node --test tests/config.test.mjs",
+    "test:timing": "npm run build && node --test tests/timing-activity.test.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
