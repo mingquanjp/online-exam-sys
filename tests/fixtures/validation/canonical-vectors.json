@@ -1,0 +1,10 @@
+[
+  {
+    "name": "answer.save theo 03 §13.5",
+    "type": "answer.save",
+    "raw": "{\"selected_option\":\"B\",\"position\":1.0,\"expected_revision\":0,\"attempt_id\":\"101\"}",
+    "canonical": "{\"body\":{\"attempt_id\":\"101\",\"expected_revision\":0,\"position\":1,\"selected_option\":\"B\"},\"type\":\"answer.save\"}",
+    "bytes": 107,
+    "sha256": "0b109b3d8bd9258290bcdafceef102af9cb4b9067eca1f7ebd5e1f32ad29ea88"
+  }
+]
