@@ -1,7 +1,10 @@
 # Config vectors — SCRUM-9 / V03 APPROVED
 
 Nguồn: [bảng config](../../../config/README.md#v03--bảng-cấu-hình-đề-xuất-scrum-9).
-**V03 đã được hai thành viên duyệt ngày 26/11/2026; C/TS loader runtime NOT_RUN.**
+**V03 đã duyệt ngày 26/11/2026.** C/TS đã chạy đủ 46 raw fixtures qua guard
+thật, schema/default/path và các kiểm file/cwd thành phần. Xem
+[bằng chứng SCRUM-38](../../../docs/planning/scrum-38-config-evidence.md).
+`COMPONENT_PASS` chỉ là kiểm loader thành phần, chưa nghiệm thu startup tích hợp.
 
 `manifest.json` liệt kê input nguyên văn, loại server/client, absolute config path
 giả định và expected accept/reject. `expected/*.json` là effective config đầy đủ
@@ -17,13 +20,27 @@ chỉ là fixture, không đọc/ghi DB hay kiểm executable thật ở đó.
    path resolve từ config dir, không phụ thuộc cwd.
 3. Rejected phải dừng boundary config; startup không listen. `category` và `field`
    là expected diagnostic ngữ nghĩa, không yêu cầu code lỗi public hay nguyên văn
-   stderr. `alternatives` cho phép một trong các lỗi thật khi input vi phạm nhiều
+   stderr. Lỗi raw JSON/duplicate có `field: null`: runner phải kiểm C trả field
+   rỗng và TS trả null, không coi null là bỏ qua assertion. Guard C/TS không giữ
+   cây lỗi hoặc phản chiếu key input. Thiếu key field trong expectation mới là
+   không ràng buộc field. `alternatives`
+   cho phép một trong các lỗi thật khi input vi phạm nhiều
    điều kiện, không buộc thứ tự validate.
 4. `path_contexts` yêu cầu cùng kết quả khi đổi cwd với cùng absolute config path.
    Filesystem/executable/DB/lock/BP init encoded size cần ca startup riêng của
    T09/T47; các fixtures chỉ kiểm schema/default/path transformation.
 5. Chỉ ghi runtime PASS sau chạy **cả loader thật** ở boundary liên quan. Khi nhóm
    đổi bound/default, sửa contract + expected + fixtures trong cùng thay đổi.
+
+## Điều chỉnh diagnostic trong SCRUM-38
+
+Minh Quân đã xác nhận giữ diagnostic chỉ có category cho lỗi raw JSON để tái sử
+dụng guard hiện có. Vì vậy `client-duplicate-decoded-key` đổi expected field từ
+`"server_port"` thành null; các expected category `json` cũng ghi null tường minh.
+Ca NUL không còn chấp nhận diagnostic string/server_host vì guard chặn trước schema.
+Đây là cập nhật expectation diagnostic so với V03 gốc, không đổi raw input,
+kết quả accept/reject, default/bound hoặc dữ liệu effective config. Lỗi schema
+vẫn kiểm đúng tên field đã lọc. Xác nhận này không thay review chéo của Hoàng Quân.
 
 ## Nội dung
 
