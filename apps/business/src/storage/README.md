@@ -14,6 +14,7 @@ sở hữu `DatabaseSync`, còn repository mượn kết nối trong phạm vi t
 | `rooms-repository.ts` | `configure(id,expectedVersion,name,config)`, `start(id,expectedVersion,startedAt,deadlineAt)`, `cancel(id,cancelledAt,reason)`, `end(id,endedAt) → boolean`. false = không có hàng đúng state/version, domain phải đọc/phân loại theo giao thức. |
 | `room-members-repository.ts` | `add`, `find → MemberRow hoặc null`, `list`, `count`, `remove → boolean` theo đúng cặp room/user. Không có callback tự xóa khi TCP disconnect. |
 | `user-activity-repository.ts` | `find → ActivityRef hoặc null`, `count`, `add`, `release → boolean`. Add không UPSERT/ghi đè; release theo user + kind + resource, không có thì false. |
+| `operations-repository.ts` | `lookup(userId, operationId, canReadReceipt, fingerprint?)` kiểm quyền tài nguyên gốc trước khi trả receipt hoặc so fingerprint. `record` lưu DTO phản hồi đã chọn field cùng transaction. `count` dùng một lần lúc khởi động để khởi tạo bộ đếm admission. |
 | `storage-types.ts` | `DbId=string`, `DbReadContext/Tx=DatabaseSync`, `ActivityRef`, kiểu config/state và `bindId`. `Tx` mượn cùng kết nối khi transaction còn mở. |
 
 Tất cả mutation yêu cầu `db.isTransaction=true`, thiếu thì ném lỗi lập trình trước
@@ -69,6 +70,8 @@ xảy ra lỗi cùng mã SQLite nếu có. Dispatcher dùng phần này cho log 
   kiểm đúng user/state, cùng ref thì no-op, khác ref thì ACTIVE_ACTIVITY, và cap
   50. PK/XOR không tự kiểm được những điều kiện nhiều bảng này.
 
-`npm run test:storage --workspace @exam/business` chạy cả test repository
-SCRUM-10 và test SCRUM-14 trên file SQLite tạm. Việc phát BP ready, nạp config,
-khóa launcher, auth và admin CLI nằm ở các ticket consumer.
+`npm run test:storage --workspace @exam/business` chạy test repository, migration
+và ledger/admission trên file SQLite tạm. Dispatcher gọi `readAdmissionCapacity`
+lúc khởi động và tối đa mỗi 5 giây, dùng `null` khi đo lỗi, rồi truyền mẫu và bộ
+đếm đã cập nhật sau COMMIT vào `rejectsNewOperation`. Resolver quyền thật và nối
+luồng `operation.get` cần phần auth/session của SCRUM-20.
