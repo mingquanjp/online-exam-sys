@@ -16,5 +16,13 @@ Nguồn 03 §3.1/5.1 và PT-24. Không chứa credential/key thật.
 
 NET/IPC depth tính root object=1, BP=18 nhưng payload NET có root riêng=1/max16.
 Các ca envelope/BP/IPC source đang được kiểm thêm trong business/desktop tests.
-Kết quả vector fingerprint chỉ xác minh codec Node. PT-24 còn cần đối chiếu
-validator C với các vector wire và schema.
+C đã chạy 35 wire/12 schema vectors trong SCRUM-35. Thêm
+`envelope-vectors.json`: 49 raw envelopes, channel và expected_status dùng
+chung C/TS. Error boundary có thể có reason chi tiết khác nhau, adapter TS
+quy về ENVELOPE khi không phải body/version/depth/length; không ép enum số C
+trùng enum TS. Xem bằng chứng tại
+[SCRUM-35](../../../docs/planning/scrum-35-validation-evidence.md).
+
+Kết quả vector fingerprint chỉ xác minh codec Node của T45; các vector wire,
+schema và envelope kiểm validator tương ứng. Không ghi PT-24 toàn phần PASS
+chỉ từ các bộ kiểm thành phần này.
