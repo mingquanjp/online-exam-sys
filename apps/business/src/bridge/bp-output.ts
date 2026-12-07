@@ -93,7 +93,10 @@ export class BpOutputQueue {
     return 'accepted';
   }
 
-  /** @brief Dừng output và bỏ các khoản còn giữ khi dispatcher đang dọn BP. */
+  /**
+   * @brief Dừng output và bỏ các khoản còn giữ khi dispatcher đang dọn BP.
+   * @note Khi shutdown bình thường, chỉ gọi sau khi pendingFrames về 0 và trước stdout.end().
+   */
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;

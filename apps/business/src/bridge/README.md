@@ -16,9 +16,9 @@ A quản lý startup/đọc request/control. B quản lý response/event encoder
 
 Khi shutdown bình thường, dispatcher ngừng nhận việc mới, hoàn tất việc đã nhận,
 đóng DB rồi enqueue `stopped`. Chờ `pendingFrames === 0` để cả FIFO và các lần
-ghi đang chờ trong `Writable` hoàn tất trước khi kết thúc stdout hoặc thoát.
-Gọi `stdout.end()` khi FIFO còn frame có thể làm mất `stopped`. `stop()` bỏ
-các frame còn chờ khi dọn kết nối lỗi.
+ghi đang chờ trong `Writable` hoàn tất. Sau đó gọi `queue.stop()` rồi mới gọi
+`stdout.end()` hoặc thoát. Bước `stop()` đánh dấu queue đã dừng để sự kiện `close`
+sau đó không gọi `onFailure`. Khi pipe lỗi, `stop()` bỏ các frame còn chờ.
 
 Kiểm thử encoder và backpressure bằng Node `Writable` trên WSL:
 

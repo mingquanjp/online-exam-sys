@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { Writable } from 'node:stream';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
@@ -120,6 +121,38 @@ test('write(true) vẫn giữ khoản control cho tới write callback', async (
   assert.equal(queue.pendingFrames, 0);
   queue.stop();
   stream.destroy();
+});
+
+test('shutdown sạch gửi hết stopped rồi đóng stdout mà không báo lỗi', async () => {
+  const { queue, stream, writes, callbacks, failures } = slowOutput();
+  const stopped = { bridge_v: 1, kind: 'stopped' };
+  assert.equal(queue.enqueue(encodeBpOutput(stopped)), 'accepted');
+  assert.equal(queue.pendingFrames, 1);
+  callbacks.shift()();
+  await setImmediate();
+  assert.equal(queue.pendingFrames, 0);
+
+  const closed = once(stream, 'close');
+  queue.stop();
+  stream.end();
+  await closed;
+  assert.deepEqual(writes.map(decodeFrame), [stopped]);
+  assert.deepEqual(failures, []);
+});
+
+test('pipe đóng bất ngờ khi còn frame vẫn báo lỗi và dọn queue', async () => {
+  const { queue, stream, failures } = slowOutput();
+  const frame = encodeBpOutput(binding);
+  assert.equal(queue.enqueue(frame), 'accepted');
+  assert.equal(queue.pendingFrames, 1);
+
+  const closed = once(stream, 'close');
+  stream.destroy();
+  await closed;
+  assert.equal(failures.length, 1);
+  assert.match(failures[0].message, /BP stdout closed/);
+  assert.equal(queue.pendingFrames, 0);
+  assert.equal(queue.enqueue(frame), 'closed');
 });
 
 test('control đầy hoặc pipe lỗi gọi fail-stop một lần và bỏ khoản đang giữ', async () => {
