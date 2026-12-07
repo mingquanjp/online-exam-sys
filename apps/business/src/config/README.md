@@ -1,5 +1,28 @@
-# config
+# Cấu hình nghiệp vụ — SCRUM-38
 
-A viết loader TypeScript cho cấu hình nghiệp vụ và readiness. Hai bên C/TS cùng dùng hợp đồng config/README.md và bộ input đối chiếu.
+`config.ts` dùng lại strict JSON guard/schema SCRUM-12 và API `node:fs`,
+`node:path`, `node:net`. Contract/default/bound nằm tại
+[config/README.md](../../../../config/README.md); không có profile mới.
 
-Thư mục đã chuẩn bị cho bước triển khai.
+- `loadServerConfig(path)`: đọc đúng một file, resolve tên file tương đối từ cwd
+  tại lần gọi; lỗi không fallback. Path bên trong file tính từ config dir.
+- `parseServerConfig(rawBytes, absoluteConfigPath)`: kiểm raw JSON và trả đủ 20
+  trường server; không mở DB, lock, spawn hay listen.
+- `parseClientConfig(rawBytes)`: cùng schema client để đối chiếu fixtures C/TS;
+  Node business không sử dụng client config trong production.
+- `ConfigError`: category + field đã lọc, không giữ giá trị config. Lỗi raw JSON
+  (kể cả duplicate) chỉ nêu category, `field=null`, không suy field từ cây lỗi. Unknown key
+  chỉ nêu identifier ASCII <=64 byte.
+  Caller không log raw payload khi lỗi.
+
+Default chỉ khi thiếu key, không che null/sai kiểu. Các consumer nhận effective
+config đã kiểm; không đọc file hoặc áp default lại trong từng handler.
+
+```sh
+npm run test:config --workspace @exam/business
+```
+
+Test đọc nguyên raw fixtures, so effective config và diagnostics, kiểm đọc file
+thật/đổi cwd bằng subprocess. Giới hạn wire NET/IPC/BP không thay đổi; decoder
+JSON dùng chung được tách ra để config local không bị áp nhầm cap frame NET.
+Chưa tích hợp BP init/readiness, launcher hay DB: thuộc T09/T48.

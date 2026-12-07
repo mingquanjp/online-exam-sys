@@ -11,8 +11,7 @@ export function channelLimits(channel: WireChannel): { bytes: number; depth: num
 /** @brief Quét guard JSON trước parse để không mất duplicate decoded keys; không tạo cây dữ liệu.
  * @note JSON.parse vẫn chịu trách nhiệm tạo object. Mọi lỗi đều bỏ nội dung input.
  */
-export function decodeObject(bytes: Uint8Array, channel: WireChannel): JsonObject {
-  const limits = channelLimits(channel);
+export function decodeJsonObject(bytes: Uint8Array, limits: { bytes: number; depth: number }): JsonObject {
   const fail = (reason: string): never => { throw new ValidationError('boundary', reason); };
   if (bytes.byteLength < 2 || bytes.byteLength > limits.bytes) fail('LENGTH');
   let source: string;
@@ -95,4 +94,9 @@ export function checkDepth(value: unknown, max: number, depth = 0): void {
   const next = depth + 1;
   if (next > max) throw new ValidationError('boundary', 'DEPTH');
   for (const child of Object.values(value)) checkDepth(child, max, next);
+}
+
+/** @brief Boundary wire giữ nguyên cap theo kênh; caller không override bằng config. */
+export function decodeObject(bytes: Uint8Array, channel: WireChannel): JsonObject {
+  return decodeJsonObject(bytes, channelLimits(channel));
 }

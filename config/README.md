@@ -171,13 +171,44 @@ Các quy tắc dưới đây đã được duyệt cùng bảng V03 ngày 26/11/
 [Fixture manifest và input nguyên văn](../tests/fixtures/config/README.md)
 ghi accepted/rejected cùng expected effective config. Các rejection categories
 `missing/type/bound/relation/unknown/duplicate/json/string` chỉ là nhãn fixture,
-không thêm mã NET. Startup report tên field + lý do đã lọc, exit khác 0;
+không thêm mã NET. Startup report lý do và field đã lọc khi xác định được;
+lỗi đọc/raw JSON chỉ report category. Startup lỗi trả exit khác 0;
 config sai không mở cổng. Chưa cố định câu chữ stderr hay thứ tự lỗi đầu tiên.
 
 Trạng thái: **V03 APPROVED ngày 26/11/2026**, hai thành viên đồng ý theo xác nhận
 trên. Gate quyết định V03 cho T47 đã được đáp ứng; không đồng nghĩa provider hoặc
 consumer đã Done. Nếu đổi profile/bound/quy tắc, nhóm review lại và đồng bộ
-contract + fixtures. C/TS loader và kiểm startup/runtime vẫn NOT_RUN.
+contract + fixtures. Loader file C/TS đã qua kiểm thành phần tại
+[bằng chứng SCRUM-38](../docs/planning/scrum-38-config-evidence.md), dùng guard
+SCRUM-35/SCRUM-12 và cùng 46 vectors. Startup/BP/runtime tích hợp vẫn NOT_RUN.
+
+### API loader SCRUM-38
+
+- C: `config_server_load(path, &config, &error)` và `config_client_load(...)`
+  trong `exam/config.h`. Loader đọc đúng file, dùng `json_decode` SCRUM-35 rồi
+  schema V03; không gọi validator NET/BP envelope. `config_server_parse` và
+  `config_client_parse` nhận raw bytes cho consumer/test cần cùng boundary.
+- TypeScript: `loadServerConfig(path)` trong `apps/business/src/config/config.ts`;
+  dùng lại strict guard và schema SCRUM-12. `parseServerConfig` nhận raw bytes
+  cùng absolute config path; `parseClientConfig` dùng đối chiếu vectors.
+- Tên file tương đối được chọn từ cwd tại lần gọi; path DB/log/entry bên trong
+  file luôn resolve từ thư mục config. Launcher cần giữ absolute config path
+  đã chọn và truyền cùng path đó cho Node, không chọn lại theo cwd khác.
+- C chỉ bàn giao struct khi trả true; caller sở hữu struct/error. Loader đóng
+  file, giải phóng raw buffer và cây cJSON. `ConfigError.field` là mảng bản sao,
+  rỗng khi không xác định field. TS trả object hoặc ném `ConfigError`.
+- Lỗi schema nêu field đã lọc. Lỗi đọc/guard chỉ nêu category, không trích field
+  từ JSON lỗi. TS biểu diễn field không có bằng null, C dùng chuỗi rỗng; fixture
+  ghi `field: null` và cả hai runner kiểm đúng trạng thái này.
+- Điều chỉnh diagnostic so với vectors V03 gốc: ca khóa trùng trước đây yêu cầu
+  `field: "server_port"`, nay yêu cầu `category: "duplicate", field: null`.
+  Đây là thay đổi expectation diagnostic, không phải giữ nguyên mọi acceptance.
+  Raw input, kết quả accept/reject, required/default/bound và profile giữ nguyên.
+  Minh Quân xác nhận hướng này trong SCRUM-38; không suy Hoàng Quân đã review
+  hoặc đồng ý thay đổi từ xác nhận đó. Xem [sổ quyết định](../docs/research/review-decisions.md#diagnostic-raw-json--scrum-38).
+  Dùng nguyên guard SCRUM-35/SCRUM-12, không parse lại JSON lỗi chỉ để tìm field.
+- Đây là API thư viện. Binary foundation vẫn chưa có CLI `--config`; nối lỗi
+  config vào startup trước ready/listen thuộc launcher/dispatcher T09/T48.
 
 ## Khởi tạo admin offline
 

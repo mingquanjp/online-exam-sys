@@ -17,7 +17,7 @@ target_compile_definitions(exam_build_options INTERFACE _POSIX_C_SOURCE=200809L)
 target_compile_options(exam_build_options INTERFACE
     $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic;-Werror>)
 
-add_library(exam_common STATIC src/common/build_info.c src/common/tx.c src/common/rx.c src/common/validation.c src/common/envelope.c)
+add_library(exam_common STATIC src/common/build_info.c src/common/tx.c src/common/rx.c src/common/validation.c src/common/envelope.c src/common/config.c)
 target_include_directories(exam_common PUBLIC src/common/include)
 target_link_libraries(exam_common PUBLIC exam_build_options exam_cjson)
 target_compile_definitions(exam_common PRIVATE EXAM_VERSION="${PROJECT_VERSION}")
@@ -30,6 +30,11 @@ target_link_libraries(exam-server PRIVATE exam_common sodium::sodium)
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(exam-config-test tests/config_test.c)
+    target_link_libraries(exam-config-test PRIVATE exam_common)
+    add_test(NAME config.loader COMMAND exam-config-test)
+    set_tests_properties(config.loader PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 10)
+
     add_executable(exam-validation-test tests/validation_test.c)
     target_link_libraries(exam-validation-test PRIVATE exam_common)
     add_test(NAME validation.c COMMAND exam-validation-test)

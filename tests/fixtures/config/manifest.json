@@ -1,6 +1,6 @@
 {
   "contract": "SCRUM-9/V03-APPROVED",
-  "runtime_status": "NOT_RUN",
+  "runtime_status": "COMPONENT_PASS",
   "cases": [
     {
       "id": "server-full",
@@ -437,7 +437,7 @@
       "expected": {
         "accept": false,
         "category": "duplicate",
-        "field": "server_port"
+        "field": null
       }
     },
     {
@@ -447,7 +447,8 @@
       "config_path": "/workspace/online-exam-sys/config/client.local.json",
       "expected": {
         "accept": false,
-        "category": "json"
+        "category": "json",
+        "field": null
       }
     },
     {
@@ -457,7 +458,8 @@
       "config_path": "/workspace/online-exam-sys/config/client.local.json",
       "expected": {
         "accept": false,
-        "category": "json"
+        "category": "json",
+        "field": null
       }
     },
     {
@@ -468,12 +470,7 @@
       "expected": {
         "accept": false,
         "category": "json",
-        "alternatives": [
-          {
-            "category": "string",
-            "field": "server_host"
-          }
-        ]
+        "field": null
       }
     },
     {
@@ -483,7 +480,8 @@
       "config_path": "/workspace/online-exam-sys/config/client.local.json",
       "expected": {
         "accept": false,
-        "category": "json"
+        "category": "json",
+        "field": null
       }
     },
     {

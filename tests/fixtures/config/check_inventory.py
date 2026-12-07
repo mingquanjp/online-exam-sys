@@ -11,7 +11,7 @@ def main():
     root = fixture_dir.parents[2]
     manifest = json.loads((fixture_dir / "manifest.json").read_text())
     assert manifest["contract"] == "SCRUM-9/V03-APPROVED"
-    assert manifest["runtime_status"] == "NOT_RUN"
+    assert manifest["runtime_status"] in ("NOT_RUN", "PARTIAL", "COMPONENT_PASS")
     samples = {
         kind: json.loads((root / f"config/{kind}.example.json").read_text())
         for kind in ("server", "client")
@@ -40,6 +40,8 @@ def main():
         assert posixpath.isabs(case["config_path"])
         if not case["expected"]["accept"]:
             assert case["expected"]["category"]
+            if case["expected"]["category"] in ("json", "duplicate"):
+                assert "field" in case["expected"] and case["expected"]["field"] is None
             assert "effective_config" not in case
             # Rejected input stays raw: do not implement/pretend to run validation.
             continue
@@ -66,7 +68,7 @@ def main():
         assert context["expected_same_effective_config"] is True
     field_count = sum(len(sample) for sample in samples.values())
     print(f"STATIC PASS: {field_count} config fields; {len(ids)} inputs; {accepted} default/path expectations")
-    print("C/TS loader, rejection behavior, cwd runtime, socket/DB/BP: NOT_RUN")
+    print("STATIC ONLY: runtime status/evidence xem manifest và scrum-38-config-evidence.md; không kiểm loader/socket/DB/BP.")
 
 
 if __name__ == "__main__":

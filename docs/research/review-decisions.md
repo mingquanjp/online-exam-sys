@@ -11,6 +11,20 @@ Gate quyết định V03 trước loader đã đáp ứng; C10/M01, wire, phân 
 không dùng xác nhận này làm bằng chứng PR đã approve/merge hoặc ticket Done.
 Các đoạn nghiên cứu có ngày trước đó giữ trạng thái lịch sử tại thời điểm soạn.
 
+### Diagnostic raw JSON — SCRUM-38
+
+Minh Quân xác nhận sau review SCRUM-38: lỗi raw JSON/UTF-8/depth/escape/root hoặc
+key trùng chỉ báo category, không lấy field từ cây lỗi. TS trả `field=null`, C
+trả chuỗi field rỗng; fixtures dùng `field: null` để kiểm cả hai biểu diễn.
+Lỗi schema vẫn giữ diagnostic tên field đã lọc khi xác định được.
+
+So với vectors V03 gốc, `client-duplicate-decoded-key` đổi expectation field từ
+`"server_port"` sang null. Ghi nhận đây là điều chỉnh expectation diagnostic;
+không thay raw input, accept/reject, required/default/bound/profile hoặc wire.
+Mục đích: tái sử dụng nguyên guard SCRUM-35/SCRUM-12, không parse lại JSON lỗi
+hay thêm cơ chế chỉ để tìm tên khóa. Đây là xác nhận của Minh Quân trong trao đổi,
+chưa là review/approval của Hoàng Quân hoặc nghiệm thu startup/runtime.
+
 ## Review bổ sung ngày 17/11/2026
 
 [Review trước triển khai](pre-implementation-review.md) đối chiếu lại barem gốc,
