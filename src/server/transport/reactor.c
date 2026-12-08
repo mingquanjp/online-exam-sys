@@ -782,8 +782,11 @@ bool reactor_peer_stats(Reactor *r, ReactorTarget target, ReactorPeerStats *out)
     return true;
 }
 
-/** @brief Đóng target do BP/launcher yêu cầu, reason là chuỗi hằng nội bộ.
- * @note Callback closed chỉ borrow reason trong lời gọi, không được giữ pointer.
+/** @brief Đóng ngay kết nối theo yêu cầu của BP hoặc launcher.
+ * @param[in,out] r Reactor sở hữu socket, buffer và các slot của kết nối.
+ * @param[in] target Định danh kết nối gồm connection_id và generation.
+ * @param[in] reason Lý do đóng, chỉ cần còn hợp lệ tới khi hàm trả về.
+ * @note Callback closed chạy đồng bộ; nếu cần dùng reason sau callback thì phải sao chép.
  */
 void reactor_close(Reactor *r, ReactorTarget target, const char *reason) {
     Peer *p = find_peer(r, target);

@@ -775,12 +775,7 @@ static void test_real_clock_and_reset(void) {
  * @return Tree JSON mới, caller giải phóng bằng cJSON_Delete.
  */
 static cJSON *bp_reply(Fixture *f, ReactorTarget target, bool terminal, const char *epoch) {
-    cJSON *root = cJSON_Duplicate(f->last_request, true);
-    CHECK(root && cJSON_ReplaceItemInObjectCaseSensitive(root, "kind", cJSON_CreateString("response")));
-    CHECK(cJSON_AddBoolToObject(root, "ok", true));
-    CHECK(cJSON_AddStringToObject(root, "effect", "NONE"));
-    CHECK(cJSON_AddBoolToObject(root, "replayed", false));
-    CHECK(cJSON_AddNullToObject(root, "error"));
+    cJSON *root = response(f->last_request);
     char id[32];
     snprintf(id, sizeof id, "%llu", (unsigned long long)target.connection_id);
     cJSON *wrapper = cJSON_CreateObject();
