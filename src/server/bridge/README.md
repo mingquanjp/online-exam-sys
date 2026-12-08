@@ -4,6 +4,85 @@ A sở hữu spawn/exec, pipe nonblocking, startup/init/ready, request/control,
 connection identity và shutdown. B sở hữu response/event/control decoding, TX
 routing, byte credit và slow-reader integration. Hợp đồng BP ở tài liệu 03 §18.
 
+Pipe tham gia cùng poll loop TCP. apps/business sở hữu trạng thái nghiệp vụ.
+M1 sẽ triển khai kênh này và kiểm chứng split/coalesced/EOF/backpressure.
+
+## Log và stderr — SCRUM-37
+
+`log.h`/`log.c` bàn giao logger cho launcher T09 và instrumentation T40.
+Chưa nối vào binary `--version` hoặc tự triển khai startup/ready/shutdown BP.
+
+Luồng: Node `LogQueue` → stderr pipe riêng → `log_stderr_drain` → ring chung
+của C → một pthread ghi `exam.log`. C gọi `log_emit` vào cùng ring. Worker chỉ
+chạm file/rotation, không gọi reactor, Node, SQLite hoặc handler. Reactor vẫn
+một luồng và giữ nguyên RX/TX/validator.
+
+### Hợp đồng sử dụng
+
+1. Launcher tạo directory riêng bằng đường dẫn `ServerConfig.log_directory`
+   đã resolve bởi loader V03; directory thuộc operator, không dùng chung cho
+   hai server. Tạo một `log_writer_create(directory)` trước khi phục vụ TCP.
+   Không fork rồi chạy logic ứng dụng trong child sau khi đã tạo thread: spawn
+   Node bằng `posix_spawn` hoặc fork/exec đúng quy tắc syscall async-signal-safe.
+2. Launcher giữ ownership fd stderr, đặt `O_NONBLOCK`; đưa fd vào mảng bridge
+   của `reactor_step`. Khi có `POLLIN|POLLHUP|POLLERR`, gọi `log_stderr_drain`.
+   Mỗi lượt đọc tối đa 64 KiB; gọi tiếp qua poll cho tới EOF. EOF/read lỗi: bỏ
+   dòng dở, đánh `reader.eof`, bỏ fd khỏi poll rồi caller đóng fd.
+   Mỗi `read` chỉ lấy tối đa budget còn lại; `EINTR` cũng tiêu đúng khoản đã
+   dự trù cho lần đọc đó để không lặp vô hạn khi có nhiều signal.
+3. C chỉ truyền `LogRecord` metadata; Node chỉ dùng `LogQueue.emit`. Các hàm
+   emit/drain/stats thuộc luồng launcher/reactor. Input là context nội bộ,
+   không phải DTO nguyên vẹn hoặc ID do client tự nhận quyền. `true` chỉ có
+   nghĩa đã vào queue, không phải file durable hoặc DB commit.
+4. Sau khi ngừng producer và drain stderr cần thiết, caller gọi
+   `log_writer_close(writer, &final_stats)` để drain ring, join rồi free. Không
+   đóng/free buffer trong khi worker còn sử dụng. Join có thể chờ syscall disk;
+   không hứa hard timeout khi kernel/filesystem treo. Timeout tiến trình thuộc
+   launcher; không dùng `pthread_cancel` để né ownership.
+
+### Định dạng và giới hạn
+
+Một dòng JSON UTF-8 kết thúc LF, tối đa **1024 byte tính cả LF**. Bắt buộc
+`timestamp` UTC ISO có milliseconds, `severity` INFO/WARN/ERROR, `source` C/Node
+và `event` cố định. Các event hiện có: `transport_opened`, `transport_closed`,
+`request_finished`, `queue_pressure`, `business_error`, `process_started`,
+`process_stopped`. Chỉ thêm event khi consumer thực sự cần; không dùng message
+tự do để né allowlist.
+
+Optional: `connection_id` (ID string theo protocol) đi cùng `generation`
+1..UINT32_MAX; `request_id`/`operation_id` là 32 hex thường; `queue_bytes` là số
+nguyên 0..8 MiB để ghi số đo các queue hiện có. Không nhận null, key lạ,
+password/token, đề/key/lựa chọn, raw frame hoặc Error.message/stack. ID phải
+được lấy đúng context tương ứng; allowlist không biến token thành request ID
+an toàn nếu caller cố gán sai. C dùng lại `json_decode` và helper SCRUM-35 để
+kiểm dòng Node, không viết parser JSON hoặc dùng framing BP cho JSONL.
+
+Ring C giữ tối đa **1024 record / 1 MiB byte dòng**, tính cả slot worker đang
+ghi. Payload storage cấp cố định 1 MiB, thêm khoảng 8 KiB metadata slot và state;
+không gọi đó là tổng RSS. Worker nhả mutex trước open/write/rename/close.
+Producer dùng trylock: bận hoặc đầy thì bỏ log, tăng `dropped_log`, tiếp tục
+socket/đọc stderr. Thứ tự giữ FIFO cho các dòng đã được nhận.
+
+Node có cap riêng cùng mức 1024 record / 1 MiB, gồm buffer còn trong Writable;
+chỉ một write đang bay và chờ `drain` khi write(false). Tổng hai đầu tối đa
+**2 MiB byte dòng**, chưa tính metadata JS, thread stack và kernel pipe buffer.
+Không mượn BP reservation/credit và không tuyên bố toàn pipeline chỉ 1 MiB.
+
+File active `exam.log` + archive `.1`..`.4`, tổng **5 file**, mỗi file tối đa
+10 MiB; rotate trước dòng làm vượt cap, append khi restart. Sink hiện hữu lớn
+hơn cap hoặc không phải regular file bị từ chối, không tự truncate dữ liệu.
+File mới mode 0600, không tự đổi quyền file/directory hiện hữu. Chỉ worker làm
+I/O file; `O_NONBLOCK` trên regular file không thay thế thread ghi.
+
+Sink lỗi dừng ghi, `sink_errors` tăng một lần, `sink_failed=true`; log tiếp theo
+bị bỏ và đếm. Không tự retry/reopen vô hạn hoặc log lỗi logger vào chính queue.
+Stderr không hợp lệ chỉ tăng `invalid_lines`/`oversized_lines` và `dropped_log`,
+không copy raw text. `read_errors` ghi lỗi đọc terminal. Launcher/đo tải đọc các
+counter này để chẩn đoán; không ACK giả, không đổi kết quả nghiệp vụ vì log lỗi.
+
+Kiểm thử: `npm run check:native` gồm `logging.bounded` và stderr flood trong
+`transport.reactor`. Các test chỉ dùng thư mục tạm, file/pipe và TCP loopback.
+
 ## Bàn giao routing và credit (SCRUM-40)
 
 - Launcher nhận `ready` trước khi tạo reactor. Sau mỗi `reactor_step`,

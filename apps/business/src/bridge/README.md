@@ -29,3 +29,32 @@ node --test apps/business/tests/bp-output.test.mjs
 
 Khi SCRUM-39 nối dispatcher, cần kiểm lại thứ tự binding/ACK và thời điểm đưa
 response sau commit qua pipe thật. SCRUM-40 sở hữu routing và trả credit tại C.
+
+## Log metadata — SCRUM-37
+
+`log.ts` xuất `encodeLog` và `LogQueue`. Dispatcher tạo một
+`new LogQueue(process.stderr)` khi stderr là **pipe riêng do C parent đọc**.
+Không chuyển logger này sang file/TTY trong serve: Node có thể ghi đồng bộ vào
+những destination đó. File và rotation do thread C sở hữu, xem
+[hợp đồng logger C](../../../../src/server/bridge/README.md#log-và-stderr--scrum-37).
+
+Gọi `log.emit('INFO', 'request_finished', {connection_id, generation, request_id,
+operation_id})` bằng các trường có thực trong context; bỏ field không có thay vì
+gán undefined/null. Không truyền body, password/token, đáp án/đề hoặc Error.message.
+Allowlist event/field giống C; các sai sót chỉ tăng dropped counter an toàn.
+`true` nghĩa là nhận vào queue, không xác nhận write thành công hoặc DB commit.
+
+Queue giữ tối đa 1024 record / 1 MiB tại Node, tính cả buffer đang write; không
+ghi tiếp khi Writable báo backpressure. Khi pipe lỗi, dừng queue và đếm lỗi một
+lần, không ghi diagnostic ngược vào stderr/stdout. Node và C giữ buffer riêng,
+phải cộng cả hai khi đo RAM. `stats` trả held_bytes/held_records/dropped_log/
+sink_errors; đây không là BP credit hoặc counter commit.
+
+Shutdown sạch: ngừng emit, chờ `stats.held_records===0` trong vòng shutdown hiện
+có rồi `stop()` trước end stderr. Không tạo vòng chờ mới không có timeout.
+`stop()` bỏ các log chưa write; buffer Writable đang giữ vẫn được tính đến khi
+callback hoàn tất. Queue mượn stream, không gọi end/destroy. Launcher/dispatcher
+tích hợp tại T09/T48; ticket này chưa thay đổi startup hoặc thêm handler.
+
+`npm run test:logging --workspace @exam/business` kiểm FIFO, cap, stream lỗi,
+14 vectors chung C/TS và child Node thật tách stderr khỏi frame stdout.
