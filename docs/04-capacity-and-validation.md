@@ -275,6 +275,13 @@ counter dropped_log; reactor không chờ ghi disk. Đây không là event store
 bằng chứng commit; kiểm tra đúng dữ liệu vẫn từ SQLite/receipt. Không log frame
 thô, lựa chọn/đáp án đúng, mật khẩu hoặc token; load-test trace chỉ IDs/timing.
 
+SCRUM-37 cụ thể hóa cap **mỗi queue tại C/Node**: 1024 record và 1 MiB byte dòng
+(tính cả write đang bay), line gồm LF. Hai đầu có thể giữ tổng 2 MiB byte dòng;
+metadata, ring slot, thread stack, JS runtime và kernel pipe buffer tính thêm
+theo §5.2, không nằm trong subtotal đã liệt kê ở đó. Một thread C dùng chung để
+ghi/rotate file, không một thread/client. Năm file gồm active và bốn archive.
+[Hợp đồng và giới hạn logging](../src/server/bridge/README.md#log-và-stderr--scrum-37).
+
 ### 5.4. Credit để queue không deadlock
 
 Trong tổng mỗi đầu/chiều 1.024 slots/8 MiB, dành 64 slots/512 KiB cho control

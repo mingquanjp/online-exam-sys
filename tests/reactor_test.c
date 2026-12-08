@@ -1,10 +1,13 @@
 /** @file reactor_test.c
  * @brief TCP loopback thật, clock điều khiển chỉ dùng cho ca timeout/rate.
  */
+/* Chỉ test cần mkdtemp, như config_test trên SDK macOS. */
+#define _DARWIN_C_SOURCE
 #include "reactor.h"
 #include "exam/rx.h"
 #include "exam/tx.h"
 #include "exam/validation.h"
+#include "log.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -16,6 +19,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #define CHECK(expr)                                                                           \
     do {                                                                                      \
@@ -36,6 +40,9 @@ typedef struct {
     char reasons[256][65];
     cJSON *last_request;
     bool busy, reject_open;
+    LogWriter *log;
+    LogStderr log_reader;
+    int stderr_fd;
 } Fixture;
 
 /** @brief Hook không giả lập socket; chỉ cấp thời gian logic để test các ngưỡng thật. */
@@ -73,7 +80,17 @@ static void closed(void *context, ReactorTarget target, const char *reason) {
 }
 
 /** @brief Chạy một lượt nonblocking, để test tự điều phối socket và pipe. */
-static void step(Fixture *f) { CHECK(reactor_step(f->r, NULL, 0, 1) == 0); }
+static void step(Fixture *f) {
+    if (f->log && !f->log_reader.eof) {
+        struct pollfd stderr_poll = {.fd = f->stderr_fd, .events = POLLIN};
+        CHECK(reactor_step(f->r, &stderr_poll, 1, 1) == 0);
+        if (stderr_poll.revents & (POLLIN | POLLHUP | POLLERR)) {
+            log_stderr_drain(&f->log_reader, f->stderr_fd, f->log);
+        }
+    } else {
+        CHECK(reactor_step(f->r, NULL, 0, 1) == 0);
+    }
+}
 
 /** @brief Chọn cổng tạm bằng kernel; chỉ test đóng socket giữ cổng trước bind reactor. */
 static uint16_t unused_port(void) {
@@ -561,11 +578,16 @@ static void test_caps_and_generation(void) {
     int rejected = connect_client(&f);
     CHECK(f.opened == 64);
     unsigned char byte;
+    /* close ở server không bảo đảm FIN đã tới fd nonblocking ngay trong cùng lượt. */
+    struct pollfd rejected_poll = {.fd = rejected, .events = POLLIN};
+    CHECK(poll(&rejected_poll, 1, 100) == 1);
     CHECK(recv(rejected, &byte, 1, 0) == 0);
     for (unsigned i = 0; i < 64; i++) CHECK(reactor_set_authenticated(f.r, f.targets[i], true));
     for (unsigned i = 0; i < 64; i++) connect_client(&f);
     CHECK(f.opened == 128);
     rejected = connect_client(&f); CHECK(f.opened == 128);
+    rejected_poll = (struct pollfd){.fd = rejected, .events = POLLIN};
+    CHECK(poll(&rejected_poll, 1, 100) == 1);
     CHECK(recv(rejected, &byte, 1, 0) == 0);
     ReactorTarget old = f.targets[0];
     reactor_close(f.r, old, "TEST_CLOSE");
@@ -623,6 +645,65 @@ static void test_bridge_poll(void) {
     int fd = connect_client(&f); hello(&f, fd); ping(&f, fd, 2);
     teardown(&f);
     puts("PASS: BP pipe readable/EOF shares TCP poll, no ownership transfer");
+}
+
+/** @brief Child ghi dồn stderr qua pipe thật; cùng poll vẫn handshake/ping TCP được. */
+static void test_stderr_flood(void) {
+    Fixture f;
+    setup(&f, false);
+    char directory[] = "/tmp/exam-reactor-log-XXXXXX";
+    CHECK(mkdtemp(directory));
+    int fds[2];
+    CHECK(pipe(fds) == 0 && fcntl(fds[0], F_SETFL, O_NONBLOCK) == 0);
+    static const char line[] = "{\"timestamp\":\"2026-12-08T01:02:03.004Z\",\"severity\":\"INFO\",\"source\":\"Node\",\"event\":\"process_started\"}\n";
+    pid_t child = fork();
+    CHECK(child >= 0);
+    if (child == 0) {
+        close(fds[0]);
+        /* Sau fork chỉ dùng syscall async-signal-safe, không gọi logger/pthread/cJSON. */
+        for (unsigned i = 0; i < 20000; i++) {
+            size_t offset = 0;
+            while (offset < sizeof line - 1) {
+                ssize_t n = write(fds[1], line + offset, sizeof line - 1 - offset);
+                if (n < 0 && errno == EINTR) {
+                    continue;
+                }
+                if (n <= 0) {
+                    _exit(2);
+                }
+                offset += (size_t)n;
+            }
+        }
+        close(fds[1]);
+        _exit(0);
+    }
+    close(fds[1]);
+    f.stderr_fd = fds[0];
+    f.log = log_writer_create(directory);
+    CHECK(f.log);
+    int fd = connect_client(&f);
+    hello(&f, fd);
+    for (unsigned i = 0; i < 10; i++) {
+        f.now += 1000;
+        ping(&f, fd, i + 2);
+        CHECK(log_writer_stats(f.log).held_bytes <= LOG_QUEUE_BYTES);
+    }
+    for (unsigned i = 0; i < 5000 && !f.log_reader.eof; i++) {
+        step(&f);
+    }
+    CHECK(f.log_reader.eof && f.log_reader.invalid_lines == 0 && f.log_reader.read_errors == 0);
+    int status;
+    CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    LogStats stats;
+    log_writer_close(f.log, &stats);
+    f.log = NULL;
+    CHECK(stats.written + stats.dropped_log == 20000 && stats.sink_errors == 0);
+    close(fds[0]);
+    teardown(&f);
+    char path[512];
+    snprintf(path, sizeof path, "%s/exam.log", directory);
+    CHECK(unlink(path) == 0 && rmdir(directory) == 0);
+    puts("PASS: child stderr flood 20000 lines + concurrent TCP hello/ping + bounded log");
 }
 
 /** @brief Peer không đọc: giữ TX bounded, đóng peer đầy, peer khỏe vẫn ping được. */
@@ -771,6 +852,7 @@ int main(void) {
     test_bytes_and_rate();
     test_caps_and_generation();
     test_bridge_poll();
+    test_stderr_flood();
     test_terminal_flush();
     test_slow_peer();
     test_tx_timeout_and_frame_cap();

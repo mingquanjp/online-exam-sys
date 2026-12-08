@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {"name":"minimal","valid":true,"severity":"INFO","event":"process_started","metadata":{}},
+    {"name":"correlation","valid":true,"severity":"WARN","event":"request_finished","metadata":{"connection_id":"9007199254740993","generation":4294967295,"request_id":"11111111111111111111111111111111","operation_id":"22222222222222222222222222222222","queue_bytes":8388608}},
+    {"name":"int64-max","valid":true,"severity":"ERROR","event":"business_error","metadata":{"connection_id":"9223372036854775807","generation":1}},
+    {"name":"secret-field","valid":false,"severity":"INFO","event":"request_finished","metadata":{"password":"FAKE_SECRET"}},
+    {"name":"null-id","valid":false,"severity":"INFO","event":"request_finished","metadata":{"operation_id":null}},
+    {"name":"missing-generation","valid":false,"severity":"INFO","event":"transport_opened","metadata":{"connection_id":"1"}},
+    {"name":"missing-connection","valid":false,"severity":"INFO","event":"transport_closed","metadata":{"generation":1}},
+    {"name":"zero-generation","valid":false,"severity":"INFO","event":"transport_closed","metadata":{"connection_id":"1","generation":0}},
+    {"name":"int64-overflow","valid":false,"severity":"INFO","event":"transport_closed","metadata":{"connection_id":"9223372036854775808","generation":1}},
+    {"name":"unsafe-numeric-id","valid":false,"severity":"INFO","event":"transport_closed","metadata":{"connection_id":9007199254740992,"generation":1}},
+    {"name":"uppercase-request","valid":false,"severity":"INFO","event":"request_finished","metadata":{"request_id":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}},
+    {"name":"queue-over-bound","valid":false,"severity":"INFO","event":"queue_pressure","metadata":{"queue_bytes":8388609}},
+    {"name":"unknown-event","valid":false,"severity":"INFO","event":"FAKE_SECRET","metadata":{}},
+    {"name":"unknown-severity","valid":false,"severity":"FAKE_SECRET","event":"business_error","metadata":{}}
+  ]
+}

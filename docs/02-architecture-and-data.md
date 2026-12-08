@@ -658,6 +658,11 @@ Có timestamp/severity/request/connection/generation/operation và số đo queu
 Thông tin đăng nhập, token, đề/key và lựa chọn thí sinh được lọc. Log rotation
 và giới hạn theo tài liệu 04. Lỗi logging không cho phép ACK trước DB commit.
 
+SCRUM-37 dùng một thread C chung chỉ ghi/rotate file; reactor vẫn sở hữu toàn
+bộ socket trên một luồng. Node phát JSONL metadata qua stderr pipe riêng, C
+drain trong cùng poll với TCP rồi enqueue có cap, không chờ disk. Hợp đồng,
+counter và vòng đời tại [bridge logger](../src/server/bridge/README.md#log-và-stderr--scrum-37).
+
 ## 11. Khởi động, tắt và lỗi máy chủ
 
 Bảng bound/default V03 cho loader ở [config/README](../config/README.md#v03--bảng-cấu-hình-đề-xuất-scrum-9),
