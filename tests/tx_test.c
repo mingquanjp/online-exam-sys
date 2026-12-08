@@ -14,12 +14,13 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#define CHECK(condition) do { \
-    if (!(condition)) { \
-        fprintf(stderr, "line %d: %s\n", __LINE__, #condition); \
-        exit(EXIT_FAILURE); \
-    } \
-} while (0)
+#define CHECK(condition)                                            \
+    do {                                                            \
+        if (!(condition)) {                                         \
+            fprintf(stderr, "line %d: %s\n", __LINE__, #condition); \
+            exit(EXIT_FAILURE);                                     \
+        }                                                           \
+    } while (0)
 
 /**
  * @brief Tạo frame NET nhỏ để dùng trong các ca kiểm tra queue.

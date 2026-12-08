@@ -89,7 +89,9 @@ test('lỗi SQL ở phần DDL thứ hai rollback cả bảng của phần đầ
   const exec = DatabaseSync.prototype.exec;
   const injectFailure = t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
     // Để SQLite tạo lỗi cú pháp thật sau khi runner đã áp dụng DDL SCRUM-10.
-    if (sql.includes('CREATE TABLE topics (')) return exec.call(this, 'CREATE TABLE incomplete (');
+    if (sql.includes('CREATE TABLE topics (')) {
+      return exec.call(this, 'CREATE TABLE incomplete (');
+    }
     return exec.call(this, sql);
   });
   assert.throws(() => openDatabase(path), /Migration 1 failed/);
@@ -234,7 +236,9 @@ test('COMMIT mất kết quả thì ngừng dùng kết nối và đọc lại s
   db.exec = (sql) => {
     exec(sql);
     // Chỉ giả lập lỗi trả về sau COMMIT. Việc ghi và đọc lại dùng SQLite thật.
-    if (sql === 'COMMIT') throw Object.assign(Error('lost commit result'), { errcode: 10 });
+    if (sql === 'COMMIT') {
+      throw Object.assign(Error('lost commit result'), { errcode: 10 });
+    }
   };
   assert.deepEqual(withTransaction(db, (tx) => ({ ok: true, value: createUser(tx) })),
     { ok: false, error: { code: 'OUTCOME_UNKNOWN', effect: 'UNKNOWN' },
@@ -251,7 +255,9 @@ test('giữ cả mã lỗi COMMIT và ROLLBACK khi không thể xác nhận kế
   const exec = db.exec.bind(db);
   db.exec = (sql) => {
     // COMMIT lỗi FK thật. Chỉ giả lập lỗi dọn để kiểm việc đóng kết nối.
-    if (sql === 'ROLLBACK') throw Object.assign(Error('rollback failed'), { errcode: 10 });
+    if (sql === 'ROLLBACK') {
+      throw Object.assign(Error('rollback failed'), { errcode: 10 });
+    }
     exec(sql);
   };
   assert.deepEqual(withTransaction(db, (tx) => {

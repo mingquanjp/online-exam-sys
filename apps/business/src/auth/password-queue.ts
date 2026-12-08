@@ -23,8 +23,10 @@ interface Job {
 
 /** @brief Chỉ chạy primitive async; kết quả không chứa password và không có authority. */
 async function runPassword(work: PasswordWork): Promise<PasswordResult> {
-  return work.kind === 'hash' ? { status: 'hashed', encoded: await hashPassword(work.password) } :
-    { status: 'verified', matches: await verifyPassword(work.password, work.encoded) };
+  if (work.kind === 'hash') {
+    return { status: 'hashed', encoded: await hashPassword(work.password) };
+  }
+  return { status: 'verified', matches: await verifyPassword(work.password, work.encoded) };
 }
 
 export class PasswordQueue {
@@ -46,7 +48,11 @@ export class PasswordQueue {
 
   /** @brief Đếm slot thực; running vẫn là 1 khi job đã hủy nhưng callback chưa về. */
   get counts(): { running: number; waiting: number } {
-    return { running: this.running === null ? 0 : 1, waiting: this.waiting.length };
+    let running = 0;
+    if (this.running !== null) {
+      running = 1;
+    }
+    return { running, waiting: this.waiting.length };
   }
 
   /**
@@ -58,14 +64,24 @@ export class PasswordQueue {
    * @note Dispatcher kiểm lại deadline/ticket/generation/active/auth_version trước áp dụng.
    */
   submit(connection: string, task: PasswordTask, complete: Completion): PasswordAdmission {
-    if (this.stopped) return { status: 'stopped' };
+    if (this.stopped) {
+      return { status: 'stopped' };
+    }
     this.expire();
-    if ([...this.jobs.values()].some((job) => job.connection === connection)) return { status: 'connection_busy' };
-    if (this.running && this.waiting.length >= PASSWORD_QUEUE_LIMITS.waiting) return { status: 'full' };
+    if ([...this.jobs.values()].some((job) => job.connection === connection)) {
+      return { status: 'connection_busy' };
+    }
+    if (this.running && this.waiting.length >= PASSWORD_QUEUE_LIMITS.waiting) {
+      return { status: 'full' };
+    }
 
     const password = passwordBuffer(task.password);
-    const work: PasswordWork = task.kind === 'hash' ? { kind: 'hash', password } :
-      { kind: 'verify', password, encoded: task.encoded };
+    let work: PasswordWork;
+    if (task.kind === 'hash') {
+      work = { kind: 'hash', password };
+    } else {
+      work = { kind: 'verify', password, encoded: task.encoded };
+    }
     const ticket = Symbol('password-job');
     const job: Job = { ticket, connection, work, deadline: this.now() + PASSWORD_QUEUE_LIMITS.timeout_ms,
       complete, timer: undefined };
@@ -79,7 +95,9 @@ export class PasswordQueue {
   /** @brief Hủy bằng ticket; job đang chạy giữ buffer/slot tới callback thật, không response hai lần. */
   cancel(ticket: symbol): void {
     const job = this.jobs.get(ticket);
-    if (job) this.finish(job, { status: 'cancelled' });
+    if (job) {
+      this.finish(job, { status: 'cancelled' });
+    }
     this.pump();
   }
 
@@ -87,7 +105,9 @@ export class PasswordQueue {
   expire(): void {
     const now = this.now();
     for (const job of [...this.jobs.values()]) {
-      if (now >= job.deadline) this.finish(job, { status: 'expired' });
+      if (now >= job.deadline) {
+        this.finish(job, { status: 'expired' });
+      }
     }
     this.pump();
   }
@@ -102,7 +122,9 @@ export class PasswordQueue {
   private armTimer(job: Job): void {
     job.timer = setTimeout(() => {
       this.expire();
-      if (job.complete) this.armTimer(job);
+      if (job.complete) {
+        this.armTimer(job);
+      }
     }, Math.max(1, Math.ceil(job.deadline - this.now())));
     job.timer.unref();
   }
@@ -110,12 +132,16 @@ export class PasswordQueue {
   /** @brief Chốt logic đúng một lần; không xóa buffer còn đang được scrypt mượn. */
   private finish(job: Job, result: PasswordCompletion): void {
     const complete = job.complete;
-    if (!complete) return;
+    if (!complete) {
+      return;
+    }
     job.complete = null;
     clearTimeout(job.timer);
     if (job !== this.running) {
       const index = this.waiting.indexOf(job);
-      if (index !== -1) this.waiting.splice(index, 1);
+      if (index !== -1) {
+        this.waiting.splice(index, 1);
+      }
       job.work.password.fill(0);
       this.jobs.delete(job.ticket);
     }
@@ -124,9 +150,13 @@ export class PasswordQueue {
 
   /** @brief Chỉ khởi chạy một primitive; job chờ hết hạn không được gọi scrypt. */
   private pump(): void {
-    if (this.running || this.stopped) return;
+    if (this.running || this.stopped) {
+      return;
+    }
     const job = this.waiting.shift();
-    if (!job) return;
+    if (!job) {
+      return;
+    }
     if (this.now() >= job.deadline) {
       this.finish(job, { status: 'expired' });
       this.pump();
@@ -144,7 +174,11 @@ export class PasswordQueue {
 
   /** @brief Callback thật trả slot; callback muộn chỉ cleanup, không hoàn tất logic lần hai. */
   private completed(job: Job, result: PasswordCompletion): void {
-    this.finish(job, this.now() >= job.deadline ? { status: 'expired' } : result);
+    if (this.now() >= job.deadline) {
+      this.finish(job, { status: 'expired' });
+    } else {
+      this.finish(job, result);
+    }
     job.work.password.fill(0);
     this.jobs.delete(job.ticket);
     this.running = null;

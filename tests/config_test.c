@@ -10,7 +10,13 @@
 #include <string.h>
 #include <unistd.h>
 
-#define CHECK(condition) do { if (!(condition)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #condition); exit(1); } } while (0)
+#define CHECK(condition)                                                 \
+    do {                                                                 \
+        if (!(condition)) {                                              \
+            fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #condition); \
+            exit(1);                                                     \
+        }                                                                \
+    } while (0)
 
 /** @brief Đọc raw fixture để không mất key trùng hoặc byte JSON lỗi trước parser thật. */
 static unsigned char *read_fixture(const char *path, size_t *length) {
@@ -204,12 +210,18 @@ int main(void) {
         bool ok = server ? config_server_parse(bytes, length, cJSON_GetObjectItemCaseSensitive(vector, "config_path")->valuestring, &server_config, &error)
                          : config_client_parse(bytes, length, &client_config, &error);
         bool accepted = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(expected, "accept"));
-        if (ok != accepted) fprintf(stderr, "Fixture: %s\n", cJSON_GetObjectItemCaseSensitive(vector, "id")->valuestring);
+        if (ok != accepted) {
+            fprintf(stderr, "Fixture: %s\n", cJSON_GetObjectItemCaseSensitive(vector, "id")->valuestring);
+        }
         CHECK(ok == accepted);
         if (ok) {
             CHECK(snprintf(filename, sizeof(filename), "tests/fixtures/config/%s", cJSON_GetObjectItemCaseSensitive(vector, "effective_config")->valuestring) < (int)sizeof(filename));
             cJSON *effective = fixture(filename);
-            if (server) check_server(&server_config, effective); else check_client(&client_config, effective);
+            if (server) {
+                check_server(&server_config, effective);
+            } else {
+                check_client(&client_config, effective);
+            }
             cJSON_Delete(effective);
         } else {
             const cJSON *field = cJSON_GetObjectItemCaseSensitive(expected, "field");
@@ -219,7 +231,9 @@ int main(void) {
             cJSON_ArrayForEach(alternative, cJSON_GetObjectItemCaseSensitive(expected, "alternatives")) {
                 field = cJSON_GetObjectItemCaseSensitive(alternative, "field");
                 if (strcmp(error.category, cJSON_GetObjectItemCaseSensitive(alternative, "category")->valuestring) == 0 &&
-                    (field == NULL || (cJSON_IsNull(field) ? error.field[0] == '\0' : strcmp(error.field, field->valuestring) == 0))) matches = true;
+                    (field == NULL || (cJSON_IsNull(field) ? error.field[0] == '\0' : strcmp(error.field, field->valuestring) == 0))) {
+                    matches = true;
+                }
             }
             CHECK(matches);
         }

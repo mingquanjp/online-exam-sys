@@ -12,8 +12,11 @@ const fails = (fn, layer, reason) => assert.throws(fn, (e) => e instanceof schem
 for (const vector of vectors) {
   test(`wire: ${vector.name}`, () => {
     const bytes = vector.hex ? Buffer.from(vector.hex, 'hex') : Buffer.from(vector.raw);
-    if (vector.expected_reason) fails(() => decodeObject(bytes, vector.channel), 'boundary', vector.expected_reason);
-    else assert.equal(typeof decodeObject(bytes, vector.channel), 'object');
+    if (vector.expected_reason) {
+      fails(() => decodeObject(bytes, vector.channel), 'boundary', vector.expected_reason);
+    } else {
+      assert.equal(typeof decodeObject(bytes, vector.channel), 'object');
+    }
   });
 }
 
@@ -197,8 +200,13 @@ test('envelope vectors chung C/TS của SCRUM-35', () => {
     try { decodeEnvelope(Buffer.from(vector.raw), vector.channel); }
     catch (error) {
       assert.equal(error instanceof schema.ValidationError, true, vector.name);
-      status = error.layer === 'body' ? 'INVALID_ARGUMENT' :
-        ['UNSUPPORTED_VERSION', 'DEPTH', 'LENGTH'].includes(error.reason) ? error.reason : 'ENVELOPE';
+      if (error.layer === 'body') {
+        status = 'INVALID_ARGUMENT';
+      } else if (['UNSUPPORTED_VERSION', 'DEPTH', 'LENGTH'].includes(error.reason)) {
+        status = error.reason;
+      } else {
+        status = 'ENVELOPE';
+      }
     }
     assert.equal(status, vector.expected_status, vector.name);
   }

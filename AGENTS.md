@@ -43,6 +43,13 @@
 - Đặt tên hàm/biến/hằng số có nghĩa, theo quy tắc hiện có. Viết các bước tường minh;
   tách hàm theo nhiệm vụ hoặc nhu cầu dùng lại, tránh chuỗi wrapper quá nhỏ.
   Gom hằng số ở nơi dễ tìm, không rải magic numbers hoặc tạo tầng config mới.
+- Với code mới hoặc phần đang sửa, `if/else` luôn dùng ngoặc nhọn và thân khối
+  xuống dòng, kể cả chỉ có một lệnh `return`, `throw` hoặc phép gán; không viết
+  dạng `if (condition) return value;` hoặc `if (condition) { action(); }`.
+  Ưu tiên `if/else` tường minh thay toán tử ba ngôi; tránh ba ngôi lồng nhau và
+  biểu thức gộp nhiều thao tác. Điều kiện dài xuống dòng hợp lý hoặc dùng biến
+  boolean có tên rõ nghĩa. Khi review kiểm quy tắc này trong phần code mới/sửa;
+  không sửa hàng loạt hoặc bắt PR đổi code cũ ngoài phạm vi để áp quy tắc mới.
 - Dùng comment tiếng Việt theo Doxygen trước định nghĩa hàm: `@brief`, `@param`
   với hướng in/out phù hợp, `@return` cho hàm có giá trị trả về, `@note` khi cần.
   Với TypeScript dùng dạng JSDoc tương đương, không thêm công cụ sinh tài liệu.

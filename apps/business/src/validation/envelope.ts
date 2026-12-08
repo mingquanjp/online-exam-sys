@@ -33,7 +33,9 @@ export interface RequestDto {
 /** @brief Đổi lỗi schema envelope thành lỗi boundary; không đưa giá trị input vào error. */
 function boundary<T>(read: () => T): T {
   try { return read(); } catch (error) {
-    if (error instanceof ValidationError) throw new ValidationError('boundary', error.reason, error.field);
+    if (error instanceof ValidationError) {
+      throw new ValidationError('boundary', error.reason, error.field);
+    }
     throw error;
   }
 }
@@ -43,20 +45,29 @@ export function requestEnvelope(value: unknown, channel: 'NET' | 'IPC'): Request
   const request = boundary(() => {
     const row = exactKeys(value, ['v', 'kind', 'request_id', 'type', 'operation_id', 'body']);
     integer(row.v, 1, 2147483647, 'v');
-    if (row.v !== 1) throw new ValidationError('boundary', 'UNSUPPORTED_VERSION');
+    if (row.v !== 1) {
+      throw new ValidationError('boundary', 'UNSUPPORTED_VERSION');
+    }
     enumeration(row.kind, ['request'], 'kind');
     const type = text(row.type, 'type', 1, 64);
-    const operation = row.operation_id === null ? null : hexId(row.operation_id, 'operation_id');
+    let operation: string | null = null;
+    if (row.operation_id !== null) {
+      operation = hexId(row.operation_id, 'operation_id');
+    }
     const isWrite = (WRITE_TYPES as readonly string[]).includes(type);
     if ((NET_TYPES as readonly string[]).includes(type) || (LOCAL_TYPES as readonly string[]).includes(type)) {
-      if (isWrite !== (operation !== null)) throw new ValidationError('boundary', 'OPERATION_ID');
+      if (isWrite !== (operation !== null)) {
+        throw new ValidationError('boundary', 'OPERATION_ID');
+      }
     }
     return { v: 1 as const, kind: 'request' as const, request_id: hexId(row.request_id, 'request_id'),
       type, operation_id: operation, body: row.body };
   });
   // NET type chưa biết được giao dispatcher cùng ID tin cậy để trả lỗi tương quan.
   // IPC chỉ được gọi API whitelist, không xuất quyền gửi message tùy ý từ UI.
-  if (channel === 'IPC') enumeration(request.type, IPC_TYPES, 'type');
+  if (channel === 'IPC') {
+    enumeration(request.type, IPC_TYPES, 'type');
+  }
   return request;
 }
 
@@ -65,7 +76,9 @@ export function localBody(type: string, value: unknown): JsonObject {
   if (type === 'local.connect') {
     const row = exactKeys(value, ['host', 'port']);
     const host = text(row.host, 'host', 7, 15);
-    if (isIP(host) !== 4) throw new ValidationError('body', 'INVALID_ARGUMENT', 'host');
+    if (isIP(host) !== 4) {
+      throw new ValidationError('body', 'INVALID_ARGUMENT', 'host');
+    }
     return { host, port: integer(row.port, 1, 65535, 'port') };
   }
   if (type === 'local.status' || type === 'local.shutdown') {
@@ -79,9 +92,16 @@ export function localBody(type: string, value: unknown): JsonObject {
 export function errorDto(value: unknown): JsonObject {
   const row = exactKeys(value, ['code', 'message', 'retry_after_ms', 'details'], [], 'error');
   const code = text(row.code, 'code', 1, 64);
-  if (!/^[A-Z][A-Z0-9_]*$/.test(code)) throw new ValidationError('body', 'INVALID_ARGUMENT', 'code');
-  return { code, message: text(row.message, 'message', 1, 65536),
-    retry_after_ms: row.retry_after_ms === null ? null : integer(row.retry_after_ms, 0, Number.MAX_SAFE_INTEGER, 'retry_after_ms'),
+  if (!/^[A-Z][A-Z0-9_]*$/.test(code)) {
+    throw new ValidationError('body', 'INVALID_ARGUMENT', 'code');
+  }
+  const message = text(row.message, 'message', 1, 65536);
+  let retryAfter: number | null = null;
+  if (row.retry_after_ms !== null) {
+    retryAfter = integer(row.retry_after_ms, 0, Number.MAX_SAFE_INTEGER, 'retry_after_ms');
+  }
+  return { code, message,
+    retry_after_ms: retryAfter,
     details: object(row.details, 'details') };
 }
 
@@ -93,16 +113,22 @@ export function responseEnvelope(value: unknown, channel: 'NET' | 'IPC' = 'NET')
     enumeration(row.kind, ['response'], 'kind');
     hexId(row.request_id, 'request_id');
     text(row.type, 'type', 1, 64);
-    if (row.operation_id !== null) hexId(row.operation_id, 'operation_id');
+    if (row.operation_id !== null) {
+      hexId(row.operation_id, 'operation_id');
+    }
     boolean(row.ok, 'ok');
     enumeration(row.effect, ['NONE', 'APPLIED', 'UNKNOWN'], 'effect');
     boolean(row.replayed, 'replayed');
     let errorCode: unknown = null;
     if (row.ok) {
       object(row.body);
-      if (row.error !== null) throw new ValidationError('boundary', 'RESPONSE_SHAPE');
+      if (row.error !== null) {
+        throw new ValidationError('boundary', 'RESPONSE_SHAPE');
+      }
     } else {
-      if (row.body !== null) throw new ValidationError('boundary', 'RESPONSE_SHAPE');
+      if (row.body !== null) {
+        throw new ValidationError('boundary', 'RESPONSE_SHAPE');
+      }
       errorCode = errorDto(row.error).code;
       // Lỗi local do client tạo, không được giả thành phản hồi từ server.
       if (channel === 'NET' && typeof errorCode === 'string' && errorCode.startsWith('LOCAL_')) {
@@ -111,7 +137,13 @@ export function responseEnvelope(value: unknown, channel: 'NET' | 'IPC' = 'NET')
     }
     // Type chưa hỗ trợ vẫn cần nhận được lỗi tương quan, không mở whitelist IPC.
     const unsupportedTypeError = channel === 'NET' && !row.ok && errorCode === 'INVALID_ARGUMENT';
-    if (!unsupportedTypeError) enumeration(row.type, channel === 'IPC' ? IPC_TYPES : NET_TYPES, 'type');
+    if (!unsupportedTypeError) {
+      if (channel === 'IPC') {
+        enumeration(row.type, IPC_TYPES, 'type');
+      } else {
+        enumeration(row.type, NET_TYPES, 'type');
+      }
+    }
     return row;
   });
 }
@@ -122,9 +154,12 @@ export function eventEnvelope(value: unknown, channel: 'NET' | 'IPC'): JsonObjec
     const row = exactKeys(value, ['v', 'kind', 'type', 'event_seq', 'body']);
     integer(row.v, 1, 1, 'v');
     enumeration(row.kind, ['event'], 'kind');
-    const types = channel === 'IPC'
-      ? ['local.ready', 'local.connection_changed', 'local.auth_changed', 'room.changed', 'attempt.changed']
-      : ['session.revoked', 'room.changed', 'attempt.changed'];
+    let types: string[];
+    if (channel === 'IPC') {
+      types = ['local.ready', 'local.connection_changed', 'local.auth_changed', 'room.changed', 'attempt.changed'];
+    } else {
+      types = ['session.revoked', 'room.changed', 'attempt.changed'];
+    }
     enumeration(row.type, types, 'type');
     const sequence = text(row.event_seq, 'event_seq', 1, 65536);
     if (/^(?:0|[1-9][0-9]*)$/.exec(sequence)?.[0] !== sequence) {
@@ -159,14 +194,24 @@ export function bpEnvelope(value: unknown): JsonObject {
     const kind = enumeration(row.kind, Object.keys(fields), 'kind');
     exactKeys(row, ['bridge_v', 'kind', ...fields[kind]!]);
     integer(row.bridge_v, 1, 1, 'bridge_v');
-    if (Object.hasOwn(row, 'connection_id')) id(row.connection_id, 'connection_id');
-    if (Object.hasOwn(row, 'generation')) integer(row.generation, 1, 2147483647, 'generation');
-    if (Object.hasOwn(row, 'authority_epoch')) nullableId(row.authority_epoch, 'authority_epoch');
-    if (Object.hasOwn(row, 'reason')) text(row.reason, 'reason', 1, 64);
+    if (Object.hasOwn(row, 'connection_id')) {
+      id(row.connection_id, 'connection_id');
+    }
+    if (Object.hasOwn(row, 'generation')) {
+      integer(row.generation, 1, 2147483647, 'generation');
+    }
+    if (Object.hasOwn(row, 'authority_epoch')) {
+      nullableId(row.authority_epoch, 'authority_epoch');
+    }
+    if (Object.hasOwn(row, 'reason')) {
+      text(row.reason, 'reason', 1, 64);
+    }
     switch (kind) {
       case 'init': {
         const path = text(row.server_config_path, 'server_config_path', 1, 4096);
-        if (!isAbsolute(path)) throw new ValidationError('boundary', 'CONFIG_PATH');
+        if (!isAbsolute(path)) {
+          throw new ValidationError('boundary', 'CONFIG_PATH');
+        }
         break;
       }
       case 'ready':
@@ -180,7 +225,9 @@ export function bpEnvelope(value: unknown): JsonObject {
         break;
       case 'opened': {
         const ip = text(row.peer_ip, 'peer_ip', 1, 45);
-        if (isIP(ip) === 0) throw new ValidationError('boundary', 'PEER_IP');
+        if (isIP(ip) === 0) {
+          throw new ValidationError('boundary', 'PEER_IP');
+        }
         break;
       }
       case 'request':
@@ -224,11 +271,17 @@ export function bpEnvelope(value: unknown): JsonObject {
 /** @brief Entry point cho payload đã được framer tách; không tự đọc pipe/socket. */
 export function decodeEnvelope(bytes: Uint8Array, channel: WireChannel): JsonObject | RequestDto {
   const value = decodeObject(bytes, channel);
-  if (channel === 'BP') return bpEnvelope(value);
-  if (value.kind === 'request') return requestEnvelope(value, channel);
+  if (channel === 'BP') {
+    return bpEnvelope(value);
+  }
+  if (value.kind === 'request') {
+    return requestEnvelope(value, channel);
+  }
   if (value.kind === 'response') {
     return responseEnvelope(value, channel);
   }
-  if (value.kind === 'event') return eventEnvelope(value, channel);
+  if (value.kind === 'event') {
+    return eventEnvelope(value, channel);
+  }
   throw new ValidationError('boundary', 'KIND');
 }

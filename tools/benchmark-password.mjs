@@ -17,4 +17,6 @@ console.log(JSON.stringify({
   rss_before_bytes: rssBefore, rss_after_bytes: process.memoryUsage().rss,
   process_peak_rss_kib: process.resourceUsage().maxRSS,
 }, null, 2));
-if (result.status !== 'hashed') process.exitCode = 1;
+if (result.status !== 'hashed') {
+  process.exitCode = 1;
+}

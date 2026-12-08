@@ -44,7 +44,9 @@ export class DeadlineTimers {
    */
   register(ref: ActivityRef, deadline: bigint, onDue: () => void): void {
     this.requireIdleTransaction();
-    if (this.stopped) throw new Error('Deadline timers stopped');
+    if (this.stopped) {
+      throw new Error('Deadline timers stopped');
+    }
     this.entries.set(`${ref.kind}:${ref.id}`, { deadline, onDue });
     this.armWakeup();
   }
@@ -69,8 +71,12 @@ export class DeadlineTimers {
     const now = this.now().mono_ms;
     const due = [...this.entries].filter(([, entry]) => entry.onDue !== null && entry.deadline <= now)
       .sort(([, left], [, right]) => {
-        if (left.deadline < right.deadline) return -1;
-        if (left.deadline > right.deadline) return 1;
+        if (left.deadline < right.deadline) {
+          return -1;
+        }
+        if (left.deadline > right.deadline) {
+          return 1;
+        }
         return 0;
       });
     let count = 0;
@@ -78,7 +84,9 @@ export class DeadlineTimers {
       for (const [key, entry] of due) {
         // Callback trước có thể hủy/thay lịch của resource sau; không chạy bản cũ đã bị thay thế.
         const onDue = entry.onDue;
-        if (this.entries.get(key) !== entry || onDue === null) continue;
+        if (this.entries.get(key) !== entry || onDue === null) {
+          continue;
+        }
         // Giữ deadline để khóa write nếu chốt DB lỗi, nhưng không tự gọi lại callback mỗi lượt.
         entry.onDue = null;
         count++;
@@ -100,25 +108,40 @@ export class DeadlineTimers {
 
   /** @brief Bảo vệ ranh giới commit; không thêm transaction hook hoặc commit lồng. */
   private requireIdleTransaction(): void {
-    if (this.db.isTransaction) throw new Error('Deadline scheduling requires a completed transaction');
+    if (this.db.isTransaction) {
+      throw new Error('Deadline scheduling requires a completed transaction');
+    }
   }
 
   /** @brief Dùng timer chuẩn để đánh thức, rồi xét lại monotonic vì callback có thể sớm/muộn. */
   private armWakeup(): void {
     clearTimeout(this.wakeup);
     this.wakeup = undefined;
-    if (this.stopped) return;
+    if (this.stopped) {
+      return;
+    }
     let nearest: bigint | undefined;
     for (const entry of this.entries.values()) {
-      if (entry.onDue !== null && (nearest === undefined || entry.deadline < nearest)) nearest = entry.deadline;
+      if (entry.onDue !== null && (nearest === undefined || entry.deadline < nearest)) {
+        nearest = entry.deadline;
+      }
     }
-    if (nearest === undefined) return;
+    if (nearest === undefined) {
+      return;
+    }
     const deadline = nearest;
     const remaining = deadline - this.now().mono_ms;
+    let delay = 1;
+    if (remaining > 0n) {
+      delay = Number(remaining);
+    }
     this.wakeup = setTimeout(() => {
       this.wakeup = undefined;
-      if (this.now().mono_ms < deadline) this.armWakeup();
-      else this.onWake();
-    }, Number(remaining > 0n ? remaining : 1n));
+      if (this.now().mono_ms < deadline) {
+        this.armWakeup();
+      } else {
+        this.onWake();
+      }
+    }, delay);
   }
 }

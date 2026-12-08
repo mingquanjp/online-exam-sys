@@ -9,8 +9,12 @@ type CanonicalBody = { readonly [key: string]: CanonicalValue };
  * @returns Chuỗi JSON không có khoảng trắng phân cách.
  */
 function encodeCanonical(value: CanonicalValue): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(encodeCanonical).join(',')}]`;
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(encodeCanonical).join(',')}]`;
+  }
 
   // Ghép trực tiếp để JSON.stringify không sắp lại những key giống số theo giá trị số.
   const fields = Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${encodeCanonical(value[key])}`);

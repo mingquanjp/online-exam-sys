@@ -29,10 +29,13 @@ export class UserActivityRepository {
    */
   find(userId: DbId): ActivityRef | null {
     const row = this.byUser.get(bindId(userId));
-    if (row === undefined) return null;
-    return row.room_id !== null
-      ? { kind: 'ROOM', id: row.room_id as string }
-      : { kind: 'PRACTICE', id: row.practice_attempt_id as string };
+    if (row === undefined) {
+      return null;
+    }
+    if (row.room_id !== null) {
+      return { kind: 'ROOM', id: row.room_id as string };
+    }
+    return { kind: 'PRACTICE', id: row.practice_attempt_id as string };
   }
 
   /**
@@ -51,10 +54,13 @@ export class UserActivityRepository {
    */
   canReserve(userId: DbId, ref: ActivityRef): boolean {
     requireTransaction(this.db);
-    const sql = ref.kind === 'ROOM'
-      ? `SELECT 1 FROM rooms JOIN room_members ON room_members.room_id = rooms.id
-         WHERE rooms.id = ? AND room_members.user_id = ? AND rooms.state = 'WAITING'`
-      : `SELECT 1 FROM attempts WHERE id = ? AND user_id = ? AND kind = 'PRACTICE' AND state = 'OPEN'`;
+    let sql: string;
+    if (ref.kind === 'ROOM') {
+      sql = `SELECT 1 FROM rooms JOIN room_members ON room_members.room_id = rooms.id
+         WHERE rooms.id = ? AND room_members.user_id = ? AND rooms.state = 'WAITING'`;
+    } else {
+      sql = `SELECT 1 FROM attempts WHERE id = ? AND user_id = ? AND kind = 'PRACTICE' AND state = 'OPEN'`;
+    }
     return this.db.prepare(sql).get(bindId(ref.id), bindId(userId)) !== undefined;
   }
 
@@ -66,8 +72,15 @@ export class UserActivityRepository {
   add(userId: DbId, ref: ActivityRef): void {
     requireTransaction(this.db);
     const resourceId = bindId(ref.id);
-    this.insert.run(bindId(userId), ref.kind === 'ROOM' ? resourceId : null,
-      ref.kind === 'PRACTICE' ? resourceId : null);
+    let roomId: bigint | null = null;
+    let practiceId: bigint | null = null;
+    if (ref.kind === 'ROOM') {
+      roomId = resourceId;
+    }
+    if (ref.kind === 'PRACTICE') {
+      practiceId = resourceId;
+    }
+    this.insert.run(bindId(userId), roomId, practiceId);
   }
 
   /**
@@ -78,7 +91,10 @@ export class UserActivityRepository {
    */
   release(userId: DbId, ref: ActivityRef): boolean {
     requireTransaction(this.db);
-    const statement = ref.kind === 'ROOM' ? this.removeRoom : this.removePractice;
+    let statement = this.removePractice;
+    if (ref.kind === 'ROOM') {
+      statement = this.removeRoom;
+    }
     return statement.run(bindId(userId), bindId(ref.id)).changes === 1n;
   }
 }

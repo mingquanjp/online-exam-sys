@@ -9,12 +9,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CHECK(condition) do { \
-    if (!(condition)) { \
-        fprintf(stderr, "line %d: %s\n", __LINE__, #condition); \
-        exit(EXIT_FAILURE); \
-    } \
-} while (0)
+#define CHECK(condition)                                            \
+    do {                                                            \
+        if (!(condition)) {                                         \
+            fprintf(stderr, "line %d: %s\n", __LINE__, #condition); \
+            exit(EXIT_FAILURE);                                     \
+        }                                                           \
+    } while (0)
 
 /** @brief Đối chiếu payload nguyên byte và giải phóng ownership của caller. */
 static void expect_frame(RxFrame *frame, const void *bytes, size_t len) {

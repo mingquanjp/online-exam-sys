@@ -26,7 +26,10 @@ export function clockNow(): ClockReading {
 export function admitBeforeDeadline(tx: Tx, deadlineMono: bigint, now: ClockNow = clockNow): ClockReading | null {
   requireTransaction(tx);
   const admitted = now();
-  return admitted.mono_ms < deadlineMono ? admitted : null;
+  if (admitted.mono_ms < deadlineMono) {
+    return admitted;
+  }
+  return null;
 }
 
 /**

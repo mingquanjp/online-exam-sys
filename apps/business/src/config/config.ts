@@ -32,7 +32,9 @@ export type ClientConfig = typeof clientDefaults & { server_host: string; server
 
 /** @brief Đọc chuỗi theo helper chung, chuyển lỗi về vocabulary config. */
 function stringField(value: unknown, field: string, max: number): string {
-  if (typeof value !== 'string') throw new ConfigError('type', field);
+  if (typeof value !== 'string') {
+    throw new ConfigError('type', field);
+  }
   try { return text(value, field, 1, max); }
   catch { throw new ConfigError('string', field); }
 }
@@ -40,18 +42,30 @@ function stringField(value: unknown, field: string, max: number): string {
 /** @brief Ghép từ config dir và normalize lexical; không đụng filesystem hay expand shell. */
 export function resolveConfigPath(value: unknown, configPath: string, field: string): string {
   const raw = stringField(value, field, 4096);
-  if (!raw.trim()) throw new ConfigError('string', field);
+  if (!raw.trim()) {
+    throw new ConfigError('string', field);
+  }
   const resolved = path.resolve(path.dirname(configPath), raw);
-  if (Buffer.byteLength(resolved) > 4096) throw new ConfigError('bound', field);
+  if (Buffer.byteLength(resolved) > 4096) {
+    throw new ConfigError('bound', field);
+  }
   return resolved;
 }
 
 /** @brief Kiểm host, dùng isIP có sẵn để phân biệt IPv4/IPv6 với hostname. */
 function host(value: unknown, field: string, client: boolean): string {
   const result = stringField(value, field, 255);
-  if (/\s|[\x00-\x1f\x7f/]/u.test(result) || result.includes('://')) throw new ConfigError('string', field);
+  if (/\s|[\x00-\x1f\x7f/]/u.test(result) || result.includes('://')) {
+    throw new ConfigError('string', field);
+  }
   const version = isIP(result);
-  if (client ? version !== 4 || result === '0.0.0.0' : version === 0 && /[:\[\]]/.test(result)) {
+  let invalidHost: boolean;
+  if (client) {
+    invalidHost = version !== 4 || result === '0.0.0.0';
+  } else {
+    invalidHost = version === 0 && /[:\[\]]/.test(result);
+  }
+  if (invalidHost) {
     throw new ConfigError('string', field);
   }
   return result;
@@ -59,35 +73,58 @@ function host(value: unknown, field: string, client: boolean): string {
 
 /** @brief Kiểm số theo giá trị; default chỉ áp khi không có own key. */
 function numberField(row: JsonObject, field: string, min: number, max: number, fallback?: number): number {
-  if (!Object.hasOwn(row, field) && fallback === undefined) throw new ConfigError('missing', field);
-  if (Object.hasOwn(row, field) && (typeof row[field] !== 'number' || !Number.isInteger(row[field]))) throw new ConfigError('type', field);
+  if (!Object.hasOwn(row, field) && fallback === undefined) {
+    throw new ConfigError('missing', field);
+  }
+  if (Object.hasOwn(row, field) && (typeof row[field] !== 'number' || !Number.isInteger(row[field]))) {
+    throw new ConfigError('type', field);
+  }
   try {
-    return fallback === undefined ? integer(row[field], min, max, field) : optionalInteger(row, field, fallback, min, max);
+    if (fallback === undefined) {
+      return integer(row[field], min, max, field);
+    }
+    return optionalInteger(row, field, fallback, min, max);
   } catch { throw new ConfigError('bound', field); }
 }
 
 /** @brief Kiểm các quan hệ độc lập với fixed profile, để không giấu lỗi quan hệ sau default. */
 export function checkServerRelations(config: ServerConfig): void {
-  if (config.max_unauthenticated_connections > config.max_connections) throw new ConfigError('relation', 'max_unauthenticated_connections');
-  if (config.peer_idle_timeout_ms <= config.heartbeat_interval_ms) throw new ConfigError('relation', 'peer_idle_timeout_ms');
-  if (config.tx_queue_max_bytes - 8192 < config.max_payload_bytes + 4) throw new ConfigError('relation', 'tx_queue_max_bytes');
+  if (config.max_unauthenticated_connections > config.max_connections) {
+    throw new ConfigError('relation', 'max_unauthenticated_connections');
+  }
+  if (config.peer_idle_timeout_ms <= config.heartbeat_interval_ms) {
+    throw new ConfigError('relation', 'peer_idle_timeout_ms');
+  }
+  if (config.tx_queue_max_bytes - 8192 < config.max_payload_bytes + 4) {
+    throw new ConfigError('relation', 'tx_queue_max_bytes');
+  }
   for (const field of ['command_queue_max_bytes', 'completion_queue_max_bytes'] as const) {
-    if (config[field] - 524288 < config.bridge_max_payload_bytes + 4) throw new ConfigError('relation', field);
+    if (config[field] - 524288 < config.bridge_max_payload_bytes + 4) {
+      throw new ConfigError('relation', field);
+    }
   }
 }
 
 /** @brief Kiểm queue IPC phải chứa được frame tối đa, gồm 4 byte header. */
 export function checkClientRelations(config: ClientConfig): void {
-  if (config.ipc_tx_max_bytes < config.max_payload_bytes + 4) throw new ConfigError('relation', 'ipc_tx_max_bytes');
+  if (config.ipc_tx_max_bytes < config.max_payload_bytes + 4) {
+    throw new ConfigError('relation', 'ipc_tx_max_bytes');
+  }
 }
 
 /** @brief Kiểm tập khóa qua helper chung; chỉ nêu key lạ nếu là identifier ASCII ngắn. */
 function keys(row: JsonObject, required: string[], optional: string[]): void {
   try { exactKeys(row, required, optional); }
   catch (error) {
-    if (error instanceof ValidationError && required.includes(error.field ?? '')) throw new ConfigError('missing', error.field);
+    if (error instanceof ValidationError && required.includes(error.field ?? '')) {
+      throw new ConfigError('missing', error.field);
+    }
     const key = Object.keys(row).find((key) => !required.includes(key) && !optional.includes(key));
-    throw new ConfigError('unknown', key && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.exec(key)?.[0] === key ? key : null);
+    let safeKey: string | null = null;
+    if (key && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.exec(key)?.[0] === key) {
+      safeKey = key;
+    }
+    throw new ConfigError('unknown', safeKey);
   }
 }
 
@@ -97,7 +134,15 @@ function keys(row: JsonObject, required: string[], optional: string[]): void {
 function decode(bytes: Uint8Array): JsonObject {
   try { return decodeJsonObject(bytes, { bytes: bytes.byteLength, depth: 16 }); }
   catch (error) {
-    throw new ConfigError(error instanceof ValidationError && error.reason === 'DUPLICATE_KEY' ? 'duplicate' : 'json', error instanceof ValidationError ? error.field : null);
+    let category = 'json';
+    let field: string | null = null;
+    if (error instanceof ValidationError) {
+      field = error.field;
+      if (error.reason === 'DUPLICATE_KEY') {
+        category = 'duplicate';
+      }
+    }
+    throw new ConfigError(category, field);
   }
 }
 
@@ -108,22 +153,45 @@ function decode(bytes: Uint8Array): JsonObject {
  */
 export function parseServerConfig(bytes: Uint8Array, configPath: string): ServerConfig {
   stringField(configPath, 'config_path', 4096);
-  if (!path.isAbsolute(configPath)) throw new ConfigError('string', 'config_path');
+  if (!path.isAbsolute(configPath)) {
+    throw new ConfigError('string', 'config_path');
+  }
   const row = decode(bytes);
   keys(row, ['bind_host', 'port', 'database_path', 'log_directory'], [...Object.keys(serverDefaults), 'node_executable', 'business_entry_path']);
   const numbers = { ...serverDefaults };
   for (const field of Object.keys(serverDefaults) as (keyof typeof serverDefaults)[]) {
     const timeout = field === 'business_startup_timeout_ms' || field === 'business_shutdown_timeout_ms';
-    numbers[field] = numberField(row, field, timeout ? 1000 : serverDefaults[field], timeout ? 60000 : serverDefaults[field], serverDefaults[field]);
+    let min = serverDefaults[field];
+    let max = serverDefaults[field];
+    if (timeout) {
+      min = 1000;
+      max = 60000;
+    }
+    numbers[field] = numberField(row, field, min, max, serverDefaults[field]);
   }
-  const executable = Object.hasOwn(row, 'node_executable') ? stringField(row.node_executable, 'node_executable', 4096) : 'node';
-  if (executable !== 'node' && !path.isAbsolute(executable)) throw new ConfigError('string', 'node_executable');
+  let executable = 'node';
+  if (Object.hasOwn(row, 'node_executable')) {
+    executable = stringField(row.node_executable, 'node_executable', 4096);
+  }
+  if (executable !== 'node' && !path.isAbsolute(executable)) {
+    throw new ConfigError('string', 'node_executable');
+  }
+  const bindHost = host(row.bind_host, 'bind_host', false);
+  const port = numberField(row, 'port', 1, 65535);
+  const databasePath = resolveConfigPath(row.database_path, configPath, 'database_path');
+  const logDirectory = resolveConfigPath(row.log_directory, configPath, 'log_directory');
+  let nodeExecutable = executable;
+  if (executable !== 'node') {
+    nodeExecutable = resolveConfigPath(executable, configPath, 'node_executable');
+  }
+  let businessEntry: unknown = '../apps/business/dist/main.js';
+  if (Object.hasOwn(row, 'business_entry_path')) {
+    businessEntry = row.business_entry_path;
+  }
+  const businessEntryPath = resolveConfigPath(businessEntry, configPath, 'business_entry_path');
   const config: ServerConfig = {
-    ...numbers, bind_host: host(row.bind_host, 'bind_host', false), port: numberField(row, 'port', 1, 65535),
-    database_path: resolveConfigPath(row.database_path, configPath, 'database_path'),
-    log_directory: resolveConfigPath(row.log_directory, configPath, 'log_directory'),
-    node_executable: executable === 'node' ? executable : resolveConfigPath(executable, configPath, 'node_executable'),
-    business_entry_path: resolveConfigPath(Object.hasOwn(row, 'business_entry_path') ? row.business_entry_path : '../apps/business/dist/main.js', configPath, 'business_entry_path'),
+    ...numbers, bind_host: bindHost, port, database_path: databasePath,
+    log_directory: logDirectory, node_executable: nodeExecutable, business_entry_path: businessEntryPath,
   };
   checkServerRelations(config);
   return config;
