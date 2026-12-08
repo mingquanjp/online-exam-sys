@@ -50,6 +50,10 @@ int reactor_step(Reactor *reactor, struct pollfd *bridge_fds, size_t bridge_coun
  * phải kết thúc/drop ticket BP theo contract. STALE không chạm socket tái dùng.
  */
 ReactorSend reactor_send(Reactor *reactor, ReactorTarget target, const cJSON *root);
+/* Hoàn tất pending transport khi T49 loại response đúng vé do epoch cũ. Root đã validate.
+ * REACTOR_SENT báo đã giải phóng slot; API này không đưa byte nào vào TCP TX.
+ */
+ReactorSend reactor_discard_response(Reactor *reactor, ReactorTarget target, const cJSON *root);
 /* Mirror từ binding control đã validate; không xác thực hoặc cấp quyền tại C.
  * false do quota unauth: không đổi mirror/đóng sớm. T49 chặn domain theo epoch
  * Node, enqueue terminal ACK nếu có rồi close_after_flush (hoặc close khi lỗi).
