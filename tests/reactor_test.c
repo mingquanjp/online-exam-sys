@@ -67,7 +67,11 @@ static ReactorAdmission request(void *context, ReactorTarget target, const cJSON
     return REACTOR_ACCEPTED;
 }
 
-/** @brief Ghi lý do close không ghi payload/token; callback không gọi lại reactor. */
+/** @brief Ghi lý do close và dọn mirror BP trong fixture.
+ * @param[in,out] context Fixture đang theo dõi các kết nối thật.
+ * @param[in] target Định danh kết nối vừa đóng.
+ * @param[in] reason Lý do mượn từ reactor, sao chép trước khi callback trả về.
+ */
 static void closed(void *context, ReactorTarget target, const char *reason) {
     Fixture *f = context;
     CHECK(target.connection_id > 0 && f->closed < 256);
@@ -763,7 +767,13 @@ static void test_real_clock_and_reset(void) {
     puts("PASS: real monotonic clock + TCP reset with queued output, peer isolation");
 }
 
-/** @brief Dựng completion BP từ request mà reactor vừa nhận qua TCP. */
+/** @brief Dựng completion BP từ request mà reactor vừa nhận qua TCP.
+ * @param[in] f Fixture giữ request gốc.
+ * @param[in] target Định danh TCP peer của completion.
+ * @param[in] terminal Cờ ngoại lệ epoch dành cho ACK auth.
+ * @param[in] epoch Epoch dạng thập phân, NULL biểu diễn null trên wire.
+ * @return Tree JSON mới, caller giải phóng bằng cJSON_Delete.
+ */
 static cJSON *bp_reply(Fixture *f, ReactorTarget target, bool terminal, const char *epoch) {
     cJSON *root = cJSON_Duplicate(f->last_request, true);
     CHECK(root && cJSON_ReplaceItemInObjectCaseSensitive(root, "kind", cJSON_CreateString("response")));
@@ -779,12 +789,22 @@ static cJSON *bp_reply(Fixture *f, ReactorTarget target, bool terminal, const ch
     CHECK(cJSON_AddStringToObject(wrapper, "connection_id", id));
     CHECK(cJSON_AddNumberToObject(wrapper, "generation", target.generation));
     CHECK(cJSON_AddBoolToObject(wrapper, "terminal_auth", terminal));
-    CHECK(cJSON_AddItemToObject(wrapper, "authority_epoch", epoch ? cJSON_CreateString(epoch) : cJSON_CreateNull()));
+    cJSON *authority;
+    if (epoch) {
+        authority = cJSON_CreateString(epoch);
+    } else {
+        authority = cJSON_CreateNull();
+    }
+    CHECK(authority && cJSON_AddItemToObject(wrapper, "authority_epoch", authority));
     CHECK(cJSON_AddItemToObject(wrapper, "payload", root));
     return wrapper;
 }
 
-/** @brief Đưa output fixture qua JSON bytes và validator BP của router. */
+/** @brief Đưa output fixture qua JSON bytes và validator BP của router.
+ * @param[in,out] router Router nhận và xử lý payload.
+ * @param[in] message Tree mượn từ test; test giữ quyền giải phóng.
+ * @return Kết quả route của module BP.
+ */
 static BpRouteResult route(BpRouter *router, cJSON *message) {
     char *wire = cJSON_PrintUnformatted(message);
     CHECK(wire);
@@ -853,7 +873,11 @@ static void test_bp_route(void) {
     bp_router_free(router);
 }
 
-/** @brief Áp binding fixture theo identity TCP thật. */
+/** @brief Áp binding fixture theo identity TCP thật.
+ * @param[in,out] router Router đang giữ mirror.
+ * @param[in] target Định danh TCP peer cần áp binding.
+ * @param[in] authenticated true để gắn user/epoch fixture, false để revoke.
+ */
 static void apply_test_binding(BpRouter *router, ReactorTarget target, bool authenticated) {
     char json[256];
     const char *binding = "null";
@@ -990,7 +1014,11 @@ static void test_bp_logout_at_unauth_limit(void) {
     bp_router_free(f.router);
 }
 
-/** @brief Chạy các ca component thực; không nhận nghiệm thu Node/SQLite/LAN/tải thi. */
+/** @brief Chạy test reactor mặc định hoặc test routing BP với --bp.
+ * @param[in] argc Số đối số dòng lệnh.
+ * @param[in] argv Danh sách đối số dòng lệnh.
+ * @return 0 nếu nhóm test đã chọn hoàn tất.
+ */
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--bp") == 0) {
         test_bp_route();

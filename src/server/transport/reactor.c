@@ -647,7 +647,11 @@ int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int
     return 0;
 }
 
-/** @brief Đối chiếu response đã validate với metadata pending của peer. */
+/** @brief Đối chiếu response đã validate với metadata pending của peer.
+ * @param[in,out] peer Peer sở hữu các slot request đang chờ.
+ * @param[in] root NET response đã validate, chỉ mượn trong lời gọi.
+ * @return Slot mượn từ peer, hoặc NULL nếu ID, type hay operation_id lệch.
+ */
 static Pending *match_response(Peer *peer, const cJSON *root) {
     Pending *slot = find_pending(peer, text(root, "request_id"));
     const cJSON *operation = cJSON_GetObjectItemCaseSensitive(root, "operation_id");
@@ -662,7 +666,10 @@ static Pending *match_response(Peer *peer, const cJSON *root) {
     return slot;
 }
 
-/** @brief Trả slot transport sau khi gửi hoặc loại response đã đối chiếu. */
+/** @brief Trả slot transport sau khi gửi hoặc loại response đã đối chiếu.
+ * @param[in,out] peer Peer cần cập nhật bộ đếm và thời hạn auth đang chờ.
+ * @param[in,out] slot Slot đang dùng thuộc peer; được đặt về rỗng sau lời gọi.
+ */
 static void complete_response(Peer *peer, Pending *slot) {
     peer->pending_bytes -= slot->bytes;
     if (slot->auth) {
@@ -696,7 +703,8 @@ ReactorSend reactor_send(Reactor *r, ReactorTarget target, const cJSON *root) {
         return REACTOR_INVALID;
     }
     if (!enqueue(p, root, TX_NORMAL, now_ms(r))) {
-        close_peer(r, p, "TX_FULL"); return REACTOR_FULL;
+        close_peer(r, p, "TX_FULL");
+        return REACTOR_FULL;
     }
     if (slot) {
         complete_response(p, slot);
@@ -704,7 +712,14 @@ ReactorSend reactor_send(Reactor *r, ReactorTarget target, const cJSON *root) {
     return REACTOR_SENT;
 }
 
-/** @brief Trả slot transport cho response sai epoch mà router đã đối chiếu vé BP. */
+/** @brief Trả slot transport cho response sai epoch mà router đã đối chiếu vé BP.
+ * @param[in,out] r Reactor sở hữu các slot TCP đang chờ.
+ * @param[in] target Định danh kết nối gồm connection_id và generation.
+ * @param[in] root NET response đã validate; tree vẫn thuộc caller.
+ * @return REACTOR_SENT nếu đã trả slot, REACTOR_STALE nếu peer đã đóng hoặc
+ * đang đóng, REACTOR_INVALID nếu response không khớp request đang chờ.
+ * @note Hàm không đưa frame vào TCP TX.
+ */
 ReactorSend reactor_discard_response(Reactor *r, ReactorTarget target, const cJSON *root) {
     Peer *peer = find_peer(r, target);
     if (!peer || peer->closing) {
