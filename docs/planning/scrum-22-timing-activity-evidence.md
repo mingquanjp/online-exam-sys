@@ -2,8 +2,9 @@
 
 Ngày tự kiểm: 08/12/2026. Ticket nguồn: [EXAM-T14](sprint-1-tickets.md#exam-t14),
 SCRUM-22; Minh Quân triển khai, cần Hoàng Quân review chéo trước merge.
-Base `main`: `c465e54`; nhánh `feature/SCRUM-22-clock-timer-activity`.
-SCRUM-42 giữ riêng ở `3b41310`, không đưa code hash vào nhánh này.
+Base `main` đã tích hợp: `ec84722`; nhánh `feature/SCRUM-22-clock-timer-activity`.
+SCRUM-16 và SCRUM-42 đã có trên main qua PR #13/#14; diff SCRUM-22 không đưa lại
+code reactor/hash của hai PR đó.
 
 ## Mục tiêu và nguồn
 
@@ -45,7 +46,7 @@ qua runner migration/transaction thật; không đọc hoặc đổi DB ứng d�
 | Lệnh | Kết quả |
 | --- | --- |
 | `npm run test:timing --workspace @exam/business` | **21/21 PASS**. Build TS và test clock/timer/activity mới. |
-| `node --test apps/business/tests/*.test.mjs` | **162/162 PASS**, không skip. Gồm cả 21 test mới và regression storage/DB/ledger/config/validation/BP output. |
+| `node --test apps/business/tests/*.test.mjs` | **176/176 PASS**, không skip. Gồm 21 test mới, 14 test auth và regression storage/DB/ledger/config/validation/BP output. |
 | `npm run check` | **PASS** typecheck desktop/business và build desktop/business. Không là UI hoặc mạng đã chạy. |
 | `npm run check:business` | **PASS** build và `--version` smoke, Node 24.15.0 / SQLite 3.51.3. Smoke không thay test nghiệp vụ. |
 | `git diff --check` và kiểm whitespace file mới/đường dẫn Markdown cục bộ | **PASS**. |

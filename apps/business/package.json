@@ -13,6 +13,8 @@
     "test:storage": "npm run build && node --test tests/storage.test.mjs tests/database.test.mjs tests/operations.test.mjs",
     "test:validation": "npm run build && node --test tests/validation.test.mjs tests/operation-fingerprint.test.mjs",
     "test:config": "npm run build && node --test tests/config.test.mjs",
+    "test:auth": "npm run build && node --test tests/password.test.mjs",
+    "benchmark:auth": "npm run build && node ../../tools/benchmark-password.mjs",
     "test:timing": "npm run build && node --test tests/timing-activity.test.mjs"
   },
   "devDependencies": {
