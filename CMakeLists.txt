@@ -34,8 +34,12 @@ add_library(exam_server_logging STATIC src/server/bridge/log.c)
 target_include_directories(exam_server_logging PUBLIC src/server/bridge)
 target_link_libraries(exam_server_logging PUBLIC exam_common Threads::Threads)
 
+add_library(exam_server_bridge STATIC src/server/bridge/bp_router.c)
+target_include_directories(exam_server_bridge PUBLIC src/server/bridge)
+target_link_libraries(exam_server_bridge PUBLIC exam_server_transport)
+
 add_executable(exam-server src/server/main.c)
-target_link_libraries(exam-server PRIVATE exam_server_transport sodium::sodium)
+target_link_libraries(exam-server PRIVATE exam_server_bridge sodium::sodium)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -48,9 +52,11 @@ if(BUILD_TESTING)
     set_tests_properties(logging.bounded PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 30)
 
     add_executable(exam-reactor-test tests/reactor_test.c)
-    target_link_libraries(exam-reactor-test PRIVATE exam_server_transport exam_server_logging)
+    target_link_libraries(exam-reactor-test PRIVATE exam_server_bridge exam_server_logging)
     add_test(NAME transport.reactor COMMAND exam-reactor-test)
     set_tests_properties(transport.reactor PROPERTIES TIMEOUT 30)
+    add_test(NAME transport.bp-routing COMMAND exam-reactor-test --bp)
+    set_tests_properties(transport.bp-routing PROPERTIES TIMEOUT 30)
 
     add_executable(exam-config-test tests/config_test.c)
     target_link_libraries(exam-config-test PRIVATE exam_common)
