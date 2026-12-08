@@ -66,9 +66,12 @@ xảy ra lỗi cùng mã SQLite nếu có. Dispatcher dùng phần này cho log 
 - Start: domain kiểm chủ/version/hạn + generator tạo đủ đề → start → receipt
   → commit. Cancel/end: đổi state, release đúng room cho roster, cùng transaction
   với receipt và finalizer khi cần. Cancel giữ roster, không tạo/chấm bài.
-- `UserActivityRepository.add` chưa là `reserve_activity`: helper T14 còn phải
-  kiểm đúng user/state, cùng ref thì no-op, khác ref thì ACTIVE_ACTIVITY, và cap
-  50. PK/XOR không tự kiểm được những điều kiện nhiều bảng này.
+- `UserActivityRepository.add` là query thô, không thay `reserve_activity`.
+  SCRUM-22/T14 cung cấp `ActivityReservations` trong
+  [domain](../domain/README.md#clock-timer-và-activity--scrum-22--exam-t14), dùng
+  `canReserve` kiểm membership/state hoặc PRACTICE OPEN đúng user trước insert.
+  Helper xử lý cùng ref no-op, khác ref ACTIVE_ACTIVITY và cap global 50 trong
+  transaction caller; PK/XOR không tự kiểm được các điều kiện nhiều bảng này.
 
 `npm run test:storage --workspace @exam/business` chạy test repository, migration
 và ledger/admission trên file SQLite tạm. Dispatcher gọi `readAdmissionCapacity`

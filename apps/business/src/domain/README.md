@@ -2,4 +2,74 @@
 
 A viết auth/session/permissions và room/membership/activity/timer. B viết bank/generator/attempt/answer/finalizer/practice/results. Handler chạy qua dispatcher tuần tự, mỗi use case có một transaction owner.
 
-Thư mục đã chuẩn bị cho bước triển khai.
+## Clock, timer và activity — SCRUM-22 / EXAM-T14
+
+Nguồn: 01 D03/D05 và AC-19/21/26; 02 §5/7.2/9; 03 §10.4/16.2;
+[hợp đồng chung §5](../../../../docs/planning/shared-interface-contracts.md#5-hợp-đồng-node-db--clock--activity--generator--finalizer).
+Không đổi wire, V03 hoặc schema.
+
+| API | Trách nhiệm |
+| --- | --- |
+| `clockNow()` | Trả `{utc_ms:number, mono_ms:bigint}`. UTC lưu DB/DTO, monotonic milliseconds dùng trong instance. Không serialize bigint ra NET/BP. |
+| `admitBeforeDeadline(tx, deadlineMono, now?)` | Yêu cầu transaction đã mở; đọc clock mới và trả mốc khi `mono < deadline`, null khi hết giờ. Caller phân loại theo state/reason, không tự gán mọi null thành DEADLINE_EXCEEDED. |
+| `restoreWaitingDeadline(waitingExpiresAt, now?)` | Startup đổi **thời gian còn lại** từ UTC đã lưu sang mono. Hết hạn thì due ngay; không dùng để tính lại hạn trong instance. K07 không cho resume ca RUNNING/OPEN sau restart. |
+| `ActivityReservations(db).reserve(userId, ref)` | Cùng ref no-op, khác ref ACTIVE_ACTIVITY, global đủ 50 RESOURCE_LIMIT. Reservation mới cần membership WAITING hoặc PRACTICE OPEN đúng user. |
+| `ActivityReservations(db).release(userId, ref)` | Xóa đúng cặp user/kind/id; thiếu/sai ref no-op. Không tự commit hoặc thay đổi room/attempt. |
+| `DeadlineTimers(db, onWake, now?)` | Registry RAM, `register(ref, deadline, onDue)`, `getDeadline(ref)`, `cancel(ref)`, `runDue()`, `stop()`. Mỗi ROOM/PRACTICE chỉ có một entry; một `setTimeout` đánh thức hạn gần nhất. |
+
+`reserve`/`release` trả `TransactionResult<void>` cho wrapper hiện có, cùng kết nối
+với repository của caller. Query mới `UserActivityRepository.canReserve` chỉ kiểm
+liên kết/state; SQL cố định, bind ID qua helper có sẵn. Ref mới không hợp lệ là
+lỗi invariant được ném để rollback toàn use case. Handler phải kiểm quyền/state/
+hạn và trả lỗi giao thức thích hợp **trước** helper; helper không là API auth.
+Đã giữ đúng ref thì no-op theo contract, handler vẫn phải kiểm điều kiện rejoin.
+
+### Luồng consumer cần tuân theo
+
+- **Create/join/practice:** `withTransaction` tạo room/member hoặc attempt →
+  `reserve` → ghi receipt → commit. Lỗi capacity hoặc bước sau phải rollback
+  mọi hàng vừa tạo, không chỉ reservation.
+- **Save/submit mới:** auth/schema + tra receipt theo quyền → `withTransaction`
+  → kiểm state → đọc deadline đã lưu bằng `getDeadline(ref)` → `admitBeforeDeadline`
+  → revision/mutation + receipt → commit. Resource đang hoạt động thiếu deadline
+  là lỗi invariant, không được coi là còn giờ hoặc tính lại từ UTC.
+  Không await, hash hoặc I/O ở giữa. BEGIN/validation qua hạn không được dùng
+  mốc trước đó; nhận hợp lệ trước hạn có thể commit sau hạn. Receipt cũ được
+  replay trước khi xét state/deadline theo 03 §10.4.
+- **Start:** caller chuẩn bị đủ snapshot, lấy cặp clock và lưu start/deadline
+  chung trong transaction. Chỉ sau commit mới `register` lịch thi cùng ROOM key,
+  thay lịch WAITING. Rollback giữ lịch chờ cũ. Hạn UTC và mono tính từ cùng cặp
+  mốc + cùng duration; không tính lại hạn theo thời điểm ACK/nhận đề.
+- **Terminal:** sau cancel/end hoặc practice finalize commit mới hủy timer.
+  Release activity trong cùng transaction đổi state. EXAM nộp sớm không release,
+  không hủy deadline chung; disconnect/logout cũng không release.
+- **Startup WAITING:** đọc UTC còn lại qua `restoreWaitingDeadline`. Phòng quá
+  hạn được cancel trước ready/listen; phòng còn hạn đăng ký lịch còn lại. Đổi
+  config/join/reconnect không gọi lại hàm để gia hạn.
+
+### Nối timer vào dispatcher
+
+`onWake` chỉ đánh thức/enqueue lượt xử lý dispatcher, không tự chạy SQL. Dispatcher
+gọi `runDue()` trước mỗi command và trước yield; khi idle cũng phải xử lý wake.
+`runDue()` gọi các callback đồng bộ theo hạn. Callback đọc lại state, tự dùng
+`withTransaction` và chỉ phát response/event sau commit. Timer WAITING đến muộn
+không được cancel phòng RUNNING. Guard chặn register/cancel/runDue trong transaction
+để không để lịch RAM đi trước commit; không thêm transaction hook hoặc BEGIN lồng.
+
+Registry dùng `Map` và `setTimeout`/`clearTimeout` chuẩn. Callback đánh thức đọc
+lại monotonic nếu timer thức sớm. Chỉ xử lý tập due tại đầu lượt, tối đa một entry
+cho mỗi resource đang giữ; callback tự re-register không tạo vòng lặp vô hạn
+trong lượt đó. Không có heap, thread hoặc timer theo từng thí sinh EXAM.
+
+Khi callback chốt DB lỗi, consumer xử lý FINALIZATION_PENDING/retry hữu hạn theo
+02/03; registry không giả báo chốt thành công, không tự gia hạn hoặc tạo retry
+policy mới. Entry đã dispatch giữ deadline và đánh dấu callback đã chạy, không
+tự chạy lặp. Nhờ đó `getDeadline` vẫn khóa write khi DB còn OPEN/WAITING. Consumer
+chủ động retry hữu hạn; không thay deadline nghiệp vụ bằng thời điểm retry.
+Callback throw được truyền về dispatcher, các entry chưa chạy vẫn còn.
+Shutdown gọi `stop()` trước khi đóng DB để dọn wake và entry. `onDue`/`onWake`
+không chứa Promise/await; dispatcher là nơi điều phối tuần tự.
+
+Chạy `npm run test:timing --workspace @exam/business`. Clock/SQL/idle wake đã có
+test thành phần; chưa là kiểm chứng dispatcher BP, handler/finalizer hoặc LAN.
+Xem [bằng chứng SCRUM-22](../../../../docs/planning/scrum-22-timing-activity-evidence.md).
