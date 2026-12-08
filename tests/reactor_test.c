@@ -2,6 +2,7 @@
  * @brief TCP loopback thật, clock điều khiển chỉ dùng cho ca timeout/rate.
  */
 #include "reactor.h"
+#include "bp_router.h"
 #include "exam/rx.h"
 #include "exam/tx.h"
 #include "exam/validation.h"
@@ -28,6 +29,7 @@
 
 typedef struct {
     Reactor *r;
+    BpRouter *router;
     uint64_t now;
     uint16_t port;
     int clients[150];
@@ -70,6 +72,9 @@ static void closed(void *context, ReactorTarget target, const char *reason) {
     Fixture *f = context;
     CHECK(target.connection_id > 0 && f->closed < 256);
     snprintf(f->reasons[f->closed++], 65, "%s", reason);
+    if (f->router) {
+        bp_router_peer_closed(f->router, target);
+    }
 }
 
 /** @brief Chạy một lượt nonblocking, để test tự điều phối socket và pipe. */
@@ -758,8 +763,242 @@ static void test_real_clock_and_reset(void) {
     puts("PASS: real monotonic clock + TCP reset with queued output, peer isolation");
 }
 
+/** @brief Dựng completion BP từ request mà reactor vừa nhận qua TCP. */
+static cJSON *bp_reply(Fixture *f, ReactorTarget target, bool terminal, const char *epoch) {
+    cJSON *root = cJSON_Duplicate(f->last_request, true);
+    CHECK(root && cJSON_ReplaceItemInObjectCaseSensitive(root, "kind", cJSON_CreateString("response")));
+    CHECK(cJSON_AddBoolToObject(root, "ok", true));
+    CHECK(cJSON_AddStringToObject(root, "effect", "NONE"));
+    CHECK(cJSON_AddBoolToObject(root, "replayed", false));
+    CHECK(cJSON_AddNullToObject(root, "error"));
+    char id[32];
+    snprintf(id, sizeof id, "%llu", (unsigned long long)target.connection_id);
+    cJSON *wrapper = cJSON_CreateObject();
+    CHECK(wrapper && cJSON_AddNumberToObject(wrapper, "bridge_v", 1));
+    CHECK(cJSON_AddStringToObject(wrapper, "kind", "response"));
+    CHECK(cJSON_AddStringToObject(wrapper, "connection_id", id));
+    CHECK(cJSON_AddNumberToObject(wrapper, "generation", target.generation));
+    CHECK(cJSON_AddBoolToObject(wrapper, "terminal_auth", terminal));
+    CHECK(cJSON_AddItemToObject(wrapper, "authority_epoch", epoch ? cJSON_CreateString(epoch) : cJSON_CreateNull()));
+    CHECK(cJSON_AddItemToObject(wrapper, "payload", root));
+    return wrapper;
+}
+
+/** @brief Đưa output fixture qua JSON bytes và validator BP của router. */
+static BpRouteResult route(BpRouter *router, cJSON *message) {
+    char *wire = cJSON_PrintUnformatted(message);
+    CHECK(wire);
+    BpRouteResult result = bp_router_route(router, wire, strlen(wire));
+    cJSON_free(wire);
+    return result;
+}
+
+/** @brief Kiểm correlation, epoch, đóng socket cũ và trả vé đúng một lần. */
+static void test_bp_route(void) {
+    Fixture f;
+    setup(&f, false);
+    BpRouter *router = bp_router_create(f.r);
+    CHECK(router);
+    f.router = router;
+    int fd = connect_client(&f);
+    hello(&f, fd);
+    ReactorTarget target = f.targets[0];
+    send_request(&f, fd, 2, "catalog.list", "{\"after_id\":null}");
+    CHECK(bp_router_reserve(router, target, f.last_request, 300));
+    cJSON *completion = bp_reply(&f, target, false, "1");
+    CHECK(route(router, completion).status == BP_DROPPED);
+    CHECK(route(router, completion).status == BP_INVALID);
+    cJSON_Delete(completion);
+    ReactorPeerStats stats;
+    CHECK(reactor_peer_stats(f.r, target, &stats) && stats.pending_requests == 0);
+
+    send_request(&f, fd, 3, "catalog.list", "{\"after_id\":null}");
+    CHECK(bp_router_reserve(router, target, f.last_request, 300));
+    completion = bp_reply(&f, target, false, NULL);
+    cJSON *wrong = cJSON_Duplicate(completion, true);
+    CHECK(wrong && cJSON_ReplaceItemInObjectCaseSensitive(wrong, "generation", cJSON_CreateNumber(target.generation + 1)));
+    CHECK(route(router, wrong).status == BP_INVALID);
+    cJSON_Delete(wrong);
+    wrong = cJSON_Duplicate(completion, true);
+    cJSON *wrong_payload = cJSON_GetObjectItemCaseSensitive(wrong, "payload");
+    CHECK(wrong_payload && cJSON_ReplaceItemInObjectCaseSensitive(wrong_payload, "type", cJSON_CreateString("room.get")));
+    CHECK(route(router, wrong).status == BP_INVALID);
+    CHECK(cJSON_ReplaceItemInObjectCaseSensitive(wrong_payload, "type", cJSON_CreateString("catalog.list")));
+    CHECK(cJSON_ReplaceItemInObjectCaseSensitive(wrong_payload, "operation_id", cJSON_CreateString(INSTANCE)));
+    CHECK(route(router, wrong).status == BP_INVALID);
+    cJSON_Delete(wrong);
+    wrong = bp_reply(&f, target, true, NULL);
+    CHECK(route(router, wrong).status == BP_INVALID);
+    cJSON_Delete(wrong);
+    CHECK(route(router, completion).status == BP_SENT);
+    expect_response(&f, fd, NULL);
+    CHECK(route(router, completion).status == BP_INVALID);
+    cJSON_Delete(completion);
+
+    send_request(&f, fd, 4, "catalog.list", "{\"after_id\":null}");
+    CHECK(bp_router_reserve(router, target, f.last_request, 300));
+    const char *request_id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(f.last_request, "request_id"));
+    CHECK(bp_router_cancel_unsent(router, target, request_id));
+    CHECK(!bp_router_cancel_unsent(router, target, request_id));
+    CHECK(bp_router_reserve(router, target, f.last_request, 300));
+    completion = bp_reply(&f, target, false, NULL);
+    reactor_close(f.r, target, "TEST_CLOSE");
+    int replacement = connect_client(&f);
+    hello(&f, replacement);
+    CHECK(route(router, completion).status == BP_DROPPED);
+    CHECK(route(router, completion).status == BP_INVALID);
+    CHECK(recv(replacement, &(char){0}, 1, 0) == -1 && errno == EAGAIN);
+    cJSON_Delete(completion);
+    teardown(&f);
+    bp_router_free(router);
+}
+
+/** @brief Áp binding fixture theo identity TCP thật. */
+static void apply_test_binding(BpRouter *router, ReactorTarget target, bool authenticated) {
+    char json[256];
+    const char *binding = "null";
+    const char *auth = "false";
+    if (authenticated) {
+        binding = "\"7\"";
+        auth = "true";
+    }
+    int count = snprintf(json, sizeof json, "{\"bridge_v\":1,\"kind\":\"binding\","
+        "\"connection_id\":\"%llu\",\"generation\":%u,\"user_id\":%s,\"binding_epoch\":%s,\"authenticated\":%s}",
+        (unsigned long long)target.connection_id, target.generation, binding, binding, auth);
+    CHECK(count > 0 && (size_t)count < sizeof json);
+    CHECK(bp_router_route(router, json, (size_t)count).status == BP_CONTROL);
+}
+
+/** @brief Kiểm credit event, sequence, giữ ACK lúc revoke và TX đầy đóng đúng peer. */
+static void test_bp_binding_and_event(void) {
+    Fixture f;
+    setup(&f, false);
+    f.router = bp_router_create(f.r);
+    CHECK(f.router);
+    int fd = connect_client(&f);
+    hello(&f, fd);
+    ReactorTarget target = f.targets[0];
+    apply_test_binding(f.router, target, true);
+    char event[256];
+    int count = snprintf(event, sizeof event, "{\"bridge_v\":1,\"kind\":\"event\","
+        "\"connection_id\":\"%llu\",\"generation\":%u,\"authority_epoch\":\"7\",\"type\":\"room.changed\",\"body\":{}}",
+        (unsigned long long)target.connection_id, target.generation);
+    CHECK(count > 0 && (size_t)count < sizeof event);
+    size_t bytes = (size_t)count + 4;
+    CHECK(bp_router_route(f.router, event, (size_t)count).status == BP_INVALID);
+    CHECK(bp_router_grant_events(f.router, 1, bytes - 1));
+    CHECK(bp_router_route(f.router, event, (size_t)count).status == BP_INVALID);
+    CHECK(bp_router_grant_events(f.router, 0, 1));
+    BpRouteResult result = bp_router_route(f.router, event, (size_t)count);
+    CHECK(result.status == BP_SENT && result.event_bytes == bytes);
+    cJSON *received = receive(&f, fd);
+    CHECK(strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(received, "event_seq")), "1") == 0);
+    cJSON_Delete(received);
+
+    send_request(&f, fd, 2, "auth.logout", "{}");
+    CHECK(bp_router_reserve(f.router, target, f.last_request, 300));
+    cJSON *completion = bp_reply(&f, target, true, "7");
+    apply_test_binding(f.router, target, false);
+    CHECK(bp_router_grant_events(f.router, 1, bytes));
+    result = bp_router_route(f.router, event, (size_t)count);
+    CHECK(result.status == BP_DROPPED && result.event_bytes == bytes);
+    CHECK(bp_router_route(f.router, event, (size_t)count).status == BP_INVALID);
+    CHECK(route(f.router, completion).status == BP_SENT);
+    expect_response(&f, fd, NULL);
+    cJSON_Delete(completion);
+
+    apply_test_binding(f.router, target, true);
+    send_request(&f, fd, 3, "catalog.list", "{\"after_id\":null}");
+    CHECK(bp_router_reserve(f.router, target, f.last_request, 300));
+    completion = bp_reply(&f, target, false, "7");
+    cJSON *payload = cJSON_GetObjectItemCaseSensitive(completion, "payload");
+    char *large = malloc(64001);
+    CHECK(large);
+    memset(large, 'x', 64000);
+    large[64000] = '\0';
+    cJSON *large_body = cJSON_CreateObject();
+    CHECK(large_body && cJSON_AddStringToObject(large_body, "value", large));
+    free(large);
+    CHECK(cJSON_ReplaceItemInObjectCaseSensitive(payload, "body", large_body));
+    send_request(&f, fd, 4, "catalog.list", "{\"after_id\":null}");
+    CHECK(bp_router_reserve(f.router, target, f.last_request, 300));
+    cJSON *second = cJSON_Duplicate(completion, true);
+    CHECK(second && cJSON_ReplaceItemInObjectCaseSensitive(cJSON_GetObjectItemCaseSensitive(second, "payload"),
+        "request_id", cJSON_Duplicate(cJSON_GetObjectItemCaseSensitive(f.last_request, "request_id"), true)));
+    CHECK(route(f.router, completion).status == BP_SENT);
+    CHECK(route(f.router, second).status == BP_DROPPED);
+    CHECK(route(f.router, second).status == BP_INVALID);
+    CHECK(f.closed == 1 && strcmp(f.reasons[0], "TX_FULL") == 0);
+    cJSON_Delete(second);
+    cJSON_Delete(completion);
+    teardown(&f);
+    bp_router_free(f.router);
+}
+
+/** @brief 50 auth request giữ vé đồng thời trong pool thường và trả sau khi route. */
+static void test_bp_fifty_auth(void) {
+    Fixture f;
+    setup(&f, false);
+    f.router = bp_router_create(f.r);
+    CHECK(f.router);
+    cJSON *responses[50];
+    for (size_t i = 0; i < 50; i++) {
+        int fd = connect_client(&f);
+        hello(&f, fd);
+        send_request(&f, fd, 2, "auth.login", "{}");
+        CHECK(bp_router_reserve(f.router, f.targets[i], f.last_request, 300));
+        responses[i] = bp_reply(&f, f.targets[i], true, "7");
+    }
+    CHECK(!bp_router_grant_events(f.router, 1, 7864320 - 50 * 69636 + 1));
+    CHECK(bp_router_grant_events(f.router, 16, 7864320 - 50 * 69636));
+    CHECK(!bp_router_grant_events(f.router, 1, 0));
+    bp_router_cancel_grant(f.router, 16, 7864320 - 50 * 69636);
+    for (size_t i = 0; i < 50; i++) {
+        apply_test_binding(f.router, f.targets[i], true);
+        CHECK(route(f.router, responses[i]).status == BP_SENT);
+        expect_response(&f, f.clients[i], NULL);
+        cJSON_Delete(responses[i]);
+    }
+    CHECK(bp_router_grant_events(f.router, 16, 7864320));
+    teardown(&f);
+    bp_router_free(f.router);
+}
+
+/** @brief Khi quota unauth đầy, logout vẫn nhận ACK trước khi đóng socket. */
+static void test_bp_logout_at_unauth_limit(void) {
+    Fixture f;
+    setup(&f, false);
+    f.router = bp_router_create(f.r);
+    CHECK(f.router);
+    int fd = connect_client(&f);
+    hello(&f, fd);
+    ReactorTarget target = f.targets[0];
+    apply_test_binding(f.router, target, true);
+    for (size_t i = 0; i < 64; i++) {
+        connect_client(&f);
+    }
+    send_request(&f, fd, 2, "auth.logout", "{}");
+    CHECK(bp_router_reserve(f.router, target, f.last_request, 300));
+    cJSON *completion = bp_reply(&f, target, true, "7");
+    apply_test_binding(f.router, target, false);
+    CHECK(route(f.router, completion).status == BP_SENT);
+    expect_response(&f, fd, NULL);
+    expect_closed(&f, fd, "UNAUTH_LIMIT");
+    CHECK(route(f.router, completion).status == BP_INVALID);
+    cJSON_Delete(completion);
+    teardown(&f);
+    bp_router_free(f.router);
+}
+
 /** @brief Chạy các ca component thực; không nhận nghiệm thu Node/SQLite/LAN/tải thi. */
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--bp") == 0) {
+        test_bp_route();
+        test_bp_binding_and_event();
+        test_bp_fifty_auth();
+        test_bp_logout_at_unauth_limit();
+        return 0;
+    }
     test_fifty_clients();
     test_stream_and_fairness();
     test_remainder_frame_timeout();

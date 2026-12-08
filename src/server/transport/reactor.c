@@ -647,6 +647,30 @@ int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int
     return 0;
 }
 
+/** @brief Đối chiếu response đã validate với metadata pending của peer. */
+static Pending *match_response(Peer *peer, const cJSON *root) {
+    Pending *slot = find_pending(peer, text(root, "request_id"));
+    const cJSON *operation = cJSON_GetObjectItemCaseSensitive(root, "operation_id");
+    const char *operation_id = cJSON_GetStringValue(operation);
+    if (!operation_id) {
+        operation_id = "";
+    }
+    if (!slot || strcmp(slot->type, text(root, "type")) != 0 ||
+        strcmp(slot->operation, operation_id) != 0) {
+        return NULL;
+    }
+    return slot;
+}
+
+/** @brief Trả slot transport sau khi gửi hoặc loại response đã đối chiếu. */
+static void complete_response(Peer *peer, Pending *slot) {
+    peer->pending_bytes -= slot->bytes;
+    if (slot->auth) {
+        peer->auth_until = 0;
+    }
+    *slot = (Pending){0};
+}
+
 /** @brief Enqueue output của T49 sau kiểm authority; chỉ release slot khi TX nhận.
  * @param[in,out] r Reactor sở hữu queue và pending metadata cục bộ.
  * @param[in] target Identity được đối chiếu cả ID lẫn generation.
@@ -664,10 +688,8 @@ ReactorSend reactor_send(Reactor *r, ReactorTarget target, const cJSON *root) {
     const char *kind = text(root, "kind");
     Pending *slot = NULL;
     if (strcmp(kind, "response") == 0) {
-        slot = find_pending(p, text(root, "request_id"));
-        const cJSON *operation = cJSON_GetObjectItemCaseSensitive(root, "operation_id");
-        if (!slot || strcmp(slot->type, text(root, "type")) != 0 ||
-            strcmp(slot->operation, cJSON_IsNull(operation) ? "" : operation->valuestring) != 0) {
+        slot = match_response(p, root);
+        if (!slot) {
             return REACTOR_INVALID;
         }
     } else if (strcmp(kind, "event") != 0) {
@@ -677,12 +699,22 @@ ReactorSend reactor_send(Reactor *r, ReactorTarget target, const cJSON *root) {
         close_peer(r, p, "TX_FULL"); return REACTOR_FULL;
     }
     if (slot) {
-        p->pending_bytes -= slot->bytes;
-        if (slot->auth) {
-            p->auth_until = 0;
-        }
-        *slot = (Pending){0};
+        complete_response(p, slot);
     }
+    return REACTOR_SENT;
+}
+
+/** @brief Trả slot transport cho response sai epoch mà router đã đối chiếu vé BP. */
+ReactorSend reactor_discard_response(Reactor *r, ReactorTarget target, const cJSON *root) {
+    Peer *peer = find_peer(r, target);
+    if (!peer || peer->closing) {
+        return REACTOR_STALE;
+    }
+    Pending *slot = match_response(peer, root);
+    if (!slot) {
+        return REACTOR_INVALID;
+    }
+    complete_response(peer, slot);
     return REACTOR_SENT;
 }
 
