@@ -14,8 +14,11 @@ test('main dùng cùng bộ wire vectors, không copy validator', () => {
   const vectors = JSON.parse(readFileSync(new URL('../../../tests/fixtures/validation/wire-vectors.json', import.meta.url)));
   for (const vector of vectors) {
     const bytes = vector.hex ? Buffer.from(vector.hex, 'hex') : Buffer.from(vector.raw);
-    if (vector.expected_reason) assert.throws(() => decodeObject(bytes, vector.channel), (e) => e.reason === vector.expected_reason);
-    else decodeObject(bytes, vector.channel);
+    if (vector.expected_reason) {
+      assert.throws(() => decodeObject(bytes, vector.channel), (e) => e.reason === vector.expected_reason);
+    } else {
+      decodeObject(bytes, vector.channel);
+    }
   }
 });
 

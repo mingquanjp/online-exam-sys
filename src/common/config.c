@@ -26,14 +26,19 @@ static const char *client_keys[] = {
 /** @brief Copy tên field đã lọc để lỗi còn dùng được sau cJSON_Delete. */
 static bool fail(ConfigError *error, const char *category, const char *field) {
     error->category = category;
-    if (field == NULL) error->field[0] = '\0';
-    else memcpy(error->field, field, strlen(field) + 1);
+    if (field == NULL) {
+        error->field[0] = '\0';
+    } else {
+        memcpy(error->field, field, strlen(field) + 1);
+    }
     return false;
 }
 
 /** @brief Chặn khóa ngoài schema, phân biệt hoa thường; root đã qua T44. */
 static bool keys(const cJSON *root, const char *const *allowed, size_t count, ConfigError *error) {
-    if (!cJSON_IsObject(root)) return fail(error, "json", NULL);
+    if (!cJSON_IsObject(root)) {
+        return fail(error, "json", NULL);
+    }
     const cJSON *item;
     cJSON_ArrayForEach(item, root) {
         size_t index = 0;
@@ -44,7 +49,9 @@ static bool keys(const cJSON *root, const char *const *allowed, size_t count, Co
             const char *alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_";
             bool safe = name[0] != '\0' && strchr(alphabet, name[0]) != NULL && strlen(name) <= 64;
             for (size_t i = 1; safe && name[i] != '\0'; i++) {
-                if (strchr(alphabet, name[i]) == NULL && (name[i] < '0' || name[i] > '9')) safe = false;
+                if (strchr(alphabet, name[i]) == NULL && (name[i] < '0' || name[i] > '9')) {
+                    safe = false;
+                }
             }
             return fail(error, "unknown", safe ? name : NULL);
         }
@@ -57,13 +64,18 @@ static bool number(const cJSON *root, const char *field, uint32_t fallback,
                    uint32_t min, uint32_t max, uint32_t *out, ConfigError *error) {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, field);
     if (item == NULL) {
-        if (fallback == 0) return fail(error, "missing", field);
+        if (fallback == 0) {
+            return fail(error, "missing", field);
+        }
         *out = fallback;
         return true;
     }
-    if (!json_integer(item, -DBL_MAX, DBL_MAX))
+    if (!json_integer(item, -DBL_MAX, DBL_MAX)) {
         return fail(error, "type", field);
-    if (item->valuedouble < min || item->valuedouble > max) return fail(error, "bound", field);
+    }
+    if (item->valuedouble < min || item->valuedouble > max) {
+        return fail(error, "bound", field);
+    }
     *out = (uint32_t)item->valuedouble;
     return true;
 }
@@ -72,11 +84,20 @@ static bool number(const cJSON *root, const char *field, uint32_t fallback,
 static const char *string(const cJSON *root, const char *field, const char *fallback,
                           size_t max, ConfigError *error) {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, field);
-    if (item == NULL && fallback == NULL) { fail(error, "missing", field); return NULL; }
-    if (item != NULL && !cJSON_IsString(item)) { fail(error, "type", field); return NULL; }
+    if (item == NULL && fallback == NULL) {
+        fail(error, "missing", field);
+        return NULL;
+    }
+    if (item != NULL && !cJSON_IsString(item)) {
+        fail(error, "type", field);
+        return NULL;
+    }
     const char *value = item != NULL ? item->valuestring : fallback;
     /* Fallback là hằng nội bộ đã hợp lệ; input dùng helper chung của SCRUM-35. */
-    if (item != NULL && !json_text(item, 1, max)) { fail(error, "string", field); return NULL; }
+    if (item != NULL && !json_text(item, 1, max)) {
+        fail(error, "string", field);
+        return NULL;
+    }
     return value;
 }
 
@@ -84,7 +105,9 @@ static const char *string(const cJSON *root, const char *field, const char *fall
  * @note Input UTF-8 đã qua T44; bảng chỉ nhận whitespace, không decode UTF-8 lần nữa.
  */
 static size_t whitespace_width(const char *value) {
-    if (*value != '\0' && strchr(" \t\r\n\v\f", *value) != NULL) return 1;
+    if (*value != '\0' && strchr(" \t\r\n\v\f", *value) != NULL) {
+        return 1;
+    }
     static const char *unicode_spaces[] = {
         "\xc2\xa0", "\xe1\x9a\x80", "\xe2\x80\x80", "\xe2\x80\x81", "\xe2\x80\x82",
         "\xe2\x80\x83", "\xe2\x80\x84", "\xe2\x80\x85", "\xe2\x80\x86", "\xe2\x80\x87",
@@ -93,7 +116,9 @@ static size_t whitespace_width(const char *value) {
     };
     for (size_t i = 0; i < sizeof(unicode_spaces) / sizeof(unicode_spaces[0]); i++) {
         size_t length = strlen(unicode_spaces[i]);
-        if (strncmp(value, unicode_spaces[i], length) == 0) return length;
+        if (strncmp(value, unicode_spaces[i], length) == 0) {
+            return length;
+        }
     }
     return 0;
 }
@@ -110,8 +135,9 @@ static bool resolve_path(const char *value, const char *config_path, const char 
     char normalized[2 * CONFIG_PATH_BYTES + 2];
     char *out = normalized;
     const char *last_slash = strrchr(config_path, '/');
-    if (config_path[0] != '/' || strlen(config_path) > CONFIG_PATH_BYTES)
+    if (config_path[0] != '/' || strlen(config_path) > CONFIG_PATH_BYTES) {
         return fail(error, "string", "config_path");
+    }
     size_t prefix = value[0] == '/' ? 0 : (size_t)(last_slash - config_path) + 1;
     memcpy(joined, config_path, prefix);
     strcpy(joined + prefix, value);
@@ -119,7 +145,9 @@ static bool resolve_path(const char *value, const char *config_path, const char 
     out[0] = '/'; out[1] = '\0';
     char *save = NULL;
     for (char *part = strtok_r(joined, "/", &save); part != NULL; part = strtok_r(NULL, "/", &save)) {
-        if (strcmp(part, ".") == 0) continue;
+        if (strcmp(part, ".") == 0) {
+            continue;
+        }
         if (strcmp(part, "..") == 0) {
             if (used > 1) {
                 char *slash = strrchr(out, '/');
@@ -130,12 +158,18 @@ static bool resolve_path(const char *value, const char *config_path, const char 
         }
         size_t length = strlen(part);
         size_t separator = used > 1 ? 1 : 0;
-        if (used + separator + length >= sizeof(normalized)) return fail(error, "bound", field);
-        if (separator != 0) out[used++] = '/';
+        if (used + separator + length >= sizeof(normalized)) {
+            return fail(error, "bound", field);
+        }
+        if (separator != 0) {
+            out[used++] = '/';
+        }
         memcpy(out + used, part, length + 1);
         used += length;
     }
-    if (used > CONFIG_PATH_BYTES) return fail(error, "bound", field);
+    if (used > CONFIG_PATH_BYTES) {
+        return fail(error, "bound", field);
+    }
     memcpy(target, out, used + 1);
     return true;
 }
@@ -144,89 +178,165 @@ static bool resolve_path(const char *value, const char *config_path, const char 
 static bool path_field(const cJSON *root, const char *field, const char *fallback,
                        const char *config_path, char *out, ConfigError *error) {
     const char *value = string(root, field, fallback, CONFIG_PATH_BYTES, error);
-    if (value == NULL) return false;
+    if (value == NULL) {
+        return false;
+    }
     const char *non_space = value;
     size_t width;
     while ((width = whitespace_width(non_space)) != 0) non_space += width;
-    if (*non_space == '\0') return fail(error, "string", field);
+    if (*non_space == '\0') {
+        return fail(error, "string", field);
+    }
     return resolve_path(value, config_path, field, out, error);
 }
 
 /** @brief IPv4 client kiểm bằng inet_pton; server nhận IP literal hoặc hostname không chứa port. */
 static bool host(const cJSON *root, const char *field, bool client, char *out, ConfigError *error) {
     const char *value = string(root, field, NULL, CONFIG_HOST_BYTES, error);
-    if (value == NULL) return false;
+    if (value == NULL) {
+        return false;
+    }
     for (const char *cursor = value; *cursor != '\0'; cursor++) {
-        if (whitespace_width(cursor) != 0) return fail(error, "string", field);
+        if (whitespace_width(cursor) != 0) {
+            return fail(error, "string", field);
+        }
     }
     struct in_addr ipv4;
     struct in6_addr ipv6;
     bool is4 = inet_pton(AF_INET, value, &ipv4) == 1;
     bool is6 = inet_pton(AF_INET6, value, &ipv6) == 1;
     if (strpbrk(value, " /[]") != NULL || (client && (!is4 || ipv4.s_addr == INADDR_ANY)) ||
-        (!client && !is4 && !is6 && strchr(value, ':') != NULL)) return fail(error, "string", field);
+        (!client && !is4 && !is6 && strchr(value, ':') != NULL)) {
+        return fail(error, "string", field);
+    }
     strcpy(out, value);
     return true;
 }
 
 /** @brief Kiểm quan hệ trước khi consumer dùng số byte/slot để cấp phát; không dùng unsigned subtraction gây underflow. */
 bool config_server_relations(const ServerConfig *config, ConfigError *error) {
-    if (config->max_unauthenticated_connections > config->max_connections) return fail(error, "relation", "max_unauthenticated_connections");
-    if (config->peer_idle_timeout_ms <= config->heartbeat_interval_ms) return fail(error, "relation", "peer_idle_timeout_ms");
-    if ((uint64_t)config->tx_queue_max_bytes < 8192ULL + config->max_payload_bytes + 4) return fail(error, "relation", "tx_queue_max_bytes");
-    if ((uint64_t)config->command_queue_max_bytes < 524288ULL + config->bridge_max_payload_bytes + 4) return fail(error, "relation", "command_queue_max_bytes");
-    if ((uint64_t)config->completion_queue_max_bytes < 524288ULL + config->bridge_max_payload_bytes + 4) return fail(error, "relation", "completion_queue_max_bytes");
+    if (config->max_unauthenticated_connections > config->max_connections) {
+        return fail(error, "relation", "max_unauthenticated_connections");
+    }
+    if (config->peer_idle_timeout_ms <= config->heartbeat_interval_ms) {
+        return fail(error, "relation", "peer_idle_timeout_ms");
+    }
+    if ((uint64_t)config->tx_queue_max_bytes < 8192ULL + config->max_payload_bytes + 4) {
+        return fail(error, "relation", "tx_queue_max_bytes");
+    }
+    if ((uint64_t)config->command_queue_max_bytes < 524288ULL + config->bridge_max_payload_bytes + 4) {
+        return fail(error, "relation", "command_queue_max_bytes");
+    }
+    if ((uint64_t)config->completion_queue_max_bytes < 524288ULL + config->bridge_max_payload_bytes + 4) {
+        return fail(error, "relation", "completion_queue_max_bytes");
+    }
     return true;
 }
 
 /** @brief Kiểm queue IPC chứa được frame tối đa và header. */
 bool config_client_relations(const ClientConfig *config, ConfigError *error) {
-    if ((uint64_t)config->ipc_tx_max_bytes < (uint64_t)config->max_payload_bytes + 4) return fail(error, "relation", "ipc_tx_max_bytes");
+    if ((uint64_t)config->ipc_tx_max_bytes < (uint64_t)config->max_payload_bytes + 4) {
+        return fail(error, "relation", "ipc_tx_max_bytes");
+    }
     return true;
 }
 
 /** @brief Tạo effective server config, caller chỉ dùng out khi true; không thay đổi hay sở hữu cây input. */
 bool config_server_from_object(const cJSON *root, const char *config_path, ServerConfig *out, ConfigError *error) {
     *error = (ConfigError){0};
-    if (config_path[0] != '/' || strlen(config_path) > CONFIG_PATH_BYTES) return fail(error, "string", "config_path");
-    if (!keys(root, server_keys, sizeof(server_keys) / sizeof(server_keys[0]), error)) return false;
+    if (config_path[0] != '/' || strlen(config_path) > CONFIG_PATH_BYTES) {
+        return fail(error, "string", "config_path");
+    }
+    if (!keys(root, server_keys, sizeof(server_keys) / sizeof(server_keys[0]), error)) {
+        return false;
+    }
     if (!host(root, "bind_host", false, out->bind_host, error) ||
         !number(root, "port", 0, 1, 65535, &out->port, error) ||
         !path_field(root, "database_path", NULL, config_path, out->database_path, error) ||
         !path_field(root, "log_directory", NULL, config_path, out->log_directory, error) ||
-        !path_field(root, "business_entry_path", "../apps/business/dist/main.js", config_path, out->business_entry_path, error)) return false;
+        !path_field(root, "business_entry_path", "../apps/business/dist/main.js", config_path, out->business_entry_path, error)) {
+        return false;
+    }
     const char *executable = string(root, "node_executable", "node", CONFIG_PATH_BYTES, error);
-    if (executable == NULL) return false;
-    if (strcmp(executable, "node") == 0) strcpy(out->node_executable, executable);
-    else if (executable[0] != '/') return fail(error, "string", "node_executable");
-    else if (!resolve_path(executable, config_path, "node_executable", out->node_executable, error)) return false;
-    if (!number(root, "max_active_users", 50, 50, 50, &out->max_active_users, error)) return false;
-    if (!number(root, "max_connections", 128, 128, 128, &out->max_connections, error)) return false;
-    if (!number(root, "max_unauthenticated_connections", 64, 64, 64, &out->max_unauthenticated_connections, error)) return false;
-    if (!number(root, "max_payload_bytes", 65536, 65536, 65536, &out->max_payload_bytes, error)) return false;
-    if (!number(root, "rx_frame_timeout_ms", 10000, 10000, 10000, &out->rx_frame_timeout_ms, error)) return false;
-    if (!number(root, "heartbeat_interval_ms", 10000, 10000, 10000, &out->heartbeat_interval_ms, error)) return false;
-    if (!number(root, "peer_idle_timeout_ms", 35000, 35000, 35000, &out->peer_idle_timeout_ms, error)) return false;
-    if (!number(root, "tx_queue_max_bytes", 131072, 131072, 131072, &out->tx_queue_max_bytes, error)) return false;
-    if (!number(root, "command_queue_max_bytes", 8388608, 8388608, 8388608, &out->command_queue_max_bytes, error)) return false;
-    if (!number(root, "completion_queue_max_bytes", 8388608, 8388608, 8388608, &out->completion_queue_max_bytes, error)) return false;
-    if (!number(root, "waiting_room_timeout_seconds", 1800, 1800, 1800, &out->waiting_room_timeout_seconds, error)) return false;
-    if (!number(root, "business_startup_timeout_ms", 10000, 1000, 60000, &out->business_startup_timeout_ms, error)) return false;
-    if (!number(root, "business_shutdown_timeout_ms", 10000, 1000, 60000, &out->business_shutdown_timeout_ms, error)) return false;
-    if (!number(root, "bridge_max_payload_bytes", 69632, 69632, 69632, &out->bridge_max_payload_bytes, error)) return false;
+    if (executable == NULL) {
+        return false;
+    }
+    if (strcmp(executable, "node") == 0) {
+        strcpy(out->node_executable, executable);
+    } else if (executable[0] != '/') {
+        return fail(error, "string", "node_executable");
+    } else if (!resolve_path(executable, config_path, "node_executable", out->node_executable, error)) {
+        return false;
+    }
+    if (!number(root, "max_active_users", 50, 50, 50, &out->max_active_users, error)) {
+        return false;
+    }
+    if (!number(root, "max_connections", 128, 128, 128, &out->max_connections, error)) {
+        return false;
+    }
+    if (!number(root, "max_unauthenticated_connections", 64, 64, 64, &out->max_unauthenticated_connections, error)) {
+        return false;
+    }
+    if (!number(root, "max_payload_bytes", 65536, 65536, 65536, &out->max_payload_bytes, error)) {
+        return false;
+    }
+    if (!number(root, "rx_frame_timeout_ms", 10000, 10000, 10000, &out->rx_frame_timeout_ms, error)) {
+        return false;
+    }
+    if (!number(root, "heartbeat_interval_ms", 10000, 10000, 10000, &out->heartbeat_interval_ms, error)) {
+        return false;
+    }
+    if (!number(root, "peer_idle_timeout_ms", 35000, 35000, 35000, &out->peer_idle_timeout_ms, error)) {
+        return false;
+    }
+    if (!number(root, "tx_queue_max_bytes", 131072, 131072, 131072, &out->tx_queue_max_bytes, error)) {
+        return false;
+    }
+    if (!number(root, "command_queue_max_bytes", 8388608, 8388608, 8388608, &out->command_queue_max_bytes, error)) {
+        return false;
+    }
+    if (!number(root, "completion_queue_max_bytes", 8388608, 8388608, 8388608, &out->completion_queue_max_bytes, error)) {
+        return false;
+    }
+    if (!number(root, "waiting_room_timeout_seconds", 1800, 1800, 1800, &out->waiting_room_timeout_seconds, error)) {
+        return false;
+    }
+    if (!number(root, "business_startup_timeout_ms", 10000, 1000, 60000, &out->business_startup_timeout_ms, error)) {
+        return false;
+    }
+    if (!number(root, "business_shutdown_timeout_ms", 10000, 1000, 60000, &out->business_shutdown_timeout_ms, error)) {
+        return false;
+    }
+    if (!number(root, "bridge_max_payload_bytes", 69632, 69632, 69632, &out->bridge_max_payload_bytes, error)) {
+        return false;
+    }
     return config_server_relations(out, error);
 }
 
 /** @brief Tạo effective client config từ cây đã qua T44; không mở kết nối TCP. */
 bool config_client_from_object(const cJSON *root, ClientConfig *out, ConfigError *error) {
     *error = (ConfigError){0};
-    if (!keys(root, client_keys, sizeof(client_keys) / sizeof(client_keys[0]), error)) return false;
-    if (!host(root, "server_host", true, out->server_host, error)) return false;
-    if (!number(root, "server_port", 0, 1, 65535, &out->server_port, error)) return false;
-    if (!number(root, "connect_timeout_ms", 5000, 5000, 5000, &out->connect_timeout_ms, error)) return false;
-    if (!number(root, "request_timeout_ms", 5000, 5000, 5000, &out->request_timeout_ms, error)) return false;
-    if (!number(root, "max_payload_bytes", 65536, 65536, 65536, &out->max_payload_bytes, error)) return false;
-    if (!number(root, "ipc_tx_max_bytes", 262144, 262144, 262144, &out->ipc_tx_max_bytes, error)) return false;
+    if (!keys(root, client_keys, sizeof(client_keys) / sizeof(client_keys[0]), error)) {
+        return false;
+    }
+    if (!host(root, "server_host", true, out->server_host, error)) {
+        return false;
+    }
+    if (!number(root, "server_port", 0, 1, 65535, &out->server_port, error)) {
+        return false;
+    }
+    if (!number(root, "connect_timeout_ms", 5000, 5000, 5000, &out->connect_timeout_ms, error)) {
+        return false;
+    }
+    if (!number(root, "request_timeout_ms", 5000, 5000, 5000, &out->request_timeout_ms, error)) {
+        return false;
+    }
+    if (!number(root, "max_payload_bytes", 65536, 65536, 65536, &out->max_payload_bytes, error)) {
+        return false;
+    }
+    if (!number(root, "ipc_tx_max_bytes", 262144, 262144, 262144, &out->ipc_tx_max_bytes, error)) {
+        return false;
+    }
     return config_client_relations(out, error);
 }
 
@@ -239,8 +349,12 @@ bool config_client_from_object(const cJSON *root, ClientConfig *out, ConfigError
  */
 static bool decode(const void *bytes, size_t length, cJSON **root, ConfigError *error) {
     ValidationStatus status = json_decode(bytes, length, length, CONFIG_JSON_DEPTH, root);
-    if (status == VALID_OK) return true;
-    if (status == VALID_NO_MEMORY) return fail(error, "memory", NULL);
+    if (status == VALID_OK) {
+        return true;
+    }
+    if (status == VALID_NO_MEMORY) {
+        return fail(error, "memory", NULL);
+    }
     return fail(error, status == VALID_DUPLICATE_KEY ? "duplicate" : "json", NULL);
 }
 
@@ -255,7 +369,9 @@ static bool decode(const void *bytes, size_t length, cJSON **root, ConfigError *
 bool config_server_parse(const void *bytes, size_t length, const char *config_path,
                          ServerConfig *out, ConfigError *error) {
     cJSON *root = NULL;
-    if (!decode(bytes, length, &root, error)) return false;
+    if (!decode(bytes, length, &root, error)) {
+        return false;
+    }
     bool ok = config_server_from_object(root, config_path, out, error);
     cJSON_Delete(root);
     return ok;
@@ -270,7 +386,9 @@ bool config_server_parse(const void *bytes, size_t length, const char *config_pa
  */
 bool config_client_parse(const void *bytes, size_t length, ClientConfig *out, ConfigError *error) {
     cJSON *root = NULL;
-    if (!decode(bytes, length, &root, error)) return false;
+    if (!decode(bytes, length, &root, error)) {
+        return false;
+    }
     bool ok = config_client_from_object(root, out, error);
     cJSON_Delete(root);
     return ok;
@@ -282,9 +400,14 @@ bool config_client_parse(const void *bytes, size_t length, ClientConfig *out, Co
  */
 static unsigned char *read_config(const char *path, size_t *length, ConfigError *error) {
     FILE *file = fopen(path, "rb");
-    if (file == NULL) { fail(error, "read", NULL); return NULL; }
+    if (file == NULL) {
+        fail(error, "read", NULL);
+        return NULL;
+    }
     long size = -1;
-    if (fseek(file, 0, SEEK_END) == 0) size = ftell(file);
+    if (fseek(file, 0, SEEK_END) == 0) {
+        size = ftell(file);
+    }
     if (size < 0 || (uintmax_t)size > SIZE_MAX || fseek(file, 0, SEEK_SET) != 0) {
         fclose(file);
         fail(error, "read", NULL);
@@ -299,9 +422,17 @@ static unsigned char *read_config(const char *path, size_t *length, ConfigError 
     }
     bool ok = fread(bytes, 1, *length, file) == *length;
     /* Không nhận prefix hợp lệ nếu file lớn lên trong lúc đọc. */
-    if (fgetc(file) != EOF || ferror(file)) ok = false;
-    if (fclose(file) != 0) ok = false;
-    if (!ok) { free(bytes); fail(error, "read", NULL); return NULL; }
+    if (fgetc(file) != EOF || ferror(file)) {
+        ok = false;
+    }
+    if (fclose(file) != 0) {
+        ok = false;
+    }
+    if (!ok) {
+        free(bytes);
+        fail(error, "read", NULL);
+        return NULL;
+    }
     return bytes;
 }
 
@@ -316,22 +447,35 @@ bool config_server_load(const char *config_path, ServerConfig *out, ConfigError 
     char base[CONFIG_PATH_BYTES + 1];
     /* Tên file là argv/path native, không tạo cây JSON chỉ để kiểm chuỗi này. */
     size_t length = strlen(config_path);
-    if (length == 0 || length > CONFIG_PATH_BYTES) return fail(error, "string", "config_path");
+    if (length == 0 || length > CONFIG_PATH_BYTES) {
+        return fail(error, "string", "config_path");
+    }
     for (size_t i = 0; i < length; i++) {
         unsigned char byte = (unsigned char)config_path[i];
-        if (byte < 32 || byte == 127) return fail(error, "string", "config_path");
+        if (byte < 32 || byte == 127) {
+            return fail(error, "string", "config_path");
+        }
     }
-    if (config_path[0] == '/') strcpy(base, "/");
-    else {
-        if (getcwd(base, sizeof(base)) == NULL) return fail(error, "read", NULL);
+    if (config_path[0] == '/') {
+        strcpy(base, "/");
+    } else {
+        if (getcwd(base, sizeof(base)) == NULL) {
+            return fail(error, "read", NULL);
+        }
         /* resolve_path lấy dirname; slash cuối khiến base là chính cwd. */
         size_t used = strlen(base);
-        if (used == CONFIG_PATH_BYTES) return fail(error, "bound", "config_path");
+        if (used == CONFIG_PATH_BYTES) {
+            return fail(error, "bound", "config_path");
+        }
         base[used] = '/'; base[used + 1] = '\0';
     }
-    if (!resolve_path(config_path, base, "config_path", absolute, error)) return false;
+    if (!resolve_path(config_path, base, "config_path", absolute, error)) {
+        return false;
+    }
     unsigned char *bytes = read_config(absolute, &length, error);
-    if (bytes == NULL) return false;
+    if (bytes == NULL) {
+        return false;
+    }
     bool ok = config_server_parse(bytes, length, absolute, out, error);
     free(bytes);
     return ok;
@@ -346,7 +490,9 @@ bool config_server_load(const char *config_path, ServerConfig *out, ConfigError 
 bool config_client_load(const char *config_path, ClientConfig *out, ConfigError *error) {
     size_t length;
     unsigned char *bytes = read_config(config_path, &length, error);
-    if (bytes == NULL) return false;
+    if (bytes == NULL) {
+        return false;
+    }
     bool ok = config_client_parse(bytes, length, out, error);
     free(bytes);
     return ok;

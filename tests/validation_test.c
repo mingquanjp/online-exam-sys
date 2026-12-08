@@ -6,7 +6,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CHECK(value) do { if (!(value)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #value); exit(1); } } while (0)
+#define CHECK(value)                                                 \
+    do {                                                             \
+        if (!(value)) {                                              \
+            fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #value); \
+            exit(1);                                                 \
+        }                                                            \
+    } while (0)
 
 /** @brief Đọc file fixture tin cậy; raw message vẫn giữ nguyên trong field raw/hex. */
 static cJSON *fixtures(const char *path) {
@@ -23,7 +29,13 @@ static cJSON *fixtures(const char *path) {
 /** @brief Chọn kênh từ fixture, không cung cấp cap động từ message đang kiểm. */
 static ValidationChannel channel(const cJSON *vector) {
     const char *name = cJSON_GetObjectItemCaseSensitive(vector, "channel")->valuestring;
-    return strcmp(name, "BP") == 0 ? VALID_BP : strcmp(name, "IPC") == 0 ? VALID_IPC : VALID_NET;
+    if (strcmp(name, "BP") == 0) {
+        return VALID_BP;
+    }
+    if (strcmp(name, "IPC") == 0) {
+        return VALID_IPC;
+    }
+    return VALID_NET;
 }
 
 /** @brief Chạy cùng 35 raw vectors với TS, bao gồm UTF-8 lỗi không biểu diễn được trong JSON string. */
@@ -46,13 +58,17 @@ static void wire_vectors(void) {
                 owned[i] = (unsigned char)value;
             }
             bytes = owned;
-        } else { bytes = raw->valuestring; length = strlen(raw->valuestring); }
+        } else {
+            bytes = raw->valuestring;
+            length = strlen(raw->valuestring);
+        }
         cJSON *out = NULL;
         ValidationStatus status = json_decode_channel(bytes, length, channel(vector), &out);
         const cJSON *expected = cJSON_GetObjectItemCaseSensitive(vector, "expected_reason");
         const char *reason = cJSON_IsNull(expected) ? "OK" : expected->valuestring;
-        if (strcmp(reason, validation_reason(status)) != 0)
+        if (strcmp(reason, validation_reason(status)) != 0) {
             fprintf(stderr, "wire %s: expected %s, got %s\n", cJSON_GetObjectItemCaseSensitive(vector, "name")->valuestring, reason, validation_reason(status));
+        }
         CHECK(strcmp(reason, validation_reason(status)) == 0);
         CHECK((out != NULL) == (status == VALID_OK));
         cJSON_Delete(out); free(owned); count++;
@@ -65,11 +81,17 @@ static void wire_vectors(void) {
 static ValidationError page(const cJSON *root, const cJSON **after_id, unsigned *limit) {
     const char *required[] = {"after_id"}, *optional[] = {"limit"};
     ValidationError error;
-    if (!json_exact_keys(root, required, 1, optional, 1, &error)) return error;
+    if (!json_exact_keys(root, required, 1, optional, 1, &error)) {
+        return error;
+    }
     *after_id = cJSON_GetObjectItemCaseSensitive(root, "after_id");
-    if (!json_id(*after_id, true)) return (ValidationError){VALID_BODY, "after_id"};
+    if (!json_id(*after_id, true)) {
+        return (ValidationError){VALID_BODY, "after_id"};
+    }
     const cJSON *value = cJSON_GetObjectItemCaseSensitive(root, "limit");
-    if (value != NULL && !json_integer(value, 1, 20)) return (ValidationError){VALID_BODY, "limit"};
+    if (value != NULL && !json_integer(value, 1, 20)) {
+        return (ValidationError){VALID_BODY, "limit"};
+    }
     *limit = value == NULL ? 20 : (unsigned)value->valuedouble;
     return (ValidationError){VALID_OK, NULL};
 }
@@ -110,10 +132,13 @@ static void envelope_vectors(void) {
         const char *raw = cJSON_GetObjectItemCaseSensitive(vector, "raw")->valuestring;
         cJSON *root = NULL;
         ValidationStatus status = json_decode_channel(raw, strlen(raw), channel(vector), &root);
-        if (status == VALID_OK) status = validate_envelope(root, channel(vector)).status;
+        if (status == VALID_OK) {
+            status = validate_envelope(root, channel(vector)).status;
+        }
         const char *expected = cJSON_GetObjectItemCaseSensitive(vector, "expected_status")->valuestring;
-        if (strcmp(validation_reason(status), expected) != 0)
+        if (strcmp(validation_reason(status), expected) != 0) {
             fprintf(stderr, "envelope %s: expected %s, got %s\n", cJSON_GetObjectItemCaseSensitive(vector, "name")->valuestring, expected, validation_reason(status));
+        }
         CHECK(strcmp(validation_reason(status), expected) == 0);
         cJSON_Delete(root); count++;
     }
@@ -180,7 +205,9 @@ static void check_encoded(const cJSON *input, ValidationChannel selected, Valida
     char *raw = cJSON_PrintUnformatted(input); CHECK(raw != NULL);
     cJSON *root = NULL;
     ValidationStatus status = json_decode_channel(raw, strlen(raw), selected, &root);
-    if (status == VALID_OK) status = validate_envelope(root, selected).status;
+    if (status == VALID_OK) {
+        status = validate_envelope(root, selected).status;
+    }
     CHECK(status == expected);
     cJSON_Delete(root); cJSON_free(raw);
 }

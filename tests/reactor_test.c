@@ -17,7 +17,13 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "FAIL %s:%d: %s (errno=%d)\n", __FILE__, __LINE__, #expr, errno); exit(1); } } while (0)
+#define CHECK(expr)                                                                           \
+    do {                                                                                      \
+        if (!(expr)) {                                                                        \
+            fprintf(stderr, "FAIL %s:%d: %s (errno=%d)\n", __FILE__, __LINE__, #expr, errno); \
+            exit(1);                                                                          \
+        }                                                                                     \
+    } while (0)
 #define INSTANCE "abcdefabcdefabcdefabcdefabcdefab"
 
 typedef struct {
@@ -49,7 +55,9 @@ static bool opened(void *context, ReactorTarget target, const char *ip) {
 static ReactorAdmission request(void *context, ReactorTarget target, const cJSON *root) {
     Fixture *f = context;
     CHECK(target.connection_id > 0);
-    if (f->busy) return REACTOR_BUSY;
+    if (f->busy) {
+        return REACTOR_BUSY;
+    }
     f->requests++;
     cJSON_Delete(f->last_request);
     f->last_request = cJSON_Duplicate(root, true);
@@ -101,7 +109,11 @@ static void setup(Fixture *f, bool real_clock) {
 /** @brief Dọn fixture; client/test trees và reactor có ownership độc lập. */
 static void teardown(Fixture *f) {
     reactor_free(f->r);
-    for (size_t i = 0; i < f->clients_count; i++) if (f->clients[i] >= 0) close(f->clients[i]);
+    for (size_t i = 0; i < f->clients_count; i++) {
+        if (f->clients[i] >= 0) {
+            close(f->clients[i]);
+        }
+    }
     cJSON_Delete(f->last_request);
 }
 
@@ -125,8 +137,12 @@ static void send_bytes(Fixture *f, int fd, const void *bytes, size_t length) {
     const unsigned char *input = bytes;
     for (unsigned loops = 0; length && loops < 2000; loops++) {
         ssize_t n = send(fd, input, length, 0);
-        if (n > 0) { input += n; length -= (size_t)n; }
-        else CHECK(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR));
+        if (n > 0) {
+            input += n;
+            length -= (size_t)n;
+        } else {
+            CHECK(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR));
+        }
         step(f);
     }
     CHECK(length == 0);
@@ -157,7 +173,11 @@ static cJSON *receive(Fixture *f, int fd) {
     for (unsigned loops = 0; loops < 100000; loops++) {
         unsigned char byte;
         ssize_t n = recv(fd, &byte, 1, 0);
-        if (n < 0) { CHECK(errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR); step(f); continue; }
+        if (n < 0) {
+            CHECK(errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR);
+            step(f);
+            continue;
+        }
         CHECK(n == 1);
         RxFrame frame = {0};
         RxResult result = rx_feed(&rx, &byte, 1, &frame, 1);
@@ -180,7 +200,9 @@ static void expect_response(Fixture *f, int fd, const char *code) {
     cJSON *root = receive(f, fd);
     const cJSON *ok = cJSON_GetObjectItemCaseSensitive(root, "ok");
     CHECK(code ? cJSON_IsFalse(ok) : cJSON_IsTrue(ok));
-    if (code) CHECK(strcmp(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(root, "error"), "code")->valuestring, code) == 0);
+    if (code) {
+        CHECK(strcmp(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(root, "error"), "code")->valuestring, code) == 0);
+    }
     cJSON_Delete(root);
 }
 
@@ -213,14 +235,26 @@ static void expect_closed(Fixture *f, int fd, const char *reason) {
     bool found = false;
     for (unsigned wait = 0; wait < 20 && !found; wait++) {
         step(f);
-        for (size_t i = 0; i < f->closed; i++) if (strcmp(f->reasons[i], reason) == 0) found = true;
+        for (size_t i = 0; i < f->closed; i++) {
+            if (strcmp(f->reasons[i], reason) == 0) {
+                found = true;
+            }
+        }
     }
-    if (!found) { fprintf(stderr, "expected close %s; observed:", reason); for (size_t i = 0; i < f->closed; i++) fprintf(stderr, " %s", f->reasons[i]); fprintf(stderr, "\n"); }
+    if (!found) {
+        fprintf(stderr, "expected close %s; observed:", reason);
+        for (size_t i = 0; i < f->closed; i++) {
+            fprintf(stderr, " %s", f->reasons[i]);
+        }
+        fprintf(stderr, "\n");
+    }
     CHECK(found);
     for (unsigned i = 0; i < 100; i++) {
         unsigned char buffer[4096];
         ssize_t n = recv(fd, buffer, sizeof buffer, 0);
-        if (n == 0 || (n < 0 && errno == ECONNRESET)) return;
+        if (n == 0 || (n < 0 && errno == ECONNRESET)) {
+            return;
+        }
         CHECK(n >= 0 || errno == EAGAIN || errno == EWOULDBLOCK);
         step(f);
     }
@@ -322,8 +356,11 @@ static void test_remainder_frame_timeout(void) {
         ReactorPeerStats stats;
         CHECK(reactor_peer_stats(f.r, f.targets[0], &stats) && stats.tx_frames == 16);
         f.now += cases[c].delay;
-        if (prefix < next.len) send_bytes(&f, fd, next.data + prefix, next.len - prefix);
-        else step(&f);
+        if (prefix < next.len) {
+            send_bytes(&f, fd, next.data + prefix, next.len - prefix);
+        } else {
+            step(&f);
+        }
         if (cases[c].expires) {
             /* Không pump thêm lượt: lượt đầu đã tới hạn phải đóng trước nhận tiếp. */
             CHECK(f.closed == 1);
@@ -618,7 +655,9 @@ static ReactorPeerStats fill_socket(Fixture *f, ReactorTarget target, const cJSO
         CHECK(reactor_send(f->r, target, event) == REACTOR_SENT);
         step(f);
         CHECK(reactor_peer_stats(f->r, target, &stats));
-        if (stats.tx_bytes) return stats;
+        if (stats.tx_bytes) {
+            return stats;
+        }
     }
     CHECK(false);
     return (ReactorPeerStats){0};
@@ -643,11 +682,17 @@ static void test_tx_timeout_and_frame_cap(void) {
     step(&f);
     CHECK(reactor_peer_stats(f.r, f.targets[0], &stats));
     /* Kernel có thể vừa nhận thêm byte; lấp lại nếu frame đã gửi xong. */
-    if (!stats.tx_bytes) fill_socket(&f, f.targets[0], event);
+    if (!stats.tx_bytes) {
+        fill_socket(&f, f.targets[0], event);
+    }
     f.now += 15000;
     step(&f);
     bool timed_out = false;
-    for (size_t i = 0; i < f.closed; i++) if (strcmp(f.reasons[i], "TX_TIMEOUT") == 0) timed_out = true;
+    for (size_t i = 0; i < f.closed; i++) {
+        if (strcmp(f.reasons[i], "TX_TIMEOUT") == 0) {
+            timed_out = true;
+        }
+    }
     CHECK(timed_out && !reactor_peer_stats(f.r, f.targets[0], &stats));
     ping(&f, good, 2);
     cJSON_Delete(event);

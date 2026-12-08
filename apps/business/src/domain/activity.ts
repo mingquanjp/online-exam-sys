@@ -27,7 +27,9 @@ export class ActivityReservations {
     requireTransaction(this.db);
     const current = this.repository.find(userId);
     if (current !== null) {
-      if (current.kind === ref.kind && current.id === ref.id) return { ok: true, value: undefined };
+      if (current.kind === ref.kind && current.id === ref.id) {
+        return { ok: true, value: undefined };
+      }
       return { ok: false, error: { code: 'ACTIVE_ACTIVITY', effect: 'NONE' } };
     }
     if (!this.repository.canReserve(userId, ref)) {

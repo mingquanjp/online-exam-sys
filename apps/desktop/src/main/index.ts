@@ -28,9 +28,12 @@ function createWindow(): void {
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.on('will-attach-webview', (event) => event.preventDefault());
 
-  const load = devURL
-    ? window.loadURL(devURL)
-    : window.loadFile(join(__dirname, '../renderer/index.html'));
+  let load: Promise<void>;
+  if (devURL) {
+    load = window.loadURL(devURL);
+  } else {
+    load = window.loadFile(join(__dirname, '../renderer/index.html'));
+  }
   void load.catch((error: unknown) => {
     console.error('Failed to load the desktop shell:', error);
     app.quit();
@@ -43,20 +46,28 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => {
     const window = BrowserWindow.getAllWindows()[0];
     if (window) {
-      if (window.isMinimized()) window.restore();
+      if (window.isMinimized()) {
+        window.restore();
+      }
       window.focus();
     }
   });
 
   void app.whenReady().then(() => {
     const dev = Boolean(process.env.ELECTRON_RENDERER_URL);
+    let inlineSources = '';
+    let connectPolicy = "connect-src 'none'";
+    if (dev) {
+      inlineSources = " 'unsafe-inline'";
+      connectPolicy = "connect-src 'self' ws://127.0.0.1:5173";
+    }
     const policy = [
       "default-src 'self'",
-      `script-src 'self'${dev ? " 'unsafe-inline'" : ''}`,
-      `style-src 'self'${dev ? " 'unsafe-inline'" : ''}`,
+      `script-src 'self'${inlineSources}`,
+      `style-src 'self'${inlineSources}`,
       "img-src 'self' data:",
       "font-src 'self'",
-      dev ? "connect-src 'self' ws://127.0.0.1:5173" : "connect-src 'none'",
+      connectPolicy,
       "object-src 'none'",
       "base-uri 'none'",
       "form-action 'none'"
@@ -68,7 +79,9 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionCheckHandler(() => false);
     createWindow();
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      }
     });
   }).catch((error: unknown) => {
     console.error('Desktop startup failed:', error);
@@ -76,6 +89,8 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
   });
 }

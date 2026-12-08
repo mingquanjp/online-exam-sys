@@ -59,7 +59,9 @@ function databaseError(info?: TransactionDiagnostic): TransactionFailure {
     return { ok: false, error: { code: 'BUSY', effect: 'NONE', retry_after_ms: 100 }, diagnostics: [info] };
   }
   const failure: TransactionFailure = { ok: false, error: { code: 'DATABASE_ERROR', effect: 'NONE' } };
-  if (info) failure.diagnostics = [info];
+  if (info) {
+    failure.diagnostics = [info];
+  }
   return failure;
 }
 
@@ -76,10 +78,14 @@ function rollbackOrStop(db: DatabaseSync, failure: TransactionFailure): Transact
   }
 
   // Nếu COMMIT trả lỗi và transaction đã biến mất, kết quả ghi vẫn chưa rõ.
-  if (diagnostics.length === 0) diagnostics.push({ step: 'ROLLBACK' });
+  if (diagnostics.length === 0) {
+    diagnostics.push({ step: 'ROLLBACK' });
+  }
   failedConnections.add(db);
   try {
-    if (db.isOpen) db.close();
+    if (db.isOpen) {
+      db.close();
+    }
   } catch (error) {
     diagnostics.push(diagnostic('CLOSE', error));
   }
@@ -97,7 +103,9 @@ export function withTransaction<T>(
   db: DatabaseSync,
   work: (tx: Tx) => TransactionResult<T>,
 ): TransactionResult<T> {
-  if (failedConnections.has(db) || !db.isOpen || db.isTransaction) return databaseError();
+  if (failedConnections.has(db) || !db.isOpen || db.isTransaction) {
+    return databaseError();
+  }
 
   try {
     // Giành quyền ghi trước khi gọi nghiệp vụ để xử lý BUSY ngay ở đầu.
@@ -109,15 +117,21 @@ export function withTransaction<T>(
   let result: TransactionResult<T>;
   try {
     result = work(db);
-    if (typeof result?.ok !== 'boolean') throw new TypeError('Expected a synchronous transaction result');
+    if (typeof result?.ok !== 'boolean') {
+      throw new TypeError('Expected a synchronous transaction result');
+    }
   } catch (error) {
     const failure = databaseError(diagnostic('WORK', error));
     // Wrapper chưa COMMIT. Nếu SQLite đã kết thúc transaction, dữ liệu đã rollback.
-    if (db.isOpen && !db.isTransaction) return failure;
+    if (db.isOpen && !db.isTransaction) {
+      return failure;
+    }
     return rollbackOrStop(db, failure);
   }
 
-  if (!result.ok) return rollbackOrStop(db, result);
+  if (!result.ok) {
+    return rollbackOrStop(db, result);
+  }
 
   try {
     db.exec('COMMIT');
@@ -130,7 +144,9 @@ export function withTransaction<T>(
 /** @brief Đọc lịch sử migration và từ chối schema không nhận diện được. */
 function readSchemaVersion(db: DatabaseSync): number {
   const objects = db.prepare("SELECT name, type FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").all();
-  if (objects.length === 0) return 0;
+  if (objects.length === 0) {
+    return 0;
+  }
   if (!objects.some((object) => object.type === 'table' && object.name === 'schema_migrations')) {
     throw new Error('Refusing unversioned database with existing schema objects');
   }
@@ -177,7 +193,9 @@ function migrateDatabase(db: DatabaseSync, currentVersion: number): void {
       if (tx.prepare('PRAGMA foreign_key_check').get() !== undefined) {
         throw new Error('Migration produced foreign key violations');
       }
-      if (migration.version === latestSchemaVersion) checkReadiness(tx);
+      if (migration.version === latestSchemaVersion) {
+        checkReadiness(tx);
+      }
       tx.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)')
         .run(migration.version, Date.now());
       return { ok: true, value: undefined };
@@ -193,7 +211,9 @@ function checkReadiness(db: DatabaseSync): void {
   const tables = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()
     .map((row) => row.name));
   for (const [table, columns] of Object.entries(requiredColumns)) {
-    if (!tables.has(table)) throw new Error(`Incomplete database schema: missing ${table}`);
+    if (!tables.has(table)) {
+      throw new Error(`Incomplete database schema: missing ${table}`);
+    }
     // Cho SQLite kiểm tên cột khi prepare, không đọc các hàng dữ liệu.
     db.prepare(`SELECT ${columns} FROM main.${table} LIMIT 0`);
   }
@@ -212,7 +232,9 @@ function checkReadiness(db: DatabaseSync): void {
  */
 export function openDatabase(databasePath: string): DatabaseSync {
   // Chặn file chỉ đọc trước khi SQLite tạo WAL/SHM với cùng quyền file.
-  if (existsSync(databasePath)) accessSync(databasePath, constants.W_OK);
+  if (existsSync(databasePath)) {
+    accessSync(databasePath, constants.W_OK);
+  }
   const db = new DatabaseSync(databasePath, { timeout: 0 });
   try {
     const currentVersion = readSchemaVersion(db);
@@ -232,7 +254,9 @@ export function openDatabase(databasePath: string): DatabaseSync {
   } catch (error) {
     // Giữ lỗi startup gốc nếu SQLite báo thêm lỗi lúc dọn kết nối.
     try {
-      if (db.isOpen) db.close();
+      if (db.isOpen) {
+        db.close();
+      }
     } catch {
       // Launcher sẽ dừng tiến trình khi startup lỗi.
     }

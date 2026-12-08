@@ -41,7 +41,9 @@ export class OperationsRepository {
     fingerprint?: string,
   ): OperationLookup {
     const row = this.byOperation.get(bindId(userId), operationId);
-    if (!row) return { ok: true, value: null };
+    if (!row) {
+      return { ok: true, value: null };
+    }
     const type = row.operation_type as OperationReceipt['type'];
     if (!canReadReceipt(type, row.resource_id as DbId)) {
       return { ok: false, error: { code: 'FORBIDDEN', effect: 'NONE', retry_after_ms: null } };

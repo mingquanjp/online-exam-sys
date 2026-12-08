@@ -36,17 +36,23 @@ export async function hashPassword(password: Buffer): Promise<string> {
 /** @brief Đọc hash nội bộ; chỉ nhận profile v1 để dữ liệu lưu không tự tăng chi phí scrypt. */
 function readPasswordHash(encoded: string): { salt: Buffer; key: Buffer } {
   try {
-    if (Buffer.byteLength(encoded, 'utf8') > MAX_ENCODED_HASH_BYTES) throw new Error('length');
+    if (Buffer.byteLength(encoded, 'utf8') > MAX_ENCODED_HASH_BYTES) {
+      throw new Error('length');
+    }
     const row = exactKeys(decodeJsonObject(Buffer.from(encoded, 'utf8'), { bytes: MAX_ENCODED_HASH_BYTES, depth: 1 }),
       [...Object.keys(SCRYPT_PROFILE), 'salt', 'key']);
     for (const [name, expected] of Object.entries(SCRYPT_PROFILE)) {
-      if (row[name] !== expected) throw new Error('profile');
+      if (row[name] !== expected) {
+        throw new Error('profile');
+      }
     }
     const saltLength = SCRYPT_PROFILE.salt_bytes * 2;
     const keyLength = SCRYPT_PROFILE.key_bytes * 2;
     const salt = text(row.salt, 'salt', saltLength, saltLength);
     const key = text(row.key, 'key', keyLength, keyLength);
-    if (!/^[0-9a-f]+$/.test(salt) || !/^[0-9a-f]+$/.test(key)) throw new Error('hex');
+    if (!/^[0-9a-f]+$/.test(salt) || !/^[0-9a-f]+$/.test(key)) {
+      throw new Error('hex');
+    }
     return { salt: Buffer.from(salt, 'hex'), key: Buffer.from(key, 'hex') };
   } catch {
     // Không đưa nội dung hash hoặc lỗi parser vào diagnostic/log của caller.

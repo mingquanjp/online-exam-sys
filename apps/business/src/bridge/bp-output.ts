@@ -26,12 +26,16 @@ export function encodeBpOutput(message: unknown): BpOutputFrame {
   if (kind === 'response' && row.terminal_auth === true) {
     // bpEnvelope đã kiểm NET response. Lỗi auth vẫn chốt request nhưng không được qua ngoại lệ epoch.
     const payload = row.payload as { ok: boolean; type: string };
-    if (!payload.ok) throw new ValidationError('boundary', 'TERMINAL_AUTH');
+    if (!payload.ok) {
+      throw new ValidationError('boundary', 'TERMINAL_AUTH');
+    }
     enumeration(payload.type, TERMINAL_AUTH_TYPES, 'payload.type');
   }
   const json = JSON.stringify(row);
   const length = Buffer.byteLength(json, 'utf8');
-  if (length < 2 || length > BP_MAX_PAYLOAD) throw new ValidationError('boundary', 'LENGTH');
+  if (length < 2 || length > BP_MAX_PAYLOAD) {
+    throw new ValidationError('boundary', 'LENGTH');
+  }
 
   const buffer = Buffer.allocUnsafe(HEADER_BYTES + length);
   buffer.writeUInt32BE(length);
@@ -72,16 +76,24 @@ export class BpOutputQueue {
    * @note Control đầy phải báo lỗi terminal. Write callback chỉ trả bộ đếm cục bộ, không trả credit end-to-end.
    */
   enqueue(frame: BpOutputFrame): 'accepted' | 'full' | 'closed' {
-    if (this.stopped) return 'closed';
+    if (this.stopped) {
+      return 'closed';
+    }
     if (!this.stdout.writable) {
       this.fail(new Error('BP stdout is not writable'));
       return 'closed';
     }
     const isOrdinary = frame.kind === 'response' || frame.kind === 'event';
-    const held = isOrdinary ? this.ordinary : this.control;
-    const limit = isOrdinary ? ORDINARY_LIMIT : CONTROL_LIMIT;
+    let held = this.control;
+    let limit = CONTROL_LIMIT;
+    if (isOrdinary) {
+      held = this.ordinary;
+      limit = ORDINARY_LIMIT;
+    }
     if (held.frames >= limit.frames || held.bytes + frame.buffer.length > limit.bytes) {
-      if (isOrdinary) return 'full';
+      if (isOrdinary) {
+        return 'full';
+      }
       this.fail(new Error('BP control output capacity exceeded'));
       return 'closed';
     }
@@ -98,7 +110,9 @@ export class BpOutputQueue {
    * @note Khi shutdown bình thường, chỉ gọi sau khi pendingFrames về 0 và trước stdout.end().
    */
   stop(): void {
-    if (this.stopped) return;
+    if (this.stopped) {
+      return;
+    }
     this.stopped = true;
     this.stdout.off('drain', this.onDrain);
     this.queued.length = 0;
@@ -116,7 +130,9 @@ export class BpOutputQueue {
 
   /** @brief Dọn buffer và báo lỗi đúng một lần, kể cả callback đến sau khi đóng. */
   private readonly fail = (error: Error): void => {
-    if (this.stopped) return;
+    if (this.stopped) {
+      return;
+    }
     this.stop();
     this.onFailure(error);
   };
@@ -125,11 +141,20 @@ export class BpOutputQueue {
   private flush(): void {
     while (!this.stopped && !this.waitingForDrain) {
       const frame = this.queued.shift();
-      if (!frame) return;
-      const held = frame.kind === 'response' || frame.kind === 'event' ? this.ordinary : this.control;
+      if (!frame) {
+        return;
+      }
+      let held = this.control;
+      if (frame.kind === 'response' || frame.kind === 'event') {
+        held = this.ordinary;
+      }
       this.waitingForDrain = !this.stdout.write(frame.buffer, (error) => {
-        if (error) this.fail(error);
-        if (this.stopped) return;
+        if (error) {
+          this.fail(error);
+        }
+        if (this.stopped) {
+          return;
+        }
         // Writable còn sở hữu buffer từ lúc write đến callback, dù write đã trả true.
         held.frames--;
         held.bytes -= frame.buffer.length;

@@ -13,23 +13,40 @@ static bool whitespace(unsigned char byte) {
 static bool utf8(const unsigned char *bytes, size_t length) {
     for (size_t i = 0; i < length;) {
         unsigned char first = bytes[i++];
-        if (first < 0x80) continue;
+        if (first < 0x80) {
+            continue;
+        }
         size_t rest;
         unsigned char low = 0x80, high = 0xbf;
-        if (first >= 0xc2 && first <= 0xdf) rest = 1;
-        else if (first >= 0xe0 && first <= 0xef) {
+        if (first >= 0xc2 && first <= 0xdf) {
+            rest = 1;
+        } else if (first >= 0xe0 && first <= 0xef) {
             rest = 2;
-            if (first == 0xe0) low = 0xa0;
-            if (first == 0xed) high = 0x9f; /* Không nhận surrogate encode trực tiếp. */
+            if (first == 0xe0) {
+                low = 0xa0;
+            }
+            if (first == 0xed) {
+                high = 0x9f; /* Không nhận surrogate encode trực tiếp. */
+            }
         } else if (first >= 0xf0 && first <= 0xf4) {
             rest = 3;
-            if (first == 0xf0) low = 0x90;
-            if (first == 0xf4) high = 0x8f;
-        } else return false;
-        if (length - i < rest || bytes[i] < low || bytes[i] > high) return false;
+            if (first == 0xf0) {
+                low = 0x90;
+            }
+            if (first == 0xf4) {
+                high = 0x8f;
+            }
+        } else {
+            return false;
+        }
+        if (length - i < rest || bytes[i] < low || bytes[i] > high) {
+            return false;
+        }
         i++;
         for (size_t j = 1; j < rest; j++, i++) {
-            if (bytes[i] < 0x80 || bytes[i] > 0xbf) return false;
+            if (bytes[i] < 0x80 || bytes[i] > 0xbf) {
+                return false;
+            }
         }
     }
     return true;
@@ -40,7 +57,9 @@ static bool hex4(const unsigned char *bytes, unsigned *value) {
     char token[5];
     memcpy(token, bytes, 4);
     token[4] = '\0';
-    if (strspn(token, "0123456789abcdefABCDEF") != 4) return false;
+    if (strspn(token, "0123456789abcdefABCDEF") != 4) {
+        return false;
+    }
     *value = (unsigned)strtoul(token, NULL, 16); /* Bốn hex đã kiểm, không thể tràn unsigned. */
     return true;
 }
@@ -53,23 +72,41 @@ static ValidationStatus string_token(const unsigned char *bytes, size_t length, 
     (*offset)++;
     while (*offset < length) {
         unsigned char byte = bytes[(*offset)++];
-        if (byte == '"') return VALID_OK;
-        if (byte < 0x20) return VALID_JSON;
-        if (byte != '\\') continue;
-        if (*offset == length) return VALID_JSON;
+        if (byte == '"') {
+            return VALID_OK;
+        }
+        if (byte < 0x20) {
+            return VALID_JSON;
+        }
+        if (byte != '\\') {
+            continue;
+        }
+        if (*offset == length) {
+            return VALID_JSON;
+        }
         byte = bytes[(*offset)++];
         if (byte != 'u') {
-            if (byte == 0 || strchr("\"\\/bfnrt", byte) == NULL) return VALID_JSON;
+            if (byte == 0 || strchr("\"\\/bfnrt", byte) == NULL) {
+                return VALID_JSON;
+            }
             continue;
         }
         unsigned code;
-        if (length - *offset < 4 || !hex4(bytes + *offset, &code)) return VALID_JSON;
+        if (length - *offset < 4 || !hex4(bytes + *offset, &code)) {
+            return VALID_JSON;
+        }
         *offset += 4;
-        if (code == 0 || (code >= 0xdc00 && code <= 0xdfff)) return VALID_STRING_ESCAPE;
-        if (code < 0xd800 || code > 0xdbff) continue;
+        if (code == 0 || (code >= 0xdc00 && code <= 0xdfff)) {
+            return VALID_STRING_ESCAPE;
+        }
+        if (code < 0xd800 || code > 0xdbff) {
+            continue;
+        }
         unsigned low;
         if (length - *offset < 6 || bytes[*offset] != '\\' || bytes[*offset + 1] != 'u' ||
-            !hex4(bytes + *offset + 2, &low) || low < 0xdc00 || low > 0xdfff) return VALID_STRING_ESCAPE;
+            !hex4(bytes + *offset + 2, &low) || low < 0xdc00 || low > 0xdfff) {
+            return VALID_STRING_ESCAPE;
+        }
         *offset += 6;
     }
     return VALID_JSON;
@@ -81,23 +118,41 @@ static bool digit(unsigned char byte) { return byte >= '0' && byte <= '9'; }
 /** @brief Chặn số permissive của cJSON (01, 1., 1e+); vẫn nhận 1.0/1e0 theo giá trị. */
 static bool number_token(const unsigned char *bytes, size_t length, size_t *offset) {
     size_t i = *offset;
-    if (bytes[i] == '-') i++;
-    if (i == length || !digit(bytes[i])) return false;
+    if (bytes[i] == '-') {
+        i++;
+    }
+    if (i == length || !digit(bytes[i])) {
+        return false;
+    }
     if (bytes[i++] == '0') {
-        if (i < length && digit(bytes[i])) return false;
-    } else while (i < length && digit(bytes[i])) i++;
+        if (i < length && digit(bytes[i])) {
+            return false;
+        }
+    } else {
+        while (i < length && digit(bytes[i])) {
+            i++;
+        }
+    }
     if (i < length && bytes[i] == '.') {
         i++;
-        if (i == length || !digit(bytes[i])) return false;
+        if (i == length || !digit(bytes[i])) {
+            return false;
+        }
         while (i < length && digit(bytes[i])) i++;
     }
     if (i < length && (bytes[i] == 'e' || bytes[i] == 'E')) {
         i++;
-        if (i < length && (bytes[i] == '+' || bytes[i] == '-')) i++;
-        if (i == length || !digit(bytes[i])) return false;
+        if (i < length && (bytes[i] == '+' || bytes[i] == '-')) {
+            i++;
+        }
+        if (i == length || !digit(bytes[i])) {
+            return false;
+        }
         while (i < length && digit(bytes[i])) i++;
     }
-    if (i < length && !whitespace(bytes[i]) && strchr(",]}:", bytes[i]) == NULL) return false;
+    if (i < length && !whitespace(bytes[i]) && strchr(",]}:", bytes[i]) == NULL) {
+        return false;
+    }
     *offset = i;
     return true;
 }
@@ -109,20 +164,32 @@ static ValidationStatus tokens(const unsigned char *bytes, size_t length, size_t
         unsigned char byte = bytes[i];
         if (byte == '"') {
             ValidationStatus status = string_token(bytes, length, &i);
-            if (status != VALID_OK) return status;
+            if (status != VALID_OK) {
+                return status;
+            }
             continue;
         }
         if (byte == '-' || digit(byte)) {
-            if (!number_token(bytes, length, &i)) return VALID_JSON;
+            if (!number_token(bytes, length, &i)) {
+                return VALID_JSON;
+            }
             continue;
         }
-        if (byte < 0x20 && !whitespace(byte)) return VALID_JSON;
+        if (byte < 0x20 && !whitespace(byte)) {
+            return VALID_JSON;
+        }
         if (byte == '[' || byte == '{') {
-            if (++depth > max_depth) return VALID_DEPTH;
+            if (++depth > max_depth) {
+                return VALID_DEPTH;
+            }
         } else if (byte == ']' || byte == '}') {
-            if (depth == 0) return VALID_JSON;
+            if (depth == 0) {
+                return VALID_JSON;
+            }
             depth--;
-        } else if (!whitespace(byte) && strchr(",:truefalsn", byte) == NULL) return VALID_JSON;
+        } else if (!whitespace(byte) && strchr(",:truefalsn", byte) == NULL) {
+            return VALID_JSON;
+        }
         i++;
     }
     return depth == 0 ? VALID_OK : VALID_JSON;
@@ -139,21 +206,31 @@ static ValidationStatus duplicate_keys(const cJSON *value) {
         size_t count = (size_t)cJSON_GetArraySize(value);
         if (count > 1) {
             const char **keys = malloc(count * sizeof(*keys));
-            if (keys == NULL) return VALID_NO_MEMORY;
+            if (keys == NULL) {
+                return VALID_NO_MEMORY;
+            }
             size_t i = 0;
             const cJSON *child;
             cJSON_ArrayForEach(child, value) keys[i++] = child->string;
             qsort(keys, count, sizeof(*keys), compare_keys);
             bool duplicate = false;
-            for (i = 1; i < count; i++) if (strcmp(keys[i - 1], keys[i]) == 0) duplicate = true;
+            for (i = 1; i < count; i++) {
+                if (strcmp(keys[i - 1], keys[i]) == 0) {
+                    duplicate = true;
+                }
+            }
             free(keys);
-            if (duplicate) return VALID_DUPLICATE_KEY;
+            if (duplicate) {
+                return VALID_DUPLICATE_KEY;
+            }
         }
     }
     const cJSON *child;
     cJSON_ArrayForEach(child, value) {
         ValidationStatus status = duplicate_keys(child);
-        if (status != VALID_OK) return status;
+        if (status != VALID_OK) {
+            return status;
+        }
     }
     return VALID_OK;
 }
@@ -168,22 +245,37 @@ static ValidationStatus duplicate_keys(const cJSON *value) {
  */
 ValidationStatus json_decode(const void *input, size_t length, size_t max_bytes, size_t max_depth, cJSON **out) {
     *out = NULL;
-    if (length < 2 || length > max_bytes) return VALID_LENGTH;
+    if (length < 2 || length > max_bytes) {
+        return VALID_LENGTH;
+    }
     const unsigned char *bytes = input;
-    if (!utf8(bytes, length)) return VALID_UTF8;
+    if (!utf8(bytes, length)) {
+        return VALID_UTF8;
+    }
     ValidationStatus status = tokens(bytes, length, max_depth);
-    if (status != VALID_OK) return status;
+    if (status != VALID_OK) {
+        return status;
+    }
     const char *end = NULL;
     cJSON *root = cJSON_ParseWithLengthOpts(input, length, &end, false);
-    if (root == NULL) return VALID_JSON;
+    if (root == NULL) {
+        return VALID_JSON;
+    }
     const unsigned char *remaining = (const unsigned char *)end;
     const unsigned char *limit = bytes + length;
     while (remaining < limit && whitespace(*remaining)) remaining++;
-    if (remaining != limit) status = VALID_JSON;
-    else if (!cJSON_IsObject(root)) status = VALID_ROOT;
-    else status = duplicate_keys(root);
-    if (status != VALID_OK) cJSON_Delete(root);
-    else *out = root;
+    if (remaining != limit) {
+        status = VALID_JSON;
+    } else if (!cJSON_IsObject(root)) {
+        status = VALID_ROOT;
+    } else {
+        status = duplicate_keys(root);
+    }
+    if (status != VALID_OK) {
+        cJSON_Delete(root);
+    } else {
+        *out = root;
+    }
     return status;
 }
 
@@ -212,23 +304,35 @@ bool json_integer(const cJSON *value, double min, double max) {
 
 /** @brief Kiểm string đã decode theo byte UTF-8 và cấm control ASCII. */
 bool json_text(const cJSON *value, size_t min_bytes, size_t max_bytes) {
-    if (!cJSON_IsString(value)) return false;
+    if (!cJSON_IsString(value)) {
+        return false;
+    }
     size_t length = strlen(value->valuestring);
-    if (length < min_bytes || length > max_bytes) return false;
+    if (length < min_bytes || length > max_bytes) {
+        return false;
+    }
     for (size_t i = 0; i < length; i++) {
         unsigned char byte = (unsigned char)value->valuestring[i];
-        if (byte < 32 || byte == 127) return false;
+        if (byte < 32 || byte == 127) {
+            return false;
+        }
     }
     return true;
 }
 
 /** @brief ID int64 giữ string, so bound lexical trước consumer dùng strtoll nếu cần. */
 bool json_id(const cJSON *value, bool nullable) {
-    if (nullable && cJSON_IsNull(value)) return true;
-    if (!cJSON_IsString(value)) return false;
+    if (nullable && cJSON_IsNull(value)) {
+        return true;
+    }
+    if (!cJSON_IsString(value)) {
+        return false;
+    }
     const char *id = value->valuestring;
     size_t length = strlen(id);
-    if (length == 0 || length > 19 || id[0] == '0' || strspn(id, "0123456789") != length) return false;
+    if (length == 0 || length > 19 || id[0] == '0' || strspn(id, "0123456789") != length) {
+        return false;
+    }
     return length < 19 || strcmp(id, "9223372036854775807") <= 0;
 }
 
@@ -249,16 +353,31 @@ bool json_hex_id(const cJSON *value) {
 bool json_exact_keys(const cJSON *value, const char *const *required, size_t required_count,
                      const char *const *optional, size_t optional_count, ValidationError *error) {
     *error = (ValidationError){VALID_BODY, "body"};
-    if (!cJSON_IsObject(value)) return false;
+    if (!cJSON_IsObject(value)) {
+        return false;
+    }
     const cJSON *child;
     cJSON_ArrayForEach(child, value) {
         bool found = false;
-        for (size_t i = 0; i < required_count; i++) if (strcmp(child->string, required[i]) == 0) found = true;
-        for (size_t i = 0; i < optional_count; i++) if (strcmp(child->string, optional[i]) == 0) found = true;
-        if (!found) return false;
+        for (size_t i = 0; i < required_count; i++) {
+            if (strcmp(child->string, required[i]) == 0) {
+                found = true;
+            }
+        }
+        for (size_t i = 0; i < optional_count; i++) {
+            if (strcmp(child->string, optional[i]) == 0) {
+                found = true;
+            }
+        }
+        if (!found) {
+            return false;
+        }
     }
     for (size_t i = 0; i < required_count; i++) {
-        if (cJSON_GetObjectItemCaseSensitive(value, required[i]) == NULL) { error->field = required[i]; return false; }
+        if (cJSON_GetObjectItemCaseSensitive(value, required[i]) == NULL) {
+            error->field = required[i];
+            return false;
+        }
     }
     *error = (ValidationError){VALID_OK, NULL};
     return true;

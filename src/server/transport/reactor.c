@@ -59,7 +59,9 @@ struct Reactor {
 /** @brief Đọc clock chuẩn; monotonic xét hạn, realtime chỉ hiển thị UTC trên wire. */
 static uint64_t clock_ms(clockid_t clock) {
     struct timespec value;
-    if (clock_gettime(clock, &value) != 0) abort();
+    if (clock_gettime(clock, &value) != 0) {
+        abort();
+    }
     return (uint64_t)value.tv_sec * 1000 + (uint64_t)value.tv_nsec / 1000000;
 }
 
@@ -82,22 +84,30 @@ static Peer *find_peer(Reactor *r, ReactorTarget target) {
     for (size_t i = 0; i < CONNECTION_LIMIT; i++) {
         Peer *p = &r->peers[i];
         if (p->fd >= 0 && p->target.connection_id == target.connection_id &&
-            p->target.generation == target.generation) return p;
+            p->target.generation == target.generation) {
+            return p;
+        }
     }
     return NULL;
 }
 
 /** @brief Đóng peer một lần; BP callback chỉ đánh dead, credit BP thuộc consumer. */
 static void close_peer(Reactor *r, Peer *p, const char *reason) {
-    if (p->fd < 0) return;
+    if (p->fd < 0) {
+        return;
+    }
     ReactorTarget target = p->target;
     close(p->fd);
     p->fd = -1;
     r->count--;
-    if (!p->authenticated) r->unauth_count--;
+    if (!p->authenticated) {
+        r->unauth_count--;
+    }
     rx_clear(&p->rx);
     tx_clear(&p->tx);
-    if (p->announced && r->hooks.closed) r->hooks.closed(r->hooks.context, target, reason);
+    if (p->announced && r->hooks.closed) {
+        r->hooks.closed(r->hooks.context, target, reason);
+    }
 }
 
 /** @brief Ghi nhận trạng thái close sau reply; không nhận thêm command, flush hữu hạn. */
@@ -110,14 +120,18 @@ static void close_after_reply(Peer *p, uint64_t now, const char *reason) {
 /** @brief Encode bằng TX hiện có; chỉ enqueue thành công mới chuyển ownership. */
 static bool enqueue(Peer *p, const cJSON *root, TxClass frame_class, uint64_t now) {
     char *json = cJSON_PrintUnformatted(root);
-    if (!json) return false;
+    if (!json) {
+        return false;
+    }
     TxFrame frame = {0};
     bool empty = !tx_pending(&p->tx);
     bool ok = tx_encode(&frame, TX_NET_IPC, json, strlen(json)) == TX_ENCODED &&
         tx_enqueue(&p->tx, &frame, frame_class) == TX_ACCEPTED;
     tx_frame_free(&frame);
     cJSON_free(json);
-    if (ok && empty) p->tx_progress = now;
+    if (ok && empty) {
+        p->tx_progress = now;
+    }
     return ok;
 }
 
@@ -138,17 +152,26 @@ static bool reply(Peer *p, const cJSON *request, cJSON *body, const char *code, 
         cJSON_AddBoolToObject(out, "replayed", false);
     if (built && code) {
         built = cJSON_AddStringToObject(error, "code", code) &&
-            cJSON_AddStringToObject(error, "message", code) &&
-            (strcmp(code, "BUSY") == 0 || strcmp(code, "RATE_LIMITED") == 0 ?
-                cJSON_AddNumberToObject(error, "retry_after_ms", 1000) : cJSON_AddNullToObject(error, "retry_after_ms")) &&
-            cJSON_AddObjectToObject(error, "details") && cJSON_AddNullToObject(out, "body");
+            cJSON_AddStringToObject(error, "message", code);
+        if (built) {
+            if (strcmp(code, "BUSY") == 0 || strcmp(code, "RATE_LIMITED") == 0) {
+                built = cJSON_AddNumberToObject(error, "retry_after_ms", 1000) != NULL;
+            } else {
+                built = cJSON_AddNullToObject(error, "retry_after_ms") != NULL;
+            }
+        }
+        built = built && cJSON_AddObjectToObject(error, "details") && cJSON_AddNullToObject(out, "body");
     } else if (built) {
         built = cJSON_AddItemToObject(out, "body", body);
-        if (built) body = NULL;
+        if (built) {
+            body = NULL;
+        }
     }
     if (built) {
         built = cJSON_AddItemToObject(out, "error", error);
-        if (built) error = NULL;
+        if (built) {
+            error = NULL;
+        }
     }
     bool ok = built && enqueue(p, out, TX_CONTROL, now);
     cJSON_Delete(body);
@@ -165,15 +188,23 @@ static const char *text(const cJSON *root, const char *key) {
 /** @brief Tìm pending request; mảng 8 phần tử đủ nhỏ để duyệt trực tiếp. */
 static Pending *find_pending(Peer *p, const char *id) {
     for (size_t i = 0; i < INFLIGHT_LIMIT; i++)
-        if (p->pending[i].bytes && strcmp(p->pending[i].id, id) == 0) return &p->pending[i];
+        if (p->pending[i].bytes && strcmp(p->pending[i].id, id) == 0) {
+            return &p->pending[i];
+        }
     return NULL;
 }
 
 /** @brief Kiểm chuỗi ASCII hello theo schema, không tự cài parser Unicode. */
 static bool hello_text(const cJSON *value) {
-    if (!json_text(value, 1, 32)) return false;
+    if (!json_text(value, 1, 32)) {
+        return false;
+    }
     const unsigned char *s = (const unsigned char *)value->valuestring;
-    for (; *s; s++) if (*s > 127) return false;
+    for (; *s; s++) {
+        if (*s > 127) {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -181,11 +212,16 @@ static bool hello_text(const cJSON *value) {
 static bool take_command(Peer *p, uint64_t now) {
     uint64_t gained = (now - p->rate_at) / (1000 / COMMAND_RATE);
     if (gained) {
-        p->tokens = gained >= COMMAND_BURST ? COMMAND_BURST :
-            (unsigned)(p->tokens + gained > COMMAND_BURST ? COMMAND_BURST : p->tokens + gained);
+        if (gained >= COMMAND_BURST || p->tokens + gained > COMMAND_BURST) {
+            p->tokens = COMMAND_BURST;
+        } else {
+            p->tokens = (unsigned)(p->tokens + gained);
+        }
         p->rate_at = now - (now - p->rate_at) % (1000 / COMMAND_RATE);
     }
-    if (!p->tokens) return false;
+    if (!p->tokens) {
+        return false;
+    }
     p->tokens--;
     return true;
 }
@@ -214,11 +250,18 @@ static void dispatch(Reactor *r, Peer *p, const RxFrame *frame, uint64_t now) {
     const cJSON *input = cJSON_GetObjectItemCaseSensitive(root, "body");
     ValidationError body_error;
     p->last_valid = now;
-    if (find_pending(p, id)) { failure = "INVALID_ARGUMENT"; terminal = true; }
-    else if (error.status == VALID_UNSUPPORTED_VERSION) { failure = "UNSUPPORTED_VERSION"; terminal = true; }
-    else if (!p->hello && strcmp(type, "sys.hello") != 0) { failure = "HANDSHAKE_REQUIRED"; terminal = true; }
-    else if (error.status == VALID_BODY) failure = "INVALID_ARGUMENT";
-    else if (strcmp(type, "sys.hello") == 0) {
+    if (find_pending(p, id)) {
+        failure = "INVALID_ARGUMENT";
+        terminal = true;
+    } else if (error.status == VALID_UNSUPPORTED_VERSION) {
+        failure = "UNSUPPORTED_VERSION";
+        terminal = true;
+    } else if (!p->hello && strcmp(type, "sys.hello") != 0) {
+        failure = "HANDSHAKE_REQUIRED";
+        terminal = true;
+    } else if (error.status == VALID_BODY) {
+        failure = "INVALID_ARGUMENT";
+    } else if (strcmp(type, "sys.hello") == 0) {
         const char *keys[] = {"client_name", "client_version"};
         if (p->hello || !json_exact_keys(input, keys, 2, NULL, 0, &body_error) ||
             !hello_text(cJSON_GetObjectItemCaseSensitive(input, "client_name")) ||
@@ -230,15 +273,21 @@ static void dispatch(Reactor *r, Peer *p, const RxFrame *frame, uint64_t now) {
                 cJSON_AddNumberToObject(body, "protocol_version", 1) &&
                 cJSON_AddNumberToObject(body, "max_payload_bytes", r->config.max_payload_bytes) &&
                 cJSON_AddNumberToObject(body, "heartbeat_interval_ms", r->config.heartbeat_interval_ms) &&
-                cJSON_AddNumberToObject(body, "idle_timeout_ms", r->config.peer_idle_timeout_ms)) p->hello = true;
-            else { cJSON_Delete(body); body = NULL; }
+                cJSON_AddNumberToObject(body, "idle_timeout_ms", r->config.peer_idle_timeout_ms)) {
+                p->hello = true;
+            } else {
+                cJSON_Delete(body);
+                body = NULL;
+            }
         }
     } else if (strcmp(type, "sys.ping") == 0) {
         const char *keys[] = {"nonce"};
         if (!json_exact_keys(input, keys, 1, NULL, 0, &body_error) ||
-            !json_hex_id(cJSON_GetObjectItemCaseSensitive(input, "nonce"))) failure = "INVALID_ARGUMENT";
-        else if (p->ping_seen && now - p->last_ping < 1000) failure = "RATE_LIMITED";
-        else {
+            !json_hex_id(cJSON_GetObjectItemCaseSensitive(input, "nonce"))) {
+            failure = "INVALID_ARGUMENT";
+        } else if (p->ping_seen && now - p->last_ping < 1000) {
+            failure = "RATE_LIMITED";
+        } else {
             p->ping_seen = true;
             p->last_ping = now;
             body = cJSON_CreateObject();
@@ -247,16 +296,25 @@ static void dispatch(Reactor *r, Peer *p, const RxFrame *frame, uint64_t now) {
                 cJSON_Delete(body); body = NULL;
             }
         }
-    } else if (!take_command(p, now)) failure = "RATE_LIMITED";
-    else {
+    } else if (!take_command(p, now)) {
+        failure = "RATE_LIMITED";
+    } else {
         bool auth = strcmp(type, "auth.login") == 0 || strcmp(type, "auth.register") == 0 || strcmp(type, "auth.resume") == 0;
         Pending *slot = NULL;
         for (size_t i = 0; i < INFLIGHT_LIMIT; i++) {
-            if (p->pending[i].bytes && p->pending[i].auth) failure = "AUTH_IN_PROGRESS";
-            if (!p->pending[i].bytes) slot = &p->pending[i];
+            if (p->pending[i].bytes && p->pending[i].auth) {
+                failure = "AUTH_IN_PROGRESS";
+            }
+            if (!p->pending[i].bytes) {
+                slot = &p->pending[i];
+            }
         }
-        if (!failure && (!slot || frame->len > COMMAND_BYTES - p->pending_bytes)) failure = "BUSY";
-        if (!failure && (!r->hooks.request || r->hooks.request(r->hooks.context, p->target, root) != REACTOR_ACCEPTED)) failure = "BUSY";
+        if (!failure && (!slot || frame->len > COMMAND_BYTES - p->pending_bytes)) {
+            failure = "BUSY";
+        }
+        if (!failure && (!r->hooks.request || r->hooks.request(r->hooks.context, p->target, root) != REACTOR_ACCEPTED)) {
+            failure = "BUSY";
+        }
         if (!failure) {
             snprintf(slot->id, sizeof slot->id, "%s", id);
             snprintf(slot->type, sizeof slot->type, "%s", type);
@@ -265,13 +323,18 @@ static void dispatch(Reactor *r, Peer *p, const RxFrame *frame, uint64_t now) {
             slot->bytes = frame->len;
             slot->auth = auth;
             p->pending_bytes += frame->len;
-            if (auth) p->auth_until = now + AUTH_WAIT_MS;
+            if (auth) {
+                p->auth_until = now + AUTH_WAIT_MS;
+            }
             cJSON_Delete(root);
             return;
         }
     }
-    if (!reply(p, root, body, failure, now)) close_peer(r, p, "TX_FULL");
-    else if (terminal) close_after_reply(p, now, failure);
+    if (!reply(p, root, body, failure, now)) {
+        close_peer(r, p, "TX_FULL");
+    } else if (terminal) {
+        close_after_reply(p, now, failure);
+    }
     cJSON_Delete(root);
 }
 
@@ -289,7 +352,9 @@ static void read_peer(Reactor *r, Peer *p, uint64_t now) {
                 close_peer(r, p, "FRAME_TIMEOUT");
                 break;
             }
-            if (read_bytes >= IO_BUDGET) break;
+            if (read_bytes >= IO_BUDGET) {
+                break;
+            }
             ssize_t n = recv(p->fd, p->input, sizeof p->input, 0);
             if (n > 0) {
                 interrupts = 0;
@@ -301,13 +366,20 @@ static void read_peer(Reactor *r, Peer *p, uint64_t now) {
                 close_peer(r, p, end == RX_TRUNCATED ? "TRUNCATED_FRAME" : "EOF");
                 break;
             } else if (errno == EINTR) {
-                if (++interrupts == MAX_INTERRUPTS) break;
+                if (++interrupts == MAX_INTERRUPTS) {
+                    break;
+                }
                 continue;
+            } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            } else {
+                close_peer(r, p, "READ_ERROR");
+                break;
             }
-            else if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-            else { close_peer(r, p, "READ_ERROR"); break; }
         }
-        if (!p->rx.header_used && !p->rx.payload) p->partial_since = p->input_since;
+        if (!p->rx.header_used && !p->rx.payload) {
+            p->partial_since = p->input_since;
+        }
         RxFrame frame = {0};
         RxResult result = rx_feed(&p->rx, p->input + p->input_used,
                                   p->input_length - p->input_used, &frame, 1);
@@ -327,27 +399,49 @@ static void read_peer(Reactor *r, Peer *p, uint64_t now) {
 /** @brief Deadline gần nhất của peer; auth grace có hạn, ping không gia hạn unauth. */
 static uint64_t peer_deadline(Reactor *r, Peer *p) {
     uint64_t deadline = p->closing ? p->close_at : p->last_valid + r->config.peer_idle_timeout_ms;
-    if (p->closing) return deadline;
-    if (!p->hello && p->accepted_at + HELLO_MS < deadline) deadline = p->accepted_at + HELLO_MS;
+    if (p->closing) {
+        return deadline;
+    }
+    if (!p->hello && p->accepted_at + HELLO_MS < deadline) {
+        deadline = p->accepted_at + HELLO_MS;
+    }
     if (!p->authenticated) {
         uint64_t unauth = p->unauth_since + UNAUTH_MS;
-        if (p->auth_until > unauth) unauth = p->auth_until;
-        if (unauth < deadline) deadline = unauth;
+        if (p->auth_until > unauth) {
+            unauth = p->auth_until;
+        }
+        if (unauth < deadline) {
+            deadline = unauth;
+        }
     }
-    if ((p->rx.header_used || p->rx.payload) && p->partial_since + r->config.rx_frame_timeout_ms < deadline)
+    if ((p->rx.header_used || p->rx.payload) && p->partial_since + r->config.rx_frame_timeout_ms < deadline) {
         deadline = p->partial_since + r->config.rx_frame_timeout_ms;
-    if (tx_pending(&p->tx) && p->tx_progress + SLOW_TX_MS < deadline) deadline = p->tx_progress + SLOW_TX_MS;
+    }
+    if (tx_pending(&p->tx) && p->tx_progress + SLOW_TX_MS < deadline) {
+        deadline = p->tx_progress + SLOW_TX_MS;
+    }
     return deadline;
 }
 
 /** @brief Đóng peer tới hạn mà không ảnh hưởng các socket còn lại. */
 static void expire_peer(Reactor *r, Peer *p, uint64_t now) {
-    if (p->fd < 0 || now < peer_deadline(r, p)) return;
-    const char *reason = p->closing ? p->close_reason :
-        !p->hello && now >= p->accepted_at + HELLO_MS ? "HELLO_TIMEOUT" :
-        (p->rx.header_used || p->rx.payload) && now >= p->partial_since + r->config.rx_frame_timeout_ms ? "FRAME_TIMEOUT" :
-        tx_pending(&p->tx) && now >= p->tx_progress + SLOW_TX_MS ? "TX_TIMEOUT" :
-        !p->authenticated && now >= p->unauth_since + UNAUTH_MS && now >= p->auth_until ? "UNAUTH_TIMEOUT" : "IDLE_TIMEOUT";
+    if (p->fd < 0 || now < peer_deadline(r, p)) {
+        return;
+    }
+    const char *reason;
+    if (p->closing) {
+        reason = p->close_reason;
+    } else if (!p->hello && now >= p->accepted_at + HELLO_MS) {
+        reason = "HELLO_TIMEOUT";
+    } else if ((p->rx.header_used || p->rx.payload) && now >= p->partial_since + r->config.rx_frame_timeout_ms) {
+        reason = "FRAME_TIMEOUT";
+    } else if (tx_pending(&p->tx) && now >= p->tx_progress + SLOW_TX_MS) {
+        reason = "TX_TIMEOUT";
+    } else if (!p->authenticated && now >= p->unauth_since + UNAUTH_MS && now >= p->auth_until) {
+        reason = "UNAUTH_TIMEOUT";
+    } else {
+        reason = "IDLE_TIMEOUT";
+    }
     close_peer(r, p, reason);
 }
 
@@ -357,17 +451,29 @@ static void accept_peers(Reactor *r, uint64_t now) {
         struct sockaddr_storage address;
         socklen_t length = sizeof address;
         /* Không cấp ID vượt miền int64 của protocol; launcher sẽ fail-stop. */
-        if (r->next_id > INT64_MAX) { close(r->listener); r->listener = -1; return; }
+        if (r->next_id > INT64_MAX) {
+            close(r->listener);
+            r->listener = -1;
+            return;
+        }
         int fd = accept(r->listener, (struct sockaddr *)&address, &length);
         if (fd < 0) {
-            if (errno == EINTR || errno == ECONNABORTED) continue;
+            if (errno == EINTR || errno == ECONNABORTED) {
+                continue;
+            }
             break;
         }
         Peer *p = NULL;
         for (size_t i = 0; i < CONNECTION_LIMIT; i++)
-            if (r->peers[i].fd < 0 && r->peers[i].target.generation < INT32_MAX) { p = &r->peers[i]; break; }
+            if (r->peers[i].fd < 0 && r->peers[i].target.generation < INT32_MAX) {
+                p = &r->peers[i];
+                break;
+            }
         if (!p || r->count >= r->config.max_connections || r->unauth_count >= r->config.max_unauthenticated_connections ||
-            !prepare_fd(fd)) { close(fd); continue; }
+            !prepare_fd(fd)) {
+            close(fd);
+            continue;
+        }
         uint32_t generation = p->target.generation + 1;
         *p = (Peer){.fd = fd, .target = {r->next_id++, generation}, .accepted_at = now,
             .unauth_since = now, .last_valid = now, .rate_at = now, .tokens = COMMAND_BURST,
@@ -380,8 +486,11 @@ static void accept_peers(Reactor *r, uint64_t now) {
             (const void *)&((struct sockaddr_in *)&address)->sin_addr :
             (const void *)&((struct sockaddr_in6 *)&address)->sin6_addr;
         if (!inet_ntop(address.ss_family, raw_ip, ip, sizeof ip) ||
-            (r->hooks.opened && !r->hooks.opened(r->hooks.context, p->target, ip))) close_peer(r, p, "OPEN_REJECTED");
-        else p->announced = true;
+            (r->hooks.opened && !r->hooks.opened(r->hooks.context, p->target, ip))) {
+            close_peer(r, p, "OPEN_REJECTED");
+        } else {
+            p->announced = true;
+        }
     }
 }
 
@@ -393,9 +502,13 @@ static void accept_peers(Reactor *r, uint64_t now) {
  */
 Reactor *reactor_create(const ServerConfig *config, const char *ready_instance, ReactorHooks hooks) {
     if (!config || !ready_instance || strlen(ready_instance) != 32 ||
-        strspn(ready_instance, "0123456789abcdef") != 32 || tx_ignore_sigpipe() != 0) return NULL;
+        strspn(ready_instance, "0123456789abcdef") != 32 || tx_ignore_sigpipe() != 0) {
+        return NULL;
+    }
     Reactor *r = calloc(1, sizeof *r);
-    if (!r) return NULL;
+    if (!r) {
+        return NULL;
+    }
     r->config = *config;
     memcpy(r->instance, ready_instance, 33);
     r->hooks = hooks;
@@ -410,15 +523,21 @@ Reactor *reactor_create(const ServerConfig *config, const char *ready_instance, 
  * @return true khi socket đã nonblocking/listen; lỗi dọn mọi tài nguyên tạm.
  */
 bool reactor_listen(Reactor *r) {
-    if (r->listener >= 0) return false;
+    if (r->listener >= 0) {
+        return false;
+    }
     char service[6];
     snprintf(service, sizeof service, "%u", r->config.port);
     struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM, .ai_flags = AI_PASSIVE};
     struct addrinfo *addresses = NULL;
-    if (getaddrinfo(r->config.bind_host, service, &hints, &addresses) != 0) return false;
+    if (getaddrinfo(r->config.bind_host, service, &hints, &addresses) != 0) {
+        return false;
+    }
     for (struct addrinfo *a = addresses; a; a = a->ai_next) {
         int fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
-        if (fd < 0) continue;
+        if (fd < 0) {
+            continue;
+        }
         int reuse = 1;
         if (prepare_fd(fd) && setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse) == 0 &&
             bind(fd, a->ai_addr, a->ai_addrlen) == 0 && listen(fd, CONNECTION_LIMIT) == 0) {
@@ -438,7 +557,10 @@ bool reactor_listen(Reactor *r) {
  * @return 0 thành công/EINTR, -1 nếu poll lỗi hoặc chưa listen.
  */
 int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int max_wait_ms) {
-    if (r->listener < 0 || max_wait_ms < 0 || bridge_count > 3 || (bridge_count && !bridge_fds)) { errno = EINVAL; return -1; }
+    if (r->listener < 0 || max_wait_ms < 0 || bridge_count > 3 || (bridge_count && !bridge_fds)) {
+        errno = EINVAL;
+        return -1;
+    }
     struct pollfd fds[CONNECTION_LIMIT + 4] = {{.fd = r->listener, .events = POLLIN}};
     ReactorTarget targets[CONNECTION_LIMIT + 1];
     size_t indices[CONNECTION_LIMIT + 1];
@@ -449,11 +571,19 @@ int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int
         size_t i = (r->cursor + n) % CONNECTION_LIMIT;
         Peer *p = &r->peers[i];
         expire_peer(r, p, now);
-        if (p->fd >= 0 && p->closing && !tx_pending(&p->tx)) close_peer(r, p, p->close_reason);
-        if (p->fd < 0) continue;
-        if (p->input_used < p->input_length && !p->closing) wait = 0;
+        if (p->fd >= 0 && p->closing && !tx_pending(&p->tx)) {
+            close_peer(r, p, p->close_reason);
+        }
+        if (p->fd < 0) {
+            continue;
+        }
+        if (p->input_used < p->input_length && !p->closing) {
+            wait = 0;
+        }
         uint64_t deadline = peer_deadline(r, p);
-        if (deadline - now < (uint64_t)wait) wait = (int)(deadline - now);
+        if (deadline - now < (uint64_t)wait) {
+            wait = (int)(deadline - now);
+        }
         indices[count] = i;
         targets[count] = p->target;
         fds[count++] = (struct pollfd){.fd = p->fd,
@@ -464,27 +594,54 @@ int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int
         fds[count + i] = bridge_fds[i];
     }
     int result = poll(fds, count + (nfds_t)bridge_count, wait);
-    if (result < 0) return errno == EINTR ? 0 : -1;
+    if (result < 0) {
+        return errno == EINTR ? 0 : -1;
+    }
     for (size_t i = 0; i < bridge_count; i++) bridge_fds[i].revents = fds[count + i].revents;
     now = now_ms(r);
-    if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) { errno = EIO; return -1; }
-    if (fds[0].revents & POLLIN) accept_peers(r, now);
-    if (r->listener < 0) { errno = EOVERFLOW; return -1; }
+    if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        errno = EIO;
+        return -1;
+    }
+    if (fds[0].revents & POLLIN) {
+        accept_peers(r, now);
+    }
+    if (r->listener < 0) {
+        errno = EOVERFLOW;
+        return -1;
+    }
     for (nfds_t n = 1; n < count; n++) {
         Peer *p = &r->peers[indices[n]];
-        if (!find_peer(r, targets[n])) continue;
+        if (!find_peer(r, targets[n])) {
+            continue;
+        }
         expire_peer(r, p, now);
-        if (p->fd >= 0 && p->closing && !tx_pending(&p->tx)) close_peer(r, p, p->close_reason);
-        if (p->fd < 0) continue;
-        if (fds[n].revents & (POLLERR | POLLNVAL)) { close_peer(r, p, "SOCKET_ERROR"); continue; }
+        if (p->fd >= 0 && p->closing && !tx_pending(&p->tx)) {
+            close_peer(r, p, p->close_reason);
+        }
+        if (p->fd < 0) {
+            continue;
+        }
+        if (fds[n].revents & (POLLERR | POLLNVAL)) {
+            close_peer(r, p, "SOCKET_ERROR");
+            continue;
+        }
         /* HUP có thể còn byte: đọc hết frame hợp lệ trước khi recv trả EOF. */
-        if (!p->closing && ((fds[n].revents & (POLLIN | POLLHUP)) || p->input_used < p->input_length)) read_peer(r, p, now);
+        if (!p->closing && ((fds[n].revents & (POLLIN | POLLHUP)) || p->input_used < p->input_length)) {
+            read_peer(r, p, now);
+        }
         if (p->fd >= 0 && (fds[n].revents & POLLOUT)) {
             TxDrainResult sent = tx_drain(&p->tx, p->fd, IO_BUDGET);
-            if (sent.sent) p->tx_progress = now;
-            if (sent.status == TX_PEER_ERROR) close_peer(r, p, "WRITE_ERROR");
+            if (sent.sent) {
+                p->tx_progress = now;
+            }
+            if (sent.status == TX_PEER_ERROR) {
+                close_peer(r, p, "WRITE_ERROR");
+            }
         }
-        if (p->fd >= 0 && p->closing && !tx_pending(&p->tx)) close_peer(r, p, p->close_reason);
+        if (p->fd >= 0 && p->closing && !tx_pending(&p->tx)) {
+            close_peer(r, p, p->close_reason);
+        }
     }
     r->cursor = (r->cursor + 1) % CONNECTION_LIMIT;
     return 0;
@@ -498,22 +655,32 @@ int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int
  */
 ReactorSend reactor_send(Reactor *r, ReactorTarget target, const cJSON *root) {
     Peer *p = find_peer(r, target);
-    if (!p || p->closing) return REACTOR_STALE;
-    if (validate_envelope(root, VALID_NET).status != VALID_OK) return REACTOR_INVALID;
+    if (!p || p->closing) {
+        return REACTOR_STALE;
+    }
+    if (validate_envelope(root, VALID_NET).status != VALID_OK) {
+        return REACTOR_INVALID;
+    }
     const char *kind = text(root, "kind");
     Pending *slot = NULL;
     if (strcmp(kind, "response") == 0) {
         slot = find_pending(p, text(root, "request_id"));
         const cJSON *operation = cJSON_GetObjectItemCaseSensitive(root, "operation_id");
         if (!slot || strcmp(slot->type, text(root, "type")) != 0 ||
-            strcmp(slot->operation, cJSON_IsNull(operation) ? "" : operation->valuestring) != 0) return REACTOR_INVALID;
-    } else if (strcmp(kind, "event") != 0) return REACTOR_INVALID;
+            strcmp(slot->operation, cJSON_IsNull(operation) ? "" : operation->valuestring) != 0) {
+            return REACTOR_INVALID;
+        }
+    } else if (strcmp(kind, "event") != 0) {
+        return REACTOR_INVALID;
+    }
     if (!enqueue(p, root, TX_NORMAL, now_ms(r))) {
         close_peer(r, p, "TX_FULL"); return REACTOR_FULL;
     }
     if (slot) {
         p->pending_bytes -= slot->bytes;
-        if (slot->auth) p->auth_until = 0;
+        if (slot->auth) {
+            p->auth_until = 0;
+        }
         *slot = (Pending){0};
     }
     return REACTOR_SENT;
@@ -527,14 +694,22 @@ ReactorSend reactor_send(Reactor *r, ReactorTarget target, const cJSON *root) {
  */
 bool reactor_set_authenticated(Reactor *r, ReactorTarget target, bool authenticated) {
     Peer *p = find_peer(r, target);
-    if (!p || p->closing) return false;
-    if (p->authenticated == authenticated) return true;
+    if (!p || p->closing) {
+        return false;
+    }
+    if (p->authenticated == authenticated) {
+        return true;
+    }
     if (!authenticated && r->unauth_count >= r->config.max_unauthenticated_connections) {
         /* Caller phải có cơ hội enqueue ACK logout trước khi đóng có giới hạn. */
         return false;
     }
-    if (authenticated) r->unauth_count--;
-    else { r->unauth_count++; p->unauth_since = now_ms(r); }
+    if (authenticated) {
+        r->unauth_count--;
+    } else {
+        r->unauth_count++;
+        p->unauth_since = now_ms(r);
+    }
     p->authenticated = authenticated;
     return true;
 }
@@ -547,10 +722,16 @@ bool reactor_set_authenticated(Reactor *r, ReactorTarget target, bool authentica
  */
 bool reactor_peer_stats(Reactor *r, ReactorTarget target, ReactorPeerStats *out) {
     Peer *p = find_peer(r, target);
-    if (!p) return false;
+    if (!p) {
+        return false;
+    }
     *out = (ReactorPeerStats){.pending_bytes = p->pending_bytes,
         .tx_frames = p->tx.frame_count, .tx_bytes = p->tx.bytes};
-    for (size_t i = 0; i < INFLIGHT_LIMIT; i++) if (p->pending[i].bytes) out->pending_requests++;
+    for (size_t i = 0; i < INFLIGHT_LIMIT; i++) {
+        if (p->pending[i].bytes) {
+            out->pending_requests++;
+        }
+    }
     return true;
 }
 
@@ -559,7 +740,9 @@ bool reactor_peer_stats(Reactor *r, ReactorTarget target, ReactorPeerStats *out)
  */
 void reactor_close(Reactor *r, ReactorTarget target, const char *reason) {
     Peer *p = find_peer(r, target);
-    if (p) close_peer(r, p, reason);
+    if (p) {
+        close_peer(r, p, reason);
+    }
 }
 
 /** @brief Ngừng RX sau khi đã enqueue terminal output, tránh bỏ ACK logout.
@@ -569,13 +752,19 @@ void reactor_close(Reactor *r, ReactorTarget target, const char *reason) {
  */
 void reactor_close_after_flush(Reactor *r, ReactorTarget target, const char *reason) {
     Peer *p = find_peer(r, target);
-    if (p && !p->closing) close_after_reply(p, now_ms(r), reason);
+    if (p && !p->closing) {
+        close_after_reply(p, now_ms(r), reason);
+    }
 }
 
 /** @brief Dọn toàn bộ socket và buffer; gọi sau khi caller ngừng mọi thao tác reactor. */
 void reactor_free(Reactor *r) {
-    if (!r) return;
-    if (r->listener >= 0) close(r->listener);
+    if (!r) {
+        return;
+    }
+    if (r->listener >= 0) {
+        close(r->listener);
+    }
     for (size_t i = 0; i < CONNECTION_LIMIT; i++) close_peer(r, &r->peers[i], "SHUTDOWN");
     free(r);
 }

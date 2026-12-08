@@ -43,7 +43,9 @@ export function rejectsNewOperation(
   operationCount: number,
   { estimatedBytes = 0n, alreadyInRoom = false }: { estimatedBytes?: bigint; alreadyInRoom?: boolean } = {},
 ): boolean {
-  if (!NEW_WORK.has(type) || (type === 'room.join' && alreadyInRoom)) return false;
+  if (!NEW_WORK.has(type) || (type === 'room.join' && alreadyInRoom)) {
+    return false;
+  }
   return capacity === null
     || capacity.databaseBytes + estimatedBytes >= DATABASE_LIMIT
     || capacity.freeBytes - estimatedBytes < MINIMUM_FREE_SPACE

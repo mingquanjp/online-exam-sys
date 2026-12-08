@@ -23,7 +23,9 @@ export function assertIpcSource(event: Pick<IpcMainInvokeEvent, 'sender' | 'send
   }
   actual.hash = '';
   expected.hash = '';
-  if (actual.href !== expected.href) throw new ValidationError('source', 'IPC_SOURCE');
+  if (actual.href !== expected.href) {
+    throw new ValidationError('source', 'IPC_SOURCE');
+  }
 }
 
 /**
@@ -41,7 +43,9 @@ export function validateIpcCall(event: Pick<IpcMainInvokeEvent, 'sender' | 'send
   try {
     decodeObject(Buffer.from(JSON.stringify(request), 'utf8'), 'IPC');
   } catch (error) {
-    if (error instanceof ValidationError) throw error;
+    if (error instanceof ValidationError) {
+      throw error;
+    }
     throw new ValidationError('body', 'INVALID_ARGUMENT', 'body');
   }
   if ((LOCAL_TYPES as readonly string[]).includes(request.type)) {

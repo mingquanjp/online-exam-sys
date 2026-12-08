@@ -22,5 +22,7 @@ function App() {
 }
 
 const root = document.getElementById('root');
-if (!root) throw new Error('Missing renderer root.');
+if (!root) {
+  throw new Error('Missing renderer root.');
+}
 createRoot(root).render(<StrictMode><App /></StrictMode>);

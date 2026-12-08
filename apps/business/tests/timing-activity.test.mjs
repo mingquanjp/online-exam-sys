@@ -86,7 +86,9 @@ test('admission chỉ trong transaction và strict trước/bằng/sau hạn, b�
     clock.mono = mono;
     const reading = commit(f, tx => ({ ok: true, value: admitBeforeDeadline(tx, 10_000n, () => clock.now()) }));
     assert.equal(reading !== null, accepted);
-    if (accepted) assert.deepEqual(reading, { utc_ms: clock.utc, mono_ms: mono });
+    if (accepted) {
+      assert.deepEqual(reading, { utc_ms: clock.utc, mono_ms: mono });
+    }
   }
 });
 
@@ -97,7 +99,9 @@ test('BEGIN/validation qua hạn không được dùng mốc nhận lệnh cũ',
   const delayed = t.mock.method(f.db, 'exec', sql => {
     exec(sql);
     // Giả lập thời gian đi qua trong BEGIN, phần transaction/mutation vẫn là SQLite thật.
-    if (sql === 'BEGIN IMMEDIATE') clock.mono = 10_000n;
+    if (sql === 'BEGIN IMMEDIATE') {
+      clock.mono = 10_000n;
+    }
   });
   const result = withTransaction(f.db, tx => {
     if (admitBeforeDeadline(tx, 10_000n, () => clock.now()) === null) {
@@ -118,7 +122,9 @@ test('admit trước hạn vẫn commit hợp lệ qua hạn; rollback không gi
   const clock = fakeClock(9_999n);
   const exec = f.db.exec.bind(f.db);
   t.mock.method(f.db, 'exec', sql => {
-    if (sql === 'COMMIT') clock.mono = 10_001n;
+    if (sql === 'COMMIT') {
+      clock.mono = 10_001n;
+    }
     exec(sql);
   });
   const userId = commit(f, tx => {
@@ -144,7 +150,15 @@ test('50 reservation toàn hệ thống, người thứ 51 bị chặn; rejoin c
     const second = createRoom(f, ids[30]);
     for (const id of ids.slice(1, 30)) f.members.add(first.id, id, 0);
     for (const id of ids.slice(31, 41)) f.members.add(second.id, id, 0);
-    const refs = ids.map((id, index) => index < 30 ? first : index < 41 ? second : createPractice(f, id));
+    const refs = ids.map((id, index) => {
+      if (index < 30) {
+        return first;
+      }
+      if (index < 41) {
+        return second;
+      }
+      return createPractice(f, id);
+    });
     return { ok: true, value: { users: ids, refs } };
   });
   for (const [index, id] of users.slice(0, 50).entries()) commit(f, () => f.activity.reserve(id, refs[index]));
@@ -349,7 +363,9 @@ test('start commit rồi callback WAITING cũ tới muộn vẫn kiểm DB, khô
   t.after(() => timers.stop());
   commit(f, () => { createRoom(f, createUser(f)); return { ok: true, value: null }; });
   const expireWaiting = () => withTransaction(f.db, () => {
-    if (f.rooms.findById(ROOM.id).state === 'WAITING') f.rooms.cancel(ROOM.id, 1_800_000, 'WAIT_TIMEOUT');
+    if (f.rooms.findById(ROOM.id).state === 'WAITING') {
+      f.rooms.cancel(ROOM.id, 1_800_000, 'WAIT_TIMEOUT');
+    }
     return { ok: true, value: null };
   });
   timers.register(ROOM, 10n, expireWaiting);
