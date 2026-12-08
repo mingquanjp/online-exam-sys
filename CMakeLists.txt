@@ -25,11 +25,20 @@ target_compile_definitions(exam_common PRIVATE EXAM_VERSION="${PROJECT_VERSION}"
 add_executable(exam-client src/client/main.c)
 target_link_libraries(exam-client PRIVATE exam_common)
 
+add_library(exam_server_transport STATIC src/server/transport/reactor.c)
+target_include_directories(exam_server_transport PUBLIC src/server/transport)
+target_link_libraries(exam_server_transport PUBLIC exam_common)
+
 add_executable(exam-server src/server/main.c)
-target_link_libraries(exam-server PRIVATE exam_common sodium::sodium)
+target_link_libraries(exam-server PRIVATE exam_server_transport sodium::sodium)
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(exam-reactor-test tests/reactor_test.c)
+    target_link_libraries(exam-reactor-test PRIVATE exam_server_transport)
+    add_test(NAME transport.reactor COMMAND exam-reactor-test)
+    set_tests_properties(transport.reactor PROPERTIES TIMEOUT 30)
+
     add_executable(exam-config-test tests/config_test.c)
     target_link_libraries(exam-config-test PRIVATE exam_common)
     add_test(NAME config.loader COMMAND exam-config-test)
