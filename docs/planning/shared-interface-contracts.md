@@ -220,6 +220,10 @@ field/mã enum vào wire. Domain owner kiểm state/quyền trước helper và 
 response/event DTO sau commit. Internal error do vi phạm tiền điều kiện không
 được đưa stack/SQL/đề key xuống client.
 
+Schema hiện yêu cầu `attempts.started_at` và `deadline_at` ngay khi ghi bài.
+Generator điền mốc tạm `0` và `duration_seconds * 1000` trong transaction.
+Caller lấy mốc thật sau khi sinh xong đề, cập nhật cả phòng lẫn các bài rồi mới commit.
+
 Ví dụ rollback: start 3 người nhưng generator lỗi ở người thứ ba → caller rollback
 cả 3 bài/snapshot, phòng vẫn WAITING, không event bắt đầu, không timer thi mới.
 Ví dụ deadline: với W mới, auth/schema/receipt → BEGIN → state + đọc mono ngay
