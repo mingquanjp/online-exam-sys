@@ -28,6 +28,7 @@
     "build:business": "npm run build --workspace @exam/business",
     "check:business": "npm run build:business && npm run check:runtime --workspace @exam/business",
     "test:launcher": "npm run build:business && python3 tests/launcher_test.py --binary build/dev/bin/exam-server -v",
-    "test:business": "npm run build:business && python3 tests/business_test.py --binary build/dev/bin/exam-server -v"
+    "test:business": "npm run build:business && python3 tests/business_test.py --binary build/dev/bin/exam-server -v",
+    "test:seed": "npm run build:business && python3 tests/seed_test.py --binary build/dev/bin/exam-server -v"
   }
 }

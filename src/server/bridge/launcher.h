@@ -9,4 +9,7 @@
  */
 int launcher_run(const char *config_path);
 
+/* Nhường tiến trình cho Node seed offline, dùng cùng khóa DB và giữ stdin/stdout/stderr. */
+int launcher_seed(const char *config_path, char *profile);
+
 #endif
