@@ -22,8 +22,13 @@ target_include_directories(exam_common PUBLIC src/common/include)
 target_link_libraries(exam_common PUBLIC exam_build_options exam_cjson)
 target_compile_definitions(exam_common PRIVATE EXAM_VERSION="${PROJECT_VERSION}")
 
+add_library(exam_client_transport STATIC src/client/client.c)
+target_include_directories(exam_client_transport PUBLIC src/client)
+target_compile_definitions(exam_client_transport PRIVATE EXAM_VERSION="${PROJECT_VERSION}")
+target_link_libraries(exam_client_transport PUBLIC exam_common sodium::sodium)
+
 add_executable(exam-client src/client/main.c)
-target_link_libraries(exam-client PRIVATE exam_common)
+target_link_libraries(exam-client PRIVATE exam_client_transport)
 
 add_library(exam_server_transport STATIC src/server/transport/reactor.c)
 target_include_directories(exam_server_transport PUBLIC src/server/transport)
@@ -43,6 +48,11 @@ target_link_libraries(exam-server PRIVATE exam_server_bridge sodium::sodium)
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(exam-client-test tests/client_test.c)
+    target_link_libraries(exam-client-test PRIVATE exam_client_transport exam_server_transport)
+    add_test(NAME transport.client COMMAND exam-client-test)
+    set_tests_properties(transport.client PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 30)
+
     # Hook pause/read chỉ có trong bản test, không thêm tùy chọn runtime/config.
     add_executable(exam-log-test tests/log_test.c src/server/bridge/log.c)
     target_include_directories(exam-log-test PRIVATE src/server/bridge)

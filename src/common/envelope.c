@@ -124,7 +124,7 @@ static bool error_dto(const cJSON *value) {
         cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(value, "details"));
 }
 
-/** @brief Response giữ tương quan cho lỗi unknown NET type; LOCAL_* chỉ hợp lệ trên IPC. */
+/** @brief Response lỗi type NET/IPC giữ tương quan; LOCAL_* chỉ hợp lệ trên IPC. */
 static ValidationError response(const cJSON *root, ValidationChannel channel) {
     const char *required[] = {"v", "kind", "request_id", "type", "operation_id", "ok", "effect", "replayed", "body", "error"};
     ValidationError error;
@@ -171,7 +171,7 @@ static ValidationError response(const cJSON *root, ValidationChannel channel) {
         if (channel != VALID_IPC && strncmp(code->valuestring, "LOCAL_", 6) == 0) {
             return invalid("code");
         }
-        unsupported_type_error = channel != VALID_IPC && literal(code, "INVALID_ARGUMENT");
+        unsupported_type_error = literal(code, "INVALID_ARGUMENT");
     }
     if (!unsupported_type_error && !known_type(type->valuestring, channel)) {
         return invalid("type");

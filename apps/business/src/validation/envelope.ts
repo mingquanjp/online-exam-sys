@@ -136,7 +136,7 @@ export function responseEnvelope(value: unknown, channel: 'NET' | 'IPC' = 'NET')
       }
     }
     // Type chưa hỗ trợ vẫn cần nhận được lỗi tương quan, không mở whitelist IPC.
-    const unsupportedTypeError = channel === 'NET' && !row.ok && errorCode === 'INVALID_ARGUMENT';
+    const unsupportedTypeError = !row.ok && errorCode === 'INVALID_ARGUMENT';
     if (!unsupportedTypeError) {
       if (channel === 'IPC') {
         enumeration(row.type, IPC_TYPES, 'type');

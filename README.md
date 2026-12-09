@@ -86,7 +86,12 @@ ctest --preset dev
 
 CMake tải cJSON pin checksum, libsodium từ package manager. SQLite dùng module
 node:sqlite của Node 24.15.0 trong apps/business.
-`exam-client` hiện chỉ có `--version`. `exam-server` có thêm
+`exam-client --config <client.json>` đã có vòng IPC/TCP, hello/ping, mapping,
+timeout/retry giới hạn và lọc token. Child đợi framed `local.connect` qua stdin,
+không tự kết nối khi chạy CLI. Xem [hướng dẫn client](src/client/README.md).
+Kiểm binary client độc lập bằng `npm run test:client` sau khi build native.
+
+`exam-server` có thêm
 `--config <server.json>`: đọc cấu hình, lấy khóa DB, spawn Node và chỉ listen sau
 BP ready. **Node entry sản phẩm hiện chưa có `--serve` (SCRUM-39)**; chạy với
 entry mặc định sẽ dừng lỗi trước listen. Kiểm launcher bằng child fixture có

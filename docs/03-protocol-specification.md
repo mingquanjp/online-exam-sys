@@ -92,8 +92,10 @@ Nếu sau này cần TLS/MAC/CRC, phải sửa hợp đồng phiên bản, khôn
 | Envelope hợp lệ nhưng type/body không hợp lệ | Trả lỗi tương ứng, giữ kênh nếu chưa vượt giới hạn vi phạm. |
 | IPC stdout lẫn log hoặc frame IPC sai | Electron báo LOCAL_BRIDGE_PROTOCOL_ERROR, dừng child có kiểm soát; không đoán bỏ dòng log rồi tiếp tục. |
 
-Client C ghi log vào stderr, chỉ frame lên stdout. Pipe cũng có giới hạn dung
-lượng; Electron xử lý write=false/drain và áp hard cap riêng. highWaterMark là
+Client C ghi log vào stderr, chỉ frame lên stdout. Response `INVALID_ARGUMENT`
+được phép lặp lại type IPC bị từ chối để main
+ghép đúng request; ngoại lệ này không cho phép request hoặc success ngoài whitelist.
+Pipe có giới hạn dung lượng; Electron xử lý write=false/drain và áp hard cap riêng. highWaterMark là
 ngưỡng điều tiết, không phải giới hạn cứng RAM.
 [Nguồn: Node streams](https://nodejs.org/api/stream.html#buffering).
 
@@ -537,6 +539,8 @@ password hoặc token vào argv/env. Sau ready, main gửi local.connect.
 V1 cấu hình IPv4 trực tiếp, không thêm DNS blocking vào vòng I/O. Endpoint là cấu
 hình UI đã kiểm tra, không là quyền cho renderer tự gọi socket. Đổi endpoint phải
 dừng child/cảnh báo công việc chưa rõ rồi khởi chạy lại theo ý người dùng.
+Client C đối chiếu host/port của local.connect với endpoint trong config của child;
+không đổi endpoint bằng một local.connect khác sau khi mất TCP.
 
 Các local.* dùng envelope §4 với operation_id=null; thành công ok=true,
 effect=NONE, replayed=false. NONE nghĩa không có mutation bền server, không có

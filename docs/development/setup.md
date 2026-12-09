@@ -1,10 +1,11 @@
 # Thiết lập môi trường và chạy khung project
 
 Repo có desktop shell, các module C transport/config/BP và các module nghiệp vụ
-TypeScript/SQLite. `exam-client` và Node entry sản phẩm hiện chỉ hỗ trợ
-`--version`. SCRUM-17 bổ sung `exam-server --config <file>` để lấy khóa DB,
-spawn Node và listen sau ready. Dispatcher Node `--serve` thuộc SCRUM-39, vì
-vậy entry mặc định chưa chạy được server hoàn chỉnh. Electron spawn client C
+TypeScript/SQLite. `exam-client --config <client.json>` đã có pipe/TCP, hello/ping
+và chuyển IPC–NET; chưa được Electron shell khởi chạy. `exam-server --config <file>`
+lấy khóa DB, spawn Node và listen sau ready. Node entry sản phẩm hiện chỉ hỗ trợ
+`--version`; dispatcher `--serve` thuộc SCRUM-39, vì vậy entry mặc định chưa chạy
+được server hoàn chỉnh. Các module SQLite có test độc lập; Electron spawn client C
 và tích hợp nghiệp vụ tiếp tục theo tài liệu 05.
 
 ## 1. Công cụ
@@ -99,9 +100,21 @@ ctest --preset dev
 ./build/dev/bin/exam-server --version
 ```
 
-Nhánh `--version` không listen hoặc tạo DB. Chạy không tham số trả lỗi usage.
-CTest có các test thành phần RX/TX/validator/config/reactor/BP/log; không thay
-nghiệm thu nghiệp vụ hoặc tải 50 người.
+`--version` chỉ kiểm build/dependency, không mở socket hoặc DB. Server báo phiên
+bản libsodium vào stderr, SQLite runtime do business --version báo. CTest đã có
+RX/TX/validator/config/reactor/BP/log/client ngoài hai version smoke; không thay
+nghiệm thu nghiệp vụ/LAN/50 người. Chạy không tham số trả lỗi usage.
+
+Client chạy dưới tiến trình cha có pipe stdin/stdout riêng:
+
+```sh
+./build/dev/bin/exam-client --config config/client.example.json
+```
+
+Lệnh này dành cho parent biết framed IPC, không nhập JSON thuần từ terminal.
+Child phát local.ready rồi đợi local.connect; endpoint phải khớp file cấu hình.
+Chạy test có parent/peer điều khiển bằng `npm run test:client`; mọi config test
+nằm trong thư mục tạm. Xem [contract client](../../src/client/README.md).
 
 Test launcher cần Python 3, Node 24.15.0 và native binary vừa build:
 
@@ -194,7 +207,7 @@ client trên LAN phải là IP server; bind 0.0.0.0 không phải địa chỉ �
   là Electron GUI đã được kiểm chứng.
 - `npm ci` yêu cầu manifest/lock khớp. Sau thay dependency có chủ đích, chạy npm
   install tại root và review package-lock, không bỏ lockfile hoặc dùng force.
-- `--version` hiện in foundation only là đúng phạm vi, không phải đã phục vụ TCP.
+- Không dùng `--version` làm bằng chứng vòng I/O hoặc ứng dụng nghiệp vụ đã chạy.
 
 Nguồn build/security: [electron-vite](https://electron-vite.org/guide/),
 [Electron security](https://www.electronjs.org/docs/latest/tutorial/security/),
