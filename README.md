@@ -97,7 +97,10 @@ BP ready. **Node entry sản phẩm hiện chưa có `--serve` (SCRUM-39)**; ch�
 entry mặc định sẽ dừng lỗi trước listen. Kiểm launcher bằng child fixture có
 SQLite thật qua `npm run test:launcher`, sau khi build native. Xem
 [hợp đồng launcher](src/server/bridge/README.md#launcher--scrum-17).
-Electron hiện mở desktop shell, chưa spawn client C.
+Electron đã spawn client C qua pipe riêng (SCRUM-41), hiển thị trạng thái kết nối
+và giữ pending trong main qua renderer reload. Xem
+[cầu nối desktop](apps/desktop/src/main/README.md). Các màn hình nghiệp vụ và
+phục hồi reconnect đầy đủ tiếp tục ở ticket consumer.
 
 Stack M01 ngày 15/11/2026 gồm React/TypeScript/Electron, client C và server C TCP,
 Node TypeScript nghiệp vụ/SQLite. Electron–client C và server C–Node đều dùng pipe

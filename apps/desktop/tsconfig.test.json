@@ -6,5 +6,5 @@
     "rootDir": "../..",
     "outDir": ".test-output"
   },
-  "include": ["src/main/ipc-validation.ts"]
+  "include": ["src/main/**/*.ts", "src/shared/**/*.ts"]
 }

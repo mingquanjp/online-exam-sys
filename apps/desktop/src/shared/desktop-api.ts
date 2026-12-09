@@ -1,4 +1,66 @@
-/* Types only: the renderer receives no Node, socket or filesystem API. */
-export interface DesktopAPI {
-  readonly stage: 'foundation';
+/* Chỉ khai báo DTO public; renderer/preload không import module Node. */
+export interface User {
+  user_id: string;
+  username: string;
+  display_name: string;
+  role: 'USER' | 'ADMIN';
 }
+
+export interface ClientStatus {
+  transport: 'DISCONNECTED' | 'CONNECTING' | 'HANDSHAKING' | 'CONNECTED' | 'RECONNECTING';
+  auth: 'UNAUTHENTICATED' | 'PENDING' | 'AUTHENTICATED' | 'REAUTH_REQUIRED';
+  user: User | null;
+  server_instance_id: string | null;
+  bridge: 'STARTING' | 'READY' | 'CLOSED';
+}
+
+export interface PendingOperation {
+  request_id: string;
+  operation_id: string | null;
+  type: string;
+  server_instance_id: string | null;
+  resource_id: string | null;
+  position: number | null;
+  selected_option: string | null;
+  status: 'PENDING' | 'UNKNOWN';
+}
+
+export interface Reply {
+  request_id: string;
+  operation_id: string | null;
+  type: string;
+  ok: boolean;
+  effect: 'NONE' | 'APPLIED' | 'UNKNOWN';
+  replayed: boolean;
+  body: Record<string, unknown> | null;
+  error: { code: string; message: string; retry_after_ms: number | null; details: Record<string, unknown> } | null;
+}
+
+export interface SaveAnswer {
+  attempt_id: string;
+  position: number;
+  selected_option: 'A' | 'B' | 'C' | 'D';
+  expected_revision: number;
+}
+
+export interface DesktopAPI {
+  readonly stage: 'bridge';
+  connect(): Promise<Reply>;
+  getStatus(): Promise<ClientStatus>;
+  register(input: { username: string; display_name: string; password: string }): Promise<Reply>;
+  login(input: { username: string; password: string }): Promise<Reply>;
+  logout(): Promise<Reply>;
+  saveAnswer(input: SaveAnswer): Promise<Reply>;
+  getPendingOperations(): Promise<{ items: PendingOperation[] }>;
+  onPendingChanged(callback: () => void): () => void;
+  onStatusChanged(callback: () => void): () => void;
+  onDomainChanged(callback: (event: { type: 'room.changed' | 'attempt.changed'; body: Record<string, unknown> }) => void): () => void;
+}
+
+// Tên channel cố định; không cung cấp invoke/send tổng quát cho renderer.
+export const CHANNELS = {
+  connect: 'exam:connect', status: 'exam:status', register: 'exam:register', login: 'exam:login',
+  logout: 'exam:logout', saveAnswer: 'exam:save-answer', pending: 'exam:pending',
+  pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
+  domainChanged: 'exam:domain-changed',
+} as const;

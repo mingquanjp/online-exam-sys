@@ -1,6 +1,20 @@
-import { app, BrowserWindow, session } from 'electron';
-import { join } from 'node:path';
+import { app, BrowserWindow, ipcMain, session } from 'electron';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { parseClientConfig } from '../../../business/src/config/config.js';
+import { ClientBridge } from './client-bridge.js';
+import { bindDesktopIpc } from './desktop-ipc.js';
+import { CHANNELS } from '../shared/desktop-api.js';
 
+let bridge: ClientBridge;
+let current: { contents: Electron.WebContents; url: string } | null = null;
+let quitting = false;
+let shutdownDone = false;
+const notifications = new Set<string>();
+let notifyScheduled: NodeJS.Immediate | undefined;
+
+/** @brief Tạo lại cửa sổ không tạo lại client C; main giữ registry/child qua renderer reload. */
 function createWindow(): void {
   const devURL = process.env.ELECTRON_RENDERER_URL;
   if (devURL && new URL(devURL).origin !== 'http://127.0.0.1:5173') {
@@ -24,6 +38,18 @@ function createWindow(): void {
     }
   });
 
+  let rendererUrl = pathToFileURL(join(__dirname, '../renderer/index.html')).href;
+  if (devURL) {
+    rendererUrl = new URL(devURL).href;
+  }
+  const contents = window.webContents;
+  current = { contents, url: rendererUrl };
+  window.once('closed', () => {
+    if (current?.contents === contents) {
+      current = null;
+    }
+  });
+
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.on('will-attach-webview', (event) => event.preventDefault());
@@ -34,10 +60,59 @@ function createWindow(): void {
   } else {
     load = window.loadFile(join(__dirname, '../renderer/index.html'));
   }
-  void load.catch((error: unknown) => {
-    console.error('Failed to load the desktop shell:', error);
+  void load.catch(() => {
+    console.error('Failed to load the desktop shell.');
     app.quit();
   });
+}
+
+/** @brief Coalesce tín hiệu để nhiều frame cùng lượt không tạo hàng notification UI vô hạn. */
+function notify(kind: 'status' | 'pending'): void {
+  let channel: string = CHANNELS.statusChanged;
+  if (kind === 'pending') {
+    channel = CHANNELS.pendingChanged;
+  }
+  notifications.add(channel);
+  if (notifyScheduled === undefined) {
+    notifyScheduled = setImmediate(() => {
+      notifyScheduled = undefined;
+      for (const name of notifications) {
+        if (current && !current.contents.isDestroyed()) {
+          current.contents.send(name);
+        }
+      }
+      notifications.clear();
+    });
+  }
+}
+
+/** @brief Chọn binary/config từ main; --client-config là tùy chọn launcher, không là input renderer. */
+function startClient(): void {
+  const root = resolve(app.getAppPath(), '../..');
+  let binary = join(root, 'build/dev/bin/exam-client');
+  let configPath = join(root, 'config/client.example.json');
+  if (app.isPackaged) {
+    binary = join(process.resourcesPath, 'bin/exam-client');
+    configPath = join(process.resourcesPath, 'config/client.json');
+  }
+  const flag = process.argv.indexOf('--client-config');
+  if (flag >= 0) {
+    const value = process.argv[flag + 1];
+    if (!value || value.startsWith('--')) {
+      throw new Error('Missing client config');
+    }
+    configPath = resolve(value);
+  }
+  const config = parseClientConfig(readFileSync(configPath));
+  bridge = new ClientBridge({ executable: binary, args: ['--config', configPath], config,
+    onChanged: notify,
+    onDomainEvent: (type, body) => {
+      if (current && !current.contents.isDestroyed()) {
+        current.contents.send(CHANNELS.domainChanged, { type, body });
+      }
+    },
+  });
+  bindDesktopIpc(ipcMain, bridge, () => current);
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -77,14 +152,15 @@ if (!app.requestSingleInstanceLock()) {
     });
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
+    startClient();
     createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createWindow();
       }
     });
-  }).catch((error: unknown) => {
-    console.error('Desktop startup failed:', error);
+  }).catch(() => {
+    console.error('Desktop startup failed. Check client binary and configuration.');
     app.quit();
   });
 
@@ -92,5 +168,24 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform !== 'darwin') {
       app.quit();
     }
+  });
+
+  app.on('before-quit', (event) => {
+    if (!bridge || shutdownDone) {
+      return;
+    }
+    event.preventDefault();
+    if (quitting) {
+      return;
+    }
+    quitting = true;
+    void bridge.shutdown().then((clean) => {
+      shutdownDone = true;
+      if (clean) {
+        app.quit();
+      } else {
+        app.exit(1);
+      }
+    });
   });
 }
