@@ -100,6 +100,13 @@ trước khi review; không cần người dùng nhắc lại toàn bộ quy t�
 - Kết quả tách lỗi cần sửa trước merge, giới hạn kiểm chứng và gợi ý tùy chọn
   nếu có. Không bịa finding để đủ số lượng; không có lỗi có bằng chứng thì nói rõ.
   Ghi đúng test đã chạy/chưa chạy; không gọi AI review là human approval.
+- Nhận xét review viết ngắn gọn, tự nhiên như trao đổi giữa đồng đội: mở đầu
+  bằng kết luận, tập trung vào code, lỗi cụ thể, hướng sửa và kết quả kiểm tra.
+  Giữ phạm vi/giới hạn ảnh hưởng tới kết luận; không chép lại toàn checklist.
+  Không chèn lời giới thiệu Codex/agent, tên skill/công cụ hoặc quy trình nội
+  bộ như “Review do Codex thực hiện theo yêu cầu…”, không viết thành nhật ký
+  thao tác. Giữ commit/lệnh test/link bằng chứng khi hữu ích; không gán việc
+  review/chạy test cho người khác hoặc bịa kết quả để văn phong tự nhiên hơn.
 - Đối chiếu cả quy tắc code/comment ở trên. Thiếu hoặc sai mô tả ownership/điều
   kiện dùng gây hiểu sai contract cần nêu cụ thể; góp ý câu chữ, chia hàm hoặc
   cách đánh số đơn thuần không tự thành lỗi chặn merge. Không bắt sửa hàng loạt
