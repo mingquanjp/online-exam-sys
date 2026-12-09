@@ -186,7 +186,7 @@ class BusinessTests(unittest.TestCase):
             self.assertEqual(response['connection_id'], '9007199254740993')
             self.assertEqual(response['generation'], 7)
             self.assertEqual(response['payload']['request_id'], f'{index:032x}')
-            self.assertEqual(response['payload']['error']['code'], 'INTERNAL_ERROR')
+            self.assertEqual(response['payload']['error']['code'], 'INVALID_ARGUMENT')
             self.assertNotIn('private-fixture-value', json.dumps(response))
         self.assertEqual(self.read_bp(child)['kind'], 'stopped')
         self.assert_exit(child, 0)
@@ -275,7 +275,7 @@ class BusinessTests(unittest.TestCase):
             self.assertEqual(response['request_id'], f'{index:032x}')
             if kind == 'auth.login':
                 self.assertFalse(response['ok'])
-                self.assertEqual(response['error']['code'], 'INTERNAL_ERROR')
+                self.assertEqual(response['error']['code'], 'INVALID_CREDENTIALS')
             else:
                 self.assertTrue(response['ok'])
         child.send_signal(signal.SIGTERM)
@@ -287,6 +287,134 @@ class BusinessTests(unittest.TestCase):
         log = (self.directory / 'log' / 'exam.log').read_text()
         self.assertNotIn('private-fixture-value', log)
         self.assertTrue(self.db.exists())
+
+    def test_real_tcp_auth_register_resume_replace_logout_and_restart(self):
+        """Auth thật qua C/BP/Node/scrypt/SQLite; mọi dữ liệu nằm trong dataset tạm."""
+        def start():
+            child = subprocess.Popen([BINARY, '--config', str(self.path)],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.children.append(child)
+            return child
+
+        def connect():
+            try:
+                sock = socket.create_connection(('127.0.0.1', self.port), timeout=0.2)
+                sock.settimeout(3)
+                return sock
+            except OSError:
+                return None
+
+        index = 0
+
+        def call(sock, kind, body):
+            nonlocal index
+            index += 1
+            sock.sendall(frame({'v': 1, 'kind': 'request', 'request_id': f'{index:032x}',
+                                'type': kind, 'operation_id': None, 'body': body}))
+            reply = receive(sock)
+            self.assertEqual(reply['request_id'], f'{index:032x}')
+            self.assertEqual(reply['type'], kind)
+            return reply
+
+        def hello():
+            sock = wait_for(connect)
+            self.sockets.append(sock)
+            self.assertTrue(call(sock, 'sys.hello', {'client_name': 'auth-test', 'client_version': '1'})['ok'])
+            return sock
+
+        child = start()
+        first = hello()
+        registered = call(first, 'auth.register', {'username': 'Tcp_User', 'display_name': 'Thí sinh',
+                                                   'password': 'private-fixture-value'})
+        self.assertTrue(registered['ok'])
+        self.assertEqual(registered['body']['user']['role'], 'USER')
+        self.assertEqual(call(first, 'state.get', {})['error']['code'], 'AUTH_REQUIRED')
+        logged = call(first, 'auth.login', {'username': 'TCP_USER', 'password': 'private-fixture-value'})
+        self.assertTrue(logged['ok'])
+        self.assertEqual(logged['effect'], 'APPLIED')
+        old_token = logged['body']['resume_token']
+        first.close()
+        second = hello()
+        resumed = call(second, 'auth.resume', {'resume_token': old_token})
+        self.assertTrue(resumed['ok'])
+        self.assertEqual(resumed['effect'], 'APPLIED')
+        self.assertNotIn('resume_token', resumed['body'])
+        self.assertEqual(call(second, 'state.get', {})['body']['activity'],
+                         {'kind': 'NONE', 'room_id': None, 'attempt_id': None})
+        third = hello()
+        replaced = call(third, 'auth.login', {'username': 'tcp_user', 'password': 'private-fixture-value'})
+        self.assertTrue(replaced['ok'])
+        self.assertNotEqual(replaced['body']['resume_token'], old_token)
+        self.assertEqual(second.recv(1), b'', 'old connection must close after replacement')
+        fourth = hello()
+        self.assertEqual(call(fourth, 'auth.resume', {'resume_token': old_token})['error']['code'], 'SESSION_INVALID')
+        logged_out = call(third, 'auth.logout', {})
+        self.assertEqual(logged_out['body'], {'logged_out': True})
+        self.assertEqual(logged_out['effect'], 'APPLIED')
+        self.assertEqual(call(third, 'state.get', {})['error']['code'], 'AUTH_REQUIRED')
+        self.assertEqual(call(fourth, 'auth.resume', {'resume_token': replaced['body']['resume_token']})['error']['code'],
+                         'SESSION_INVALID')
+        child.send_signal(signal.SIGTERM)
+        self.assert_exit(child, 0)
+        restarted = start()
+        fifth = hello()
+        self.assertEqual(call(fifth, 'auth.resume', {'resume_token': old_token})['error']['code'], 'SESSION_INVALID')
+        self.assertTrue(call(fifth, 'auth.login', {'username': 'tcp_user', 'password': 'private-fixture-value'})['ok'])
+        restarted.send_signal(signal.SIGTERM)
+        self.assert_exit(restarted, 0)
+        log = (self.directory / 'log' / 'exam.log').read_text()
+        self.assertNotIn('private-fixture-value', log)
+        self.assertNotIn(old_token, log)
+
+    def test_real_c_client_ipc_auth_does_not_expose_token_and_accepts_terminal_ack(self):
+        """Client C thật kiểm DTO/effect, lọc token và đưa kết quả ra IPC của Electron."""
+        server = subprocess.Popen([BINARY, '--config', str(self.path)],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.children.append(server)
+
+        def listening():
+            try:
+                with socket.create_connection(('127.0.0.1', self.port), timeout=0.2):
+                    return True
+            except OSError:
+                return False
+
+        wait_for(listening)
+        client_config = self.directory / 'client.json'
+        client_config.write_text(json.dumps({'server_host': '127.0.0.1', 'server_port': self.port}))
+        client = subprocess.Popen([str(Path(BINARY).with_name('exam-client')), '--config', str(client_config)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.children.append(client)
+        ready = self.read_bp(client)
+        self.assertEqual(ready['type'], 'local.ready')
+        index = 0
+
+        def call(kind, body):
+            nonlocal index
+            index += 1
+            self.send(client, {'v': 1, 'kind': 'request', 'request_id': f'{index:032x}',
+                               'type': kind, 'operation_id': None, 'body': body})
+            while True:
+                response = self.read_bp(client)
+                self.assertNotIn('resume_token', json.dumps(response))
+                if response['kind'] == 'response':
+                    self.assertEqual(response['request_id'], f'{index:032x}')
+                    return response
+
+        self.assertTrue(call('local.connect', {'host': '127.0.0.1', 'port': self.port})['ok'])
+        registered = call('auth.register', {'username': 'ipc_user', 'display_name': 'Thí sinh',
+                                            'password': 'private-fixture-value'})
+        self.assertTrue(registered['ok'])
+        self.assertTrue(call('auth.login', {'username': 'ipc_user', 'password': 'private-fixture-value'})['ok'])
+        self.assertEqual(call('state.get', {})['body']['user']['username'], 'ipc_user')
+        self.assertEqual(call('auth.logout', {})['body']['logged_out'], True)
+        self.assertTrue(call('local.shutdown', {})['ok'])
+        out, err = client.communicate(timeout=5)
+        self.assertEqual(client.returncode, 0, err.decode())
+        self.assertNotIn(b'private-fixture-value', err)
+        self.assertEqual(out, b'')
+        server.send_signal(signal.SIGTERM)
+        self.assert_exit(server, 0)
 
 
 if __name__ == '__main__':

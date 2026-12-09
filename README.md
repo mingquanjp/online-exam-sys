@@ -107,8 +107,10 @@ phục hồi reconnect đầy đủ tiếp tục ở ticket consumer.
 Stack M01 ngày 15/11/2026 gồm React/TypeScript/Electron, client C và server C TCP,
 Node TypeScript nghiệp vụ/SQLite. Electron–client C và server C–Node đều dùng pipe
 riêng. Node dùng node:sqlite và node:crypto, C dùng cJSON/libsodium cho transport.
-Launcher C và dispatcher BP Node đã nối được; tích hợp auth/nghiệp vụ tiếp tục ở M1/M2.
-Handler chưa nối trả lỗi, chưa có luồng thi hoàn chỉnh hoặc nghiệm thu 50 người.
+Launcher C và dispatcher BP Node đã nối được. SCRUM-20 có auth/session và
+`state.get` thật qua C/BP/SQLite; xem [auth README](apps/business/src/auth/README.md#authsession--scrum-20).
+Handler domain và UI nghiệp vụ tiếp tục tích hợp; chưa có luồng thi hoàn chỉnh
+hoặc nghiệm thu 50 người.
 
 ```sh
 npm run typecheck:business

@@ -22,6 +22,7 @@ export interface ConnectionContext {
 export interface PendingRequest {
   readonly context: ConnectionContext;
   readonly request: RequestDto;
+  readonly authority_epoch: string | null;
 }
 
 export interface RequestReply {
@@ -43,6 +44,7 @@ interface DispatcherHooks {
   shutdown?: () => void;
   // Auth nối counts.running/waiting của PasswordQueue: hủy logic chưa giải phóng scrypt đang chạy.
   backgroundIdle?: () => boolean;
+  maintenance?: () => void;
   failure: () => void;
 }
 
@@ -149,7 +151,7 @@ export class BusinessDispatcher {
    * @param terminalAuth Chỉ auth thành công mới dùng ngoại lệ đã chốt trong encoder.
    */
   complete(pending: PendingRequest, reply: RequestReply,
-    authorityEpoch: string | null = pending.context.binding_epoch, terminalAuth = false): void {
+    authorityEpoch: string | null = pending.authority_epoch, terminalAuth = false): void {
     const held = this.findPending(pending);
     if (held === undefined) {
       return;
@@ -170,6 +172,37 @@ export class BusinessDispatcher {
     this.pending.delete(this.key(pending));
     this.normal.frames--;
     this.normal.bytes -= held.bytes;
+  }
+
+  /** @brief Auth xuất mirror sau thay quyền, trước terminal ACK; không đổi wire hoặc credit response. */
+  publishBinding(context: ConnectionContext): void {
+    this.publishControl(context, { kind: 'binding', user_id: context.user_id,
+      binding_epoch: context.binding_epoch, authenticated: context.user_id !== null });
+  }
+
+  /** @brief Node yêu cầu đóng đúng target; C vẫn sở hữu socket và phát closed theo FIFO. */
+  closeConnection(context: ConnectionContext, reason: string): void {
+    this.publishControl(context, { kind: 'close', reason });
+  }
+
+  /** @brief Timer phiên chỉ đánh thức; mọi thay đổi authority vẫn chạy trong dispatcher. */
+  wake(): void {
+    this.schedule();
+  }
+
+  /** @brief Control auth cần cùng lượt dispatcher, ngoài transaction và đúng context còn sống. */
+  private publishControl(context: ConnectionContext, fields: JsonObject): void {
+    if (!this.executing || this.db.isTransaction) {
+      throw new Error('Control requires dispatcher and completed transaction');
+    }
+    if (context.closed || this.contexts.get(context.connection_id) !== context) {
+      return;
+    }
+    const frame = encodeBpOutput({ bridge_v: 1, ...fields,
+      connection_id: context.connection_id, generation: context.generation });
+    if (this.output.enqueue(frame) !== 'accepted') {
+      throw new Error('Control output unavailable');
+    }
   }
 
   /**
@@ -274,6 +307,9 @@ export class BusinessDispatcher {
         throw new Error('Handler left transaction open');
       }
       this.timers.runDue();
+      if (!this.stopping) {
+        this.hooks.maintenance?.();
+      }
     } catch {
       this.stop();
       this.hooks.failure();
@@ -326,7 +362,8 @@ export class BusinessDispatcher {
       throw new Error('BP input kind');
     }
     const request = message.payload as unknown as RequestDto;
-    const pending: HeldRequest = { context, request, bytes, completionQueued: false };
+    const pending: HeldRequest = { context, request, authority_epoch: context.binding_epoch,
+      bytes, completionQueued: false };
     const count = [...this.pending.values()].filter((item) => item.context === context).length;
     if (count >= 8 || this.pending.size >= MAX_PENDING || this.pending.has(this.key(pending))) {
       throw new Error('BP request capacity or duplicate');

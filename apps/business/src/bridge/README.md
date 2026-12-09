@@ -99,7 +99,9 @@ vi cũ; stdout trong serve chỉ frame BP. Log dùng lại `LogQueue` trên stde
 trong body. Owner bổ sung schema, authority, receipt, transaction và DTO.
 `complete(pending, reply, authorityEpoch?, terminalAuth?)` chỉ dùng trong lượt
 handler/completion sau transaction; giữ correlation/target gốc và chỉ nhận một
-response cuối. `terminalAuth` chỉ dành cho auth thành công theo encoder hiện có.
+response cuối. Epoch mặc định là `pending.authority_epoch` chụp khi bắt đầu xử lý,
+không đọc lại epoch đã đổi tại thời điểm callback trả kết quả. `terminalAuth` chỉ
+dành cho login/resume/logout thành công theo encoder hiện có.
 
 Hash provider dùng lại `PasswordQueue`: callback gọi
 `postCompletion(pending, () => { /* kiểm lại ticket/account/authority rồi xử lý */ })`.
@@ -113,8 +115,10 @@ response trả false, không phát response thứ hai.
 `hooks.shutdown()` cho provider hủy job và enqueue completion lỗi.
 `hooks.backgroundIdle()` cần nối `PasswordQueue.counts.running/waiting` khi có
 auth: hủy logic không trả workspace của scrypt còn chạy. `idle` chỉ true sau
-shutdown, hết FIFO/pending và provider thực sự rảnh. Runtime hiện chưa tạo hash
-job/phiên; test hook dùng PasswordQueue thật với runner kiểm soát được.
+shutdown, hết FIFO/pending và provider thực sự rảnh. SCRUM-20 nối các hook này
+với AuthService/PasswordQueue thật. `hooks.maintenance()` chạy sau mỗi lượt để
+xét hạn phiên; timer phiên chỉ gọi `wake()`, không tự thay quyền ngoài dispatcher.
+`publishBinding`/`closeConnection` dùng encoder/queue hiện có, chỉ chạy ngoài transaction.
 
 `sendEvent(context,type,body)` nhận DTO domain đã lọc, không phát event nghiệp
 vụ tự động. Chỉ nhận binding hiện hành, sau transaction và đủ frame/byte credit
@@ -128,10 +132,11 @@ một deadline V03, không busy-loop hoặc chờ vô hạn. EOF không có shut
 FIFO đã nhận và đóng DB nhưng thoát lỗi, không gửi stopped. BP/schema/lifecycle
 sai hoặc pipe lỗi fail-stop, không log raw frame/exception và không tự restart.
 
-Handler chưa nối: type NET chưa hỗ trợ trả INVALID_ARGUMENT; type đã khai báo
-nhưng chưa có handler trả INTERNAL_ERROR/NONE, không có response thành công giả.
+Runtime có auth/session/state.get thật. Type NET chưa hỗ trợ trả INVALID_ARGUMENT;
+API nghiệp vụ cần authority, sau đó type đã khai báo nhưng chưa nối handler trả
+INTERNAL_ERROR/NONE, không có response thành công giả.
 Khôi phục/hủy WAITING startup thuộc T53 và phải nối trước ready khi hoàn thiện
-nghiệp vụ; auth/domain/API quyền thật, LAN và tải 50 người vẫn chờ ticket sau.
+nghiệp vụ; handler domain/quyền tài nguyên, LAN và tải 50 người vẫn chờ ticket sau.
 
 ```sh
 npm run test:bridge --workspace @exam/business
@@ -139,5 +144,5 @@ npm run test:business
 ```
 
 Lệnh đầu kiểm input/dispatcher/output, SQLite thật trong fixture và callback
-provider. Lệnh sau kiểm entry Node sản phẩm cùng một ca launcher C/TCP thật;
-không nhận lỗi fallback là bằng chứng đăng nhập/thi thành công.
+provider. Lệnh sau kiểm entry Node, launcher/TCP và client C thật qua auth/SQLite;
+không nhận các ca đó là bằng chứng luồng thi/LAN/50 người đã hoàn tất.
