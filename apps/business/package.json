@@ -16,7 +16,8 @@
     "test:auth": "npm run build && node --test tests/password.test.mjs",
     "benchmark:auth": "npm run build && node ../../tools/benchmark-password.mjs",
     "test:timing": "npm run build && node --test tests/timing-activity.test.mjs",
-    "test:logging": "npm run build && node --test tests/log.test.mjs"
+    "test:logging": "npm run build && node --test tests/log.test.mjs",
+    "test:bridge": "npm run build && node --test tests/bp-input.test.mjs tests/dispatcher.test.mjs tests/bp-output.test.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

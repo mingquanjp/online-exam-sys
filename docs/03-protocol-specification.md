@@ -1290,4 +1290,6 @@ sang instance mới. C gửi thành công vào pipe chưa chứng minh SQLite co
 | PT-27 | Node/pipe chậm, một client ngừng đọc, credit saturation | C poll tiếp tục, queues có cap, transaction kết thúc trước drain, control có credit. |
 | PT-28 | Commit rồi Node chết/mất response, fd tái dùng, login/logout đổi epoch | Receipt/UNKNOWN/instance đúng, output cũ không lộ sang kết nối mới, terminal auth ACK được route đúng. |
 
-BP messages là đặc tả cho M1/M2, scaffold mới có entry --version.
+BP input/output, launcher và dispatcher nền đã có entry `--serve` tại SCRUM-39.
+Auth/domain và nghiệm thu toàn bộ PT-26..28 vẫn cần tích hợp theo ticket; ready
+hạ tầng không chứng minh ứng dụng thi hoặc tải 50 người đã đạt.
