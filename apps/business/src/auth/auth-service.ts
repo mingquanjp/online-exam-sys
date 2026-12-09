@@ -4,7 +4,7 @@ import { BusinessDispatcher, requestError, type ConnectionContext, type PendingR
 import { clockNow, type ClockNow } from '../domain/clock.js';
 import { withTransaction } from '../storage/database.js';
 import { UsersRepository } from '../storage/users-repository.js';
-import { READ_TYPES, WRITE_TYPES } from '../validation/envelope.js';
+import { READ_TYPES, WRITE_TYPES, type RequestDto } from '../validation/envelope.js';
 import { exactKeys, invalid, text, type JsonObject } from '../validation/schema.js';
 import { AuthRateLimit } from './auth-rate-limit.js';
 import { PasswordQueue, type PasswordAdmission, type PasswordCompletion, type PasswordTask } from './password-queue.js';
@@ -13,6 +13,7 @@ import { publicUser, Sessions, SESSION_IDLE_MS, type Authority } from './session
 const SUPPORTED_TYPES = new Set<string>([...READ_TYPES, ...WRITE_TYPES]);
 interface AuthOptions {
   admitRegistration: () => boolean;
+  handleBusiness?: (request: RequestDto, user: Extract<Authority, { ok: true }>['user']) => RequestReply | undefined;
   passwords?: PasswordQueue;
   now?: ClockNow;
   jobNow?: () => number;
@@ -112,8 +113,11 @@ export class AuthService {
       this.sessions.renew(context);
       this.dispatcher.complete(pending, success(body));
     } else {
-      // Có authority chưa có nghĩa handler đã triển khai. Không trả thành công giả cho domain.
-      this.dispatcher.complete(pending, requestError('INTERNAL_ERROR'));
+      const reply = this.options.handleBusiness?.(request, authority.user);
+      if (reply?.ok) {
+        this.sessions.renew(context);
+      }
+      this.dispatcher.complete(pending, reply ?? requestError('INTERNAL_ERROR'));
     }
   }
 
