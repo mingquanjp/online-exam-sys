@@ -3,6 +3,7 @@ import { RoomMembersRepository } from '../storage/room-members-repository.js';
 import { RoomsRepository } from '../storage/rooms-repository.js';
 import { bindId, prepareWrite, requireTransaction, type DbId, type Tx } from '../storage/storage-types.js';
 import { UserActivityRepository } from '../storage/user-activity-repository.js';
+import { makeScore, type Score } from './score.js';
 
 const REASONS = { SUBMIT: 'EARLY_SUBMIT', DEADLINE: 'TIME_EXPIRED', HOST_END: 'HOST_END' } as const;
 type Cause = keyof typeof REASONS;
@@ -25,7 +26,7 @@ export type FinalizedAttempt = {
 };
 
 interface Outcome extends FinalizedAttempt {
-  score: { correct_count: number; total_count: number; score_text: string };
+  score: Score;
 }
 
 /**
@@ -38,9 +39,8 @@ interface Outcome extends FinalizedAttempt {
  * @returns Outcome nội bộ có điểm, caller tự kiểm quyền công bố.
  */
 function outcome(attemptId: DbId, at: number, reason: Reason, correct: number, total: number): Outcome {
-  const hundredths = Math.round(correct * 1000 / total);
   return { attempt_id: attemptId, state: 'FINALIZED', finalized_at: at, finalize_reason: reason,
-    score: { correct_count: correct, total_count: total, score_text: (hundredths / 100).toFixed(2) } };
+    score: makeScore(correct, total) };
 }
 
 export class AttemptFinalizer {

@@ -19,6 +19,7 @@
     "test:timing": "npm run build && node --test tests/timing-activity.test.mjs",
     "test:attempt-read": "npm run build && node --test tests/attempt-read.test.mjs",
     "test:attempt-finalization": "npm run build && node --test tests/attempt-finalization.test.mjs",
+    "test:published-results": "npm run build && node --test tests/published-results.test.mjs",
     "test:logging": "npm run build && node --test tests/log.test.mjs",
     "test:bridge": "npm run build && node --test tests/bp-input.test.mjs tests/dispatcher.test.mjs tests/bp-output.test.mjs"
   },
