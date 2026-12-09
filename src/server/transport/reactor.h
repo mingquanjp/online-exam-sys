@@ -39,6 +39,11 @@ Reactor *reactor_create(const ServerConfig *config, const char *ready_instance, 
  * Listener chọn địa chỉ đầu tiên bind được trong getaddrinfo; không hứa dual stack.
  */
 bool reactor_listen(Reactor *reactor);
+/* Dừng accept/RX mới, giữ pending và TCP TX để nhận/flush output BP đã nhận.
+ * Sau quiesce vẫn được step/send; launcher free sau child exit hoặc timeout. */
+void reactor_quiesce(Reactor *reactor);
+/* Chỉ đo TX cục bộ, không khẳng định Node đã xử lý xong command. */
+bool reactor_tx_pending(const Reactor *reactor);
 /* BP stdin/stdout/stderr (0..3 pollfd borrowed) cùng tham gia một poll với TCP.
  * Caller nhận revents rồi xử lý BP trên cùng luồng trước lượt tiếp theo.
  * Timeout bị chặn bởi deadline/input dư; -1 khi lỗi hệ thống, 0 khi thành công.

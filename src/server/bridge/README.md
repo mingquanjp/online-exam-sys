@@ -5,12 +5,70 @@ connection identity và shutdown. B sở hữu response/event/control decoding, 
 routing, byte credit và slow-reader integration. Hợp đồng BP ở tài liệu 03 §18.
 
 Pipe tham gia cùng poll loop TCP. apps/business sở hữu trạng thái nghiệp vụ.
-M1 sẽ triển khai kênh này và kiểm chứng split/coalesced/EOF/backpressure.
+Launcher nối các module này; Node dispatcher sản phẩm tiếp tục tại SCRUM-39.
+
+## Launcher — SCRUM-17
+
+`exam-server --config <server.json>` chọn một absolute config path, giữ thư mục
+của đường file được chọn (không đổi gốc relative path khi file config là symlink).
+Đọc/validate V03 → kiểm entry/init metadata → lấy khóa DB → tạo logger và spawn
+Node → gửi init → nhận ready hợp lệ → cấp event credit → bind/listen.
+
+- Spawn bằng `posix_spawnp`, không shell; `node` tìm qua PATH hoặc dùng absolute
+  executable. Argv bàn giao: `node <entry> --serve --config <absolute-config-path>`.
+  C/Node phải đọc cùng file và Node so path của init với argv đã chọn.
+- Child stdin/stdout/stderr lần lượt là pipe BP vào/BP ra/log. File actions đưa
+  nguồn fd >=4 vào 0/1/2/3 rồi đóng đầu pipe thừa. Chỉ đầu parent được C đặt
+  nonblocking. Mọi fd C tạo đều CLOEXEC, riêng bản dup child fd3 sống qua exec.
+- Thư mục cha DB/log phải được operator tạo trước; launcher chỉ tạo thư mục log
+  cuối bằng mode 0700 nếu thiếu, không tự tạo cây thư mục hoặc đổi quyền đã có.
+  Entry phải là regular file đọc được; Node executable được OS kiểm khi spawn.
+- Khóa `<canonical database_path>.lock`, mode 0600 khi tạo, dùng
+  `flock(LOCK_EX | LOCK_NB)`. DB đã có dùng `realpath`; DB mới dùng canonical
+  thư mục cha + tên file. Symlink DB đã tồn tại dùng cùng khóa target; từ chối
+  hardlink DB và dangling symlink vì không có identity SQLite/WAL ổn định.
+  Không unlink/recreate/LOCK_UN. Parent giữ fd tới child exit; Node giữ fd3 tới
+  sau khi đóng DB, kể cả khi parent chết. File `.lock` còn tồn tại là bình thường.
+- Hook opened/request/closed copy vào cùng TX FIFO. Request giữ router reservation
+  trước enqueue; enqueue lỗi mới rollback. TCP close giữ request đang gửi dở,
+  tiếp tục frame rồi closed. Node output đi qua RX/validator/router hiện có.
+  Control có hard cap riêng 64 frame/512 KiB tới write cuối; queue tổng
+  1024 frame/8 MiB. Grant ban đầu 16 event frame, 16×69636 byte; cấp lại sau route.
+- Một lượt BP tối đa 64 KiB đọc/ghi và 16 frame; staging read 4 KiB, RX giữ một
+  payload tối đa 69632 byte và header 4 byte. Buffer control RX được giải phóng
+  ngay sau xử lý đồng bộ. Các buffer này không là số đo RSS.
+- Startup/shutdown dùng V03 (mặc định 10s). Frame dở dùng RX timeout V03; TX BP
+  còn bytes pending mà không write tiến triển 15s thì fail-stop. Stderr được
+  drain cùng poll nhưng không làm mới các deadline BP. Startup xét lại deadline
+  sau lượt I/O cuối, trước listen; ready đến trễ không mở cổng.
+
+SIGINT/SIGTERM chỉ đặt cờ. Vòng chính quiesce reactor (đóng listener, ngừng RX
+mới, vẫn giữ pending/TX), enqueue shutdown sau các command đã nhận, tiếp tục
+route/flush output. Không gửi closed mới sau shutdown; Node tự dọn toàn context.
+Chỉ thành công khi nhận stopped, stdout EOF sạch, child exit 0 đã waitpid,
+stderr đã drain tới EOF và TCP TX hết. stopped một mình không chứng minh child đã thoát.
+Trong phase này, child đóng stdin khi TX sang Node đã rỗng chỉ kết thúc chiều
+ghi; C tiếp tục drain stdout và flush TCP trong thời hạn graceful. Nếu vẫn còn
+command chưa ghi hết, pipe lỗi vẫn fail-stop. EOF stdout thiếu stopped vẫn là lỗi.
+Operator dừng bình thường sau khi các ca đang thi đã kết thúc theo 02 §11;
+launcher không tự chấm/chốt bài hoặc sửa trạng thái DB khi nhận signal.
+
+Lỗi startup/BP/Node hoặc hết grace: đóng TCP/pipe, TERM, chờ tối đa 1s rồi KILL
+và chờ reap tối đa 1s. Không tự restart/replay. Nếu kernel chưa cho child thoát,
+trả lỗi; fd3 của child vẫn giữ khóa tới khi child thật sự đóng. Logger drain/join
+vẫn có giới hạn filesystem đã ghi ở SCRUM-37 (không hứa hard timeout khi disk treo).
+
+**Bàn giao SCRUM-39:** Node entry sản phẩm hiện chưa có `--serve`; default config
+sẽ fail trước listen cho tới khi dispatcher cung cấp ready thật. Node phải kiểm
+pipe/fd3/argv/init, giữ fd3, validate config, open/migrate/K07 trước ready, xử lý
+FIFO, đóng DB trước stopped, kết thúc stdout rồi exit. Không đổi config mẫu sang
+fixture. `npm run test:launcher` dùng child test riêng với provider SQLite thật;
+không nghiệm thu handler/quyền nghiệp vụ/LAN/tải 50 người.
 
 ## Log và stderr — SCRUM-37
 
 `log.h`/`log.c` bàn giao logger cho launcher T09 và instrumentation T40.
-Chưa nối vào binary `--version` hoặc tự triển khai startup/ready/shutdown BP.
+Launcher dùng logger này; bản thân module log không điều khiển startup/ready/shutdown BP.
 
 Luồng: Node `LogQueue` → stderr pipe riêng → `log_stderr_drain` → ring chung
 của C → một pthread ghi `exam.log`. C gọi `log_emit` vào cùng ring. Worker chỉ

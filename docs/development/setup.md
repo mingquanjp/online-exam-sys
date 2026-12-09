@@ -1,11 +1,12 @@
 # Thiết lập môi trường và chạy khung project
 
-Phạm vi hiện tại theo M01 ngày 15/11/2026 gồm native C, desktop shell và
-workspace nghiệp vụ TypeScript. `exam-client --config <client.json>` đã có pipe/TCP,
-hello/ping và chuyển IPC–NET; chưa được Electron shell khởi chạy. `exam-server`
-trên main này vẫn chỉ có `--version`, launcher SCRUM-17 được tích hợp riêng.
-Các module SQLite đã có test độc lập; chưa có ứng dụng nghiệp vụ chạy xuyên suốt.
-Node business entry hiện hỗ trợ --version, dùng stdout cho pipe ở bước tích hợp.
+Repo có desktop shell, các module C transport/config/BP và các module nghiệp vụ
+TypeScript/SQLite. `exam-client --config <client.json>` đã có pipe/TCP, hello/ping
+và chuyển IPC–NET; chưa được Electron shell khởi chạy. `exam-server --config <file>`
+lấy khóa DB, spawn Node và listen sau ready. Node entry sản phẩm hiện chỉ hỗ trợ
+`--version`; dispatcher `--serve` thuộc SCRUM-39, vì vậy entry mặc định chưa chạy
+được server hoàn chỉnh. Các module SQLite có test độc lập; Electron spawn client C
+và tích hợp nghiệp vụ tiếp tục theo tài liệu 05.
 
 ## 1. Công cụ
 
@@ -102,7 +103,7 @@ ctest --preset dev
 `--version` chỉ kiểm build/dependency, không mở socket hoặc DB. Server báo phiên
 bản libsodium vào stderr, SQLite runtime do business --version báo. CTest đã có
 RX/TX/validator/config/reactor/BP/log/client ngoài hai version smoke; không thay
-nghiệm thu nghiệp vụ/LAN/50 người.
+nghiệm thu nghiệp vụ/LAN/50 người. Chạy không tham số trả lỗi usage.
 
 Client chạy dưới tiến trình cha có pipe stdin/stdout riêng:
 
@@ -114,6 +115,17 @@ Lệnh này dành cho parent biết framed IPC, không nhập JSON thuần từ 
 Child phát local.ready rồi đợi local.connect; endpoint phải khớp file cấu hình.
 Chạy test có parent/peer điều khiển bằng `npm run test:client`; mọi config test
 nằm trong thư mục tạm. Xem [contract client](../../src/client/README.md).
+
+Test launcher cần Python 3, Node 24.15.0 và native binary vừa build:
+
+```sh
+npm run test:launcher
+```
+
+Lệnh build business rồi chạy launcher + Node child fixture trên DB tạm. Không
+sửa config/DB thật; fixture dùng migration, config loader và BP encoder thật,
+nhưng response domain là dữ liệu kiểm thử. Hợp đồng argv/fd3, timeout và giới
+hạn tích hợp ở [bridge README](../../src/server/bridge/README.md#launcher--scrum-17).
 
 Release build dùng `cmake --preset release` rồi `cmake --build --preset release`.
 Các thư viện tải source nằm trong từng build tree. Reconfigure/build cùng preset

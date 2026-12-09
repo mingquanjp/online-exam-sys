@@ -51,6 +51,7 @@ struct Reactor {
     char instance[33];
     ReactorHooks hooks;
     int listener;
+    bool quiescing;
     uint64_t next_id;
     size_t count, unauth_count, cursor;
     Peer peers[CONNECTION_LIMIT];
@@ -549,6 +550,30 @@ bool reactor_listen(Reactor *r) {
     return r->listener >= 0;
 }
 
+/** @brief Ngừng accept/RX nhưng giữ socket cho các response đã được Node nhận.
+ * @param[in,out] r Reactor do launcher sở hữu; gọi lặp không đổi kết quả.
+ */
+void reactor_quiesce(Reactor *r) {
+    r->quiescing = true;
+    if (r->listener >= 0) {
+        close(r->listener);
+        r->listener = -1;
+    }
+}
+
+/** @brief Kiểm tra còn buffer TCP cần flush trước khi launcher dọn reactor.
+ * @param[in] r Reactor mượn cùng luồng.
+ * @return true nếu bất kỳ peer nào còn TX.
+ */
+bool reactor_tx_pending(const Reactor *r) {
+    for (size_t i = 0; i < CONNECTION_LIMIT; i++) {
+        if (r->peers[i].fd >= 0 && tx_pending(&r->peers[i].tx)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** @brief Một lượt công bằng: expiry → poll → accept → RX/TX có budget mỗi peer.
  * @param[in,out] r Reactor một owner; launcher sẽ phối hợp pipe BP qua các lượt hữu hạn.
  * @param[in,out] bridge_fds Tối đa ba pollfd BP borrowed; caller nhận revents, tự xử lý/dọn fd.
@@ -557,7 +582,7 @@ bool reactor_listen(Reactor *r) {
  * @return 0 thành công/EINTR, -1 nếu poll lỗi hoặc chưa listen.
  */
 int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int max_wait_ms) {
-    if (r->listener < 0 || max_wait_ms < 0 || bridge_count > 3 || (bridge_count && !bridge_fds)) {
+    if ((r->listener < 0 && !r->quiescing) || max_wait_ms < 0 || bridge_count > 3 || (bridge_count && !bridge_fds)) {
         errno = EINVAL;
         return -1;
     }
@@ -577,7 +602,7 @@ int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int
         if (p->fd < 0) {
             continue;
         }
-        if (p->input_used < p->input_length && !p->closing) {
+        if (p->input_used < p->input_length && !p->closing && !r->quiescing) {
             wait = 0;
         }
         uint64_t deadline = peer_deadline(r, p);
@@ -586,8 +611,14 @@ int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int
         }
         indices[count] = i;
         targets[count] = p->target;
-        fds[count++] = (struct pollfd){.fd = p->fd,
-            .events = (short)((p->closing ? 0 : POLLIN) | (tx_pending(&p->tx) ? POLLOUT : 0))};
+        short events = 0;
+        if (!p->closing && !r->quiescing) {
+            events |= POLLIN;
+        }
+        if (tx_pending(&p->tx)) {
+            events |= POLLOUT;
+        }
+        fds[count++] = (struct pollfd){.fd = p->fd, .events = events};
     }
     for (size_t i = 0; i < bridge_count; i++) {
         bridge_fds[i].revents = 0;
@@ -606,7 +637,7 @@ int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int
     if (fds[0].revents & POLLIN) {
         accept_peers(r, now);
     }
-    if (r->listener < 0) {
+    if (r->listener < 0 && !r->quiescing) {
         errno = EOVERFLOW;
         return -1;
     }
@@ -627,7 +658,7 @@ int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int
             continue;
         }
         /* HUP có thể còn byte: đọc hết frame hợp lệ trước khi recv trả EOF. */
-        if (!p->closing && ((fds[n].revents & (POLLIN | POLLHUP)) || p->input_used < p->input_length)) {
+        if (!r->quiescing && !p->closing && ((fds[n].revents & (POLLIN | POLLHUP)) || p->input_used < p->input_length)) {
             read_peer(r, p, now);
         }
         if (p->fd >= 0 && (fds[n].revents & POLLOUT)) {
