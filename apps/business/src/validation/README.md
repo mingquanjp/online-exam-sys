@@ -22,9 +22,11 @@ cho renderer/preload import các module Node này.
   chỉ được nhận ở response lỗi `INVALID_ARGUMENT`, không phải response thành công.
 
 Consumer T10/T11/T12/T50 gắn các hàm này vào reader/dispatcher/IPC thật khi có
-provider. Foundation hiện không đăng ký invoke handler hay spawn client C/Node.
-Preload đang chỉ xuất stage, không có generic invoke; SCRUM-12 không thêm API
-UI gọi vào handler chưa tồn tại hoặc tạo response local giả.
+provider. SCRUM-41 đã nối guard source và helpers vào main/preload/client C;
+xem [desktop bridge](../../../desktop/src/main/README.md). Main kiểm source bằng
+`assertIpcSource`, request dùng `requestEnvelope`/schema/guard byte trong bridge
+thay dựng envelope hai lần chỉ để gọi wrapper `validateIpcCall`. API public có
+tên cố định, không có generic invoke hoặc response nghiệp vụ giả.
 
 ## Ba lớp kiểm tra
 
@@ -80,8 +82,10 @@ npm run test:validation --workspace @exam/desktop
 npm run check
 ```
 
-Desktop test compile source guard cùng module dùng chung, rồi kiểm bằng Node với
-snapshot sender/frame; chưa phải invoke trên Electron thật. Test output nằm trong
+Test validation độc lập compile source guard cùng module dùng chung và kiểm bằng
+Node với snapshot sender/frame. SCRUM-41 bổ sung smoke invoke trên Electron thật,
+ghi riêng trong evidence desktop; không nâng kết quả test snapshot thành UI PASS.
+Test output nằm trong
 `.test-output/` được ignore. C dùng lại raw vectors tại `tests/fixtures/validation`
 ở T44; chưa có bằng chứng C/TS đồng nhất hoặc LAN/50 người từ SCRUM-12.
 

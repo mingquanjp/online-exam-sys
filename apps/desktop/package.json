@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "start": "electron-vite preview",
     "setup:runtime": "install-electron",
-    "test:validation": "tsc -p tsconfig.test.json && node --test tests/validation.test.mjs"
+    "test:validation": "tsc -p tsconfig.test.json && node --test tests/validation.test.mjs",
+    "test:bridge": "tsc -p tsconfig.test.json && node --test tests/client-stream.test.mjs tests/client-bridge.test.mjs",
+    "test:electron": "npm run build && tsc -p tsconfig.test.json && node tests/run-electron-smoke.mjs"
   },
   "dependencies": {
     "react": "19.3.1",
