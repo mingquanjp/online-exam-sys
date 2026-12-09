@@ -41,6 +41,9 @@ typedef struct {
     size_t frame_count;
     size_t bytes;
     size_t normal_bytes;
+    size_t control_frames, control_bytes;
+    /* Mặc định bằng cap tổng; BP đặt 64 / 512 KiB trước enqueue đầu tiên. */
+    size_t max_control_frames, max_control_bytes;
     size_t max_frames;
     size_t max_bytes;
     size_t control_reserve_bytes;

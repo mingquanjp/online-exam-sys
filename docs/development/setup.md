@@ -1,11 +1,11 @@
 # Thiết lập môi trường và chạy khung project
 
-Phạm vi hiện tại theo M01 ngày 15/11/2026 gồm native C, desktop shell và
-workspace nghiệp vụ TypeScript build được. Không có
-socket, đọc config runtime, SQLite migration hoặc nghiệp vụ. `exam-client` và
-`exam-server` mới có `--version`; không khởi chạy chúng như server/client mạng.
-Electron spawn client C và C spawn Node/BP được triển khai M1 theo tài liệu 05.
-Node business entry hiện hỗ trợ --version, dùng stdout cho pipe ở bước tích hợp.
+Repo có desktop shell, các module C transport/config/BP và các module nghiệp vụ
+TypeScript/SQLite. `exam-client` và Node entry sản phẩm hiện chỉ hỗ trợ
+`--version`. SCRUM-17 bổ sung `exam-server --config <file>` để lấy khóa DB,
+spawn Node và listen sau ready. Dispatcher Node `--serve` thuộc SCRUM-39, vì
+vậy entry mặc định chưa chạy được server hoàn chỉnh. Electron spawn client C
+và tích hợp nghiệp vụ tiếp tục theo tài liệu 05.
 
 ## 1. Công cụ
 
@@ -99,10 +99,20 @@ ctest --preset dev
 ./build/dev/bin/exam-server --version
 ```
 
-Kết quả hai binary link được. Server --version thực hiện sodium_init và in
-phiên bản libsodium/transport vào stderr, SQLite runtime do business --version báo. Chưa listen cổng,
-chưa tạo file DB. Chạy không tham số trả lỗi usage để tránh hiểu là server đã chạy.
-CTest chỉ có hai smoke checks này, chưa có PT/LT nghiệp vụ.
+Nhánh `--version` không listen hoặc tạo DB. Chạy không tham số trả lỗi usage.
+CTest có các test thành phần RX/TX/validator/config/reactor/BP/log; không thay
+nghiệm thu nghiệp vụ hoặc tải 50 người.
+
+Test launcher cần Python 3, Node 24.15.0 và native binary vừa build:
+
+```sh
+npm run test:launcher
+```
+
+Lệnh build business rồi chạy launcher + Node child fixture trên DB tạm. Không
+sửa config/DB thật; fixture dùng migration, config loader và BP encoder thật,
+nhưng response domain là dữ liệu kiểm thử. Hợp đồng argv/fd3, timeout và giới
+hạn tích hợp ở [bridge README](../../src/server/bridge/README.md#launcher--scrum-17).
 
 Release build dùng `cmake --preset release` rồi `cmake --build --preset release`.
 Các thư viện tải source nằm trong từng build tree. Reconfigure/build cùng preset

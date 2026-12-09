@@ -311,7 +311,8 @@ bool log_emit(LogWriter *writer, const LogRecord *record) {
     }
     struct timespec now;
     struct tm utc;
-    char date[32], stamp[40];
+    /* Đủ cho cả bound long mà GCC xét ở %03ld; không truncate timestamp. */
+    char date[32], stamp[64];
     if (clock_gettime(CLOCK_REALTIME, &now) != 0 || !gmtime_r(&now.tv_sec, &utc) ||
         strftime(date, sizeof date, "%Y-%m-%dT%H:%M:%S", &utc) == 0) {
         atomic_fetch_add(&writer->dropped, 1);

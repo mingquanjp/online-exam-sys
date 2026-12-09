@@ -98,6 +98,44 @@ static void queue_limits(void) {
     tx_clear(&queue);
 }
 
+/** @brief Control giữ charge cả buffer tới byte cuối; hard cap không ăn sang vùng thường. */
+static void control_limits(void) {
+    int ends[2];
+    CHECK(pipe(ends) == 0);
+    TxQueue queue = tx_queue_init(1024, 8388608, 524288);
+    queue.max_control_frames = 64;
+    queue.max_control_bytes = 524288;
+    for (size_t i = 0; i < 64; i++) {
+        TxFrame frame = encode_object();
+        CHECK(tx_enqueue(&queue, &frame, TX_CONTROL) == TX_ACCEPTED);
+    }
+    TxFrame excess = encode_object();
+    CHECK(tx_enqueue(&queue, &excess, TX_CONTROL) == TX_FULL);
+    CHECK(queue.control_frames == 64 && queue.control_bytes == 384);
+    CHECK(tx_drain(&queue, ends[1], 3).sent == 3);
+    CHECK(queue.control_frames == 64 && queue.control_bytes == 384);
+    CHECK(tx_enqueue(&queue, &excess, TX_CONTROL) == TX_FULL);
+    CHECK(tx_drain(&queue, ends[1], 3).sent == 3);
+    CHECK(queue.control_frames == 63 && queue.control_bytes == 378);
+    CHECK(tx_enqueue(&queue, &excess, TX_CONTROL) == TX_ACCEPTED);
+    tx_clear(&queue);
+    CHECK(queue.control_frames == 0 && queue.control_bytes == 0);
+    CHECK(queue.max_control_frames == 64 && queue.max_control_bytes == 524288);
+    static char payload[69632];
+    for (size_t i = 0; i < 7; i++) {
+        TxFrame large = {0};
+        CHECK(tx_encode(&large, TX_BP, payload, sizeof payload) == TX_ENCODED);
+        CHECK(tx_enqueue(&queue, &large, TX_CONTROL) == TX_ACCEPTED);
+    }
+    TxFrame large = {0};
+    CHECK(tx_encode(&large, TX_BP, payload, sizeof payload) == TX_ENCODED);
+    CHECK(tx_enqueue(&queue, &large, TX_CONTROL) == TX_FULL);
+    CHECK(tx_enqueue(&queue, &large, TX_NORMAL) == TX_ACCEPTED);
+    tx_clear(&queue);
+    close(ends[0]);
+    close(ends[1]);
+}
+
 /** @brief Kiểm tra gửi tiếp từ offset cũ khi ngân sách cắt giữa header và control vẫn xếp sau. */
 static void partial_send(void) {
     static const uint8_t expected[] = {0, 0, 0, 2, '{', '}', 0, 0, 0, 2, '[', ']'};
@@ -278,6 +316,7 @@ int main(void) {
     CHECK(tx_ignore_sigpipe() == 0);
     encoding();
     queue_limits();
+    control_limits();
     partial_send();
     short_write_on_busy_socket();
     blocked_and_closed_pipe();

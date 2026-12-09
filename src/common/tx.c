@@ -76,6 +76,8 @@ TxQueue tx_queue_init(size_t max_frames, size_t max_bytes, size_t control_reserv
     return (TxQueue){
         .max_frames = max_frames,
         .max_bytes = max_bytes,
+        .max_control_frames = max_frames,
+        .max_control_bytes = max_bytes,
         .control_reserve_bytes = control_reserve_bytes
     };
 }
@@ -100,7 +102,9 @@ TxEnqueueStatus tx_enqueue(TxQueue *queue, TxFrame *frame, TxClass frame_class) 
     /* Chừa byte cho control. Cả hai loại vẫn dùng chung giới hạn tổng của FIFO. */
     size_t normal_limit = queue->max_bytes - queue->control_reserve_bytes;
     if (queue->frame_count >= queue->max_frames || frame->len > queue->max_bytes - queue->bytes ||
-        (frame_class == TX_NORMAL && frame->len > normal_limit - queue->normal_bytes)) {
+        (frame_class == TX_NORMAL && frame->len > normal_limit - queue->normal_bytes) ||
+        (frame_class == TX_CONTROL && (queue->control_frames >= queue->max_control_frames ||
+          frame->len > queue->max_control_bytes - queue->control_bytes))) {
         return TX_FULL;
     }
 
@@ -119,6 +123,9 @@ TxEnqueueStatus tx_enqueue(TxQueue *queue, TxFrame *frame, TxClass frame_class) 
     queue->bytes += frame->len;
     if (frame_class == TX_NORMAL) {
         queue->normal_bytes += frame->len;
+    } else {
+        queue->control_frames++;
+        queue->control_bytes += frame->len;
     }
     *frame = (TxFrame){0};
     return TX_ACCEPTED;
@@ -147,6 +154,9 @@ static void remove_head(TxQueue *queue) {
     queue->bytes -= entry->frame.len;
     if (entry->frame_class == TX_NORMAL) {
         queue->normal_bytes -= entry->frame.len;
+    } else {
+        queue->control_frames--;
+        queue->control_bytes -= entry->frame.len;
     }
     tx_frame_free(&entry->frame);
     free(entry);

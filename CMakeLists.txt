@@ -34,9 +34,9 @@ add_library(exam_server_logging STATIC src/server/bridge/log.c)
 target_include_directories(exam_server_logging PUBLIC src/server/bridge)
 target_link_libraries(exam_server_logging PUBLIC exam_common Threads::Threads)
 
-add_library(exam_server_bridge STATIC src/server/bridge/bp_router.c)
+add_library(exam_server_bridge STATIC src/server/bridge/bp_router.c src/server/bridge/launcher.c)
 target_include_directories(exam_server_bridge PUBLIC src/server/bridge)
-target_link_libraries(exam_server_bridge PUBLIC exam_server_transport)
+target_link_libraries(exam_server_bridge PUBLIC exam_server_transport exam_server_logging)
 
 add_executable(exam-server src/server/main.c)
 target_link_libraries(exam-server PRIVATE exam_server_bridge sodium::sodium)

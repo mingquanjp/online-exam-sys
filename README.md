@@ -86,14 +86,18 @@ ctest --preset dev
 
 CMake tải cJSON pin checksum, libsodium từ package manager. SQLite dùng module
 node:sqlite của Node 24.15.0 trong apps/business.
-Hai binary mới kiểm chứng build/dependency, chưa mở socket/DB hoặc đọc config.
-Electron hiện mở desktop shell, chưa spawn client C. Config mẫu ở `config/` là
-chuẩn bị cho mốc sau; không có `--config` ở binary hiện tại.
+`exam-client` hiện chỉ có `--version`. `exam-server` có thêm
+`--config <server.json>`: đọc cấu hình, lấy khóa DB, spawn Node và chỉ listen sau
+BP ready. **Node entry sản phẩm hiện chưa có `--serve` (SCRUM-39)**; chạy với
+entry mặc định sẽ dừng lỗi trước listen. Kiểm launcher bằng child fixture có
+SQLite thật qua `npm run test:launcher`, sau khi build native. Xem
+[hợp đồng launcher](src/server/bridge/README.md#launcher--scrum-17).
+Electron hiện mở desktop shell, chưa spawn client C.
 
 Stack M01 ngày 15/11/2026 gồm React/TypeScript/Electron, client C và server C TCP,
 Node TypeScript nghiệp vụ/SQLite. Electron–client C và server C–Node đều dùng pipe
 riêng. Node dùng node:sqlite và node:crypto, C dùng cJSON/libsodium cho transport.
-Khởi động Node và giao thức BP sẽ được triển khai M1/M2.
+Launcher C và các module BP đã có; dispatcher Node và tích hợp nghiệp vụ tiếp tục ở M1/M2.
 
 ```sh
 npm run typecheck:business
