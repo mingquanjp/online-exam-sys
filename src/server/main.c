@@ -6,10 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-/** @brief Chọn version hoặc launcher; không mở DB/socket trong nhánh version.
+/** @brief Chọn version, launcher server hoặc launcher seed offline.
  * @param[in] argc Số đối số của CLI.
- * @param[in] argv Version hoặc đường config do operator chọn.
- * @return EXIT_SUCCESS với version hoặc launcher đã shutdown sạch; EXIT_FAILURE khi lỗi.
+ * @param[in] argv Chế độ chạy, bộ seed và đường config do operator chọn.
+ * @return EXIT_SUCCESS khi thành công; EXIT_FAILURE khi lỗi.
  */
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
@@ -26,6 +26,11 @@ int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--config") == 0) {
         return launcher_run(argv[2]);
     }
-    fprintf(stderr, "Usage: exam-server --version | --config <server.json>\n");
+    if (argc == 5 && strcmp(argv[1], "--seed") == 0 && strcmp(argv[3], "--config") == 0) {
+        if (strcmp(argv[2], "F") == 0 || strcmp(argv[2], "S") == 0 || strcmp(argv[2], "E") == 0) {
+            return launcher_seed(argv[4], argv[2]);
+        }
+    }
+    fprintf(stderr, "Usage: exam-server --version | --config <server.json> | --seed <F|S|E> --config <server.json>\n");
     return EXIT_FAILURE;
 }
