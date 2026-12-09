@@ -182,6 +182,39 @@ static int lock_database(const char *database) {
     return fd;
 }
 
+/** @brief Chạy Node seed offline bằng cùng config và khóa dữ liệu như server.
+ * @param[in] config_path File config trỏ tới DB test mới.
+ * @param[in] profile Bộ dữ liệu F, S hoặc E do CLI chọn.
+ * @return EXIT_FAILURE khi không lấy được khóa hoặc không exec được Node.
+ * @note Khi exec thành công, Node sở hữu fd 3 cho đến sau khi đóng DB.
+ */
+int launcher_seed(const char *config_path, char *profile) {
+    ServerConfig config;
+    char absolute[CONFIG_PATH_BYTES + 1];
+    ConfigError error = {0};
+    if (!file_location(config_path, absolute) || !config_server_load(absolute, &config, &error)) {
+        fprintf(stderr, "Seed error: server config\n");
+        return EXIT_FAILURE;
+    }
+    int fd = lock_database(config.database_path);
+    if (fd < 0) {
+        fprintf(stderr, "Seed error: database lock\n");
+        return EXIT_FAILURE;
+    }
+    if (dup2(fd, 3) < 0) {
+        close(fd);
+        fprintf(stderr, "Seed error: database lock descriptor\n");
+        return EXIT_FAILURE;
+    }
+    close(fd);
+    char *argv[] = {config.node_executable, config.business_entry_path, "--seed", profile,
+                    "--config", absolute, NULL};
+    execvp(argv[0], argv);
+    close(3);
+    fprintf(stderr, "Seed error: business entry\n");
+    return EXIT_FAILURE;
+}
+
 /** @brief Spawn Node bằng argv, nối ba pipe và fd3; không chạy shell hoặc code sau fork.
  * @param[in,out] l Launcher giữ lock trước spawn, nhận các đầu pipe parent và pid.
  * @return true nếu spawn thành công; lỗi dọn pipe, caller vẫn sở hữu lock.
