@@ -81,3 +81,45 @@ benchmark một job đã PASS trên Linux Docker Node 24.15.0; xem
 [bằng chứng và lệnh Docker](../../../../docs/planning/scrum-42-password-evidence.md#kiểm-chứng-linux-bằng-docker--08122026).
 Đo lại trên máy triển khai khi kiểm LT-09. Queue chứa được 50 job không chứng
 minh 50 login hoàn tất trong 60 giây hoặc save latency dưới tải.
+
+## Auth/session — SCRUM-20
+
+Nguồn: EXAM-T12, 02 §7/9.8, 03 §6/7.1/18.3. `serveBusiness` nối AuthService
+vào dispatcher hiện có; không thay socket, wire, schema DB hoặc dependency.
+
+- `AuthService.handle(pending)` validate register/login/resume/logout/state.get.
+  Register chỉ tạo USER, ACK sau commit và không tự login. Hash/verify qua queue
+  trên; callback chỉ postCompletion, dispatcher xét lại deadline/epoch/tài khoản.
+  Register kiểm lại username/UNIQUE, admission và hạn job trước INSERT; không giữ
+  transaction khi băm hoặc đọc dung lượng filesystem.
+- `Sessions` giữ chỉ mục user/hash token trong RAM. Token 32 byte random chỉ
+  xuất trong login NET, C giữ và lọc khỏi IPC; SQLite/log không giữ token rõ.
+  Login mới thay phiên cũ; resume giữ token và chuyển binding. Disconnect bỏ
+  binding đúng context, không xóa phiên hoặc reservation. Token mất ACK resume
+  có thể dùng lại; kết nối đã revoke không được tự login/resume giành lại quyền.
+- `resolveAuthority(pending)` trả `{ok:true,user}` đã lọc theo User DTO, hoặc
+  `{ok:false,code}`; kiểm epoch chụp trong ticket, active/auth_version và hạn
+  phiên. Consumer lấy `user.user_id/role`, kiểm thêm quyền tài nguyên trước
+  đọc/ghi/tra receipt. Sau request nghiệp vụ thành công, gọi
+  `sessions.renew(context)`; ping/auth thất bại không gia hạn.
+- Idle TTL 24 giờ theo monotonic, pin ca RUNNING/PRACTICE OPEN tới deadline
+  monotonic + 5 phút. Một timer phiên chung chỉ đánh thức dispatcher để xét
+  expiry/thu hồi binding; WAITING không pin. Resource đang hoạt động phải có
+  deadline trong registry; thiếu lịch là lỗi invariant, không giả cho thi vô hạn.
+  Token hết hạn đã bị dọn hoặc không tồn tại trả SESSION_INVALID; nếu vừa xét
+  thấy hết hạn tại resume thì trả SESSION_EXPIRED. Cả hai yêu cầu login lại.
+- Binding control đi trước terminal ACK login/resume/logout (`APPLIED` cho
+  thay đổi RAM). Logout revoke trước ACK, không leave/nộp/đổi deadline. Phiên
+  bị thay/hết hạn bị thu hồi và yêu cầu C đóng; không bắt buộc phát event revoked.
+- Rate auth theo IP 5/s burst 50 và username 5/phút. BUSY/RATE_LIMITED có backoff;
+  admission đăng ký dùng policy C08 chung, lấy mẫu filesystem tối đa một lần/giây
+  và kiểm số receipt hiện tại. Login/resume/logout/state không bị policy ca mới chặn.
+- `state.get` dựng Activity từ user_activity, tra EXAM attempt chính user trong
+  phòng; không sinh lại đề/reset giờ. Các handler domain/UI và full reconnect
+  phía client thuộc ticket consumer. Quyền tài nguyên thật phải kiểm ở handler đó.
+
+`npm run test:auth --workspace @exam/business` kiểm orchestration bằng SQLite thật,
+clock/runner điều khiển cho race/deadline và một luồng scrypt thật.
+`npm run test:business` kiểm thêm entry sản phẩm, TCP/BP và client C thật với DB
+tạm, gồm token lọc khỏi IPC, resume, thay phiên, logout và restart. Không thay
+nghiệm thu UI/LAN hoặc tải 50 thí sinh.

@@ -9,6 +9,9 @@ import { BpInput } from './bp-input.js';
 import { BpOutputQueue, encodeBpOutput } from './bp-output.js';
 import { BusinessDispatcher } from './dispatcher.js';
 import { LogQueue } from './log.js';
+import { AuthService } from '../auth/auth-service.js';
+import { readAdmissionCapacity, rejectsNewOperation } from '../domain/admission.js';
+import { OperationsRepository } from '../storage/operations-repository.js';
 
 /**
  * @brief Chạy Node child của launcher: init → DB ready → FIFO → drain/close.
@@ -21,6 +24,7 @@ export function serveBusiness(configPath: string): void {
   let db: DatabaseSync | undefined;
   let input: BpInput | undefined;
   let dispatcher: BusinessDispatcher | undefined;
+  let auth: AuthService | undefined;
   let output: BpOutputQueue | undefined;
   let log: LogQueue | undefined;
   let startupTimer: NodeJS.Timeout | undefined;
@@ -39,6 +43,7 @@ export function serveBusiness(configPath: string): void {
     clearTimeout(startupTimer);
     clearTimeout(drainTimer);
     input?.stop();
+    auth?.stop();
     dispatcher?.stop();
     output?.stop();
     log?.emit('ERROR', 'business_error');
@@ -128,13 +133,33 @@ export function serveBusiness(configPath: string): void {
           throw new Error('Expected matching init');
         }
         db = openDatabase(config.database_path);
+        const operations = new OperationsRepository(db);
+        let sampledAt = -Infinity;
+        let capacity: ReturnType<typeof readAdmissionCapacity> | null = null;
         dispatcher = new BusinessDispatcher(db, output!, config.max_connections, {
           failure: fail,
+          request: (pending) => auth!.handle(pending),
+          closed: (context) => auth!.closed(context),
+          maintenance: () => auth!.maintenance(),
+          backgroundIdle: () => auth?.idle ?? true,
           shutdown: () => {
+            auth!.stop();
             shutdownDeadline = performance.now() + config.business_shutdown_timeout_ms;
             finishShutdown();
           },
         });
+        auth = new AuthService(dispatcher, { admitRegistration: () => {
+          // Policy C08 dùng mẫu filesystem tối đa một lần/giây, không đọc file trong transaction.
+          if (performance.now() - sampledAt >= 1000) {
+            sampledAt = performance.now();
+            try {
+              capacity = readAdmissionCapacity(config.database_path);
+            } catch {
+              capacity = null;
+            }
+          }
+          return !rejectsNewOperation('auth.register', capacity, operations.count());
+        } });
         // DB đồng bộ có thể làm callback timeout trễ: xét lại trước khi phát ready.
         if (performance.now() >= startupDeadline) {
           throw new Error('Startup deadline');
