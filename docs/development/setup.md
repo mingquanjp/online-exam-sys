@@ -3,12 +3,11 @@
 Repo có desktop shell, các module C transport/config/BP và các module nghiệp vụ
 TypeScript/SQLite. `exam-client --config <client.json>` đã có pipe/TCP, hello/ping
 và chuyển IPC–NET; Electron main đã khởi chạy một client C qua pipe riêng (SCRUM-41).
-`exam-server --config <file>`
-lấy khóa DB, spawn Node và listen sau ready. Node entry sản phẩm hiện chỉ hỗ trợ
-`--version`; dispatcher `--serve` thuộc SCRUM-39, vì vậy entry mặc định chưa chạy
-được server hoàn chỉnh trên baseline main của SCRUM-41. Các module SQLite có test
-độc lập; tích hợp nghiệp vụ tiếp tục theo tài liệu 05. Không lấy TCP peer fixture
-trong test desktop làm bằng chứng đăng nhập server/DB thật.
+`exam-server --config <file>` lấy khóa DB, spawn Node và listen sau ready.
+Node entry hỗ trợ `--version` và `--serve --config` qua launcher; BP input/dispatcher
+và DB readiness đã nối thật (SCRUM-39). Các module nghiệp vụ có test độc lập;
+handler auth/domain và luồng thi hoàn chỉnh tiếp tục tích hợp theo tài liệu 05.
+Không lấy TCP peer fixture trong test desktop làm bằng chứng đăng nhập server/DB thật.
 
 ## 1. Công cụ
 
@@ -129,6 +128,19 @@ sửa config/DB thật; fixture dùng migration, config loader và BP encoder th
 nhưng response domain là dữ liệu kiểm thử. Hợp đồng argv/fd3, timeout và giới
 hạn tích hợp ở [bridge README](../../src/server/bridge/README.md#launcher--scrum-17).
 
+Kiểm reader/dispatcher/output và entry sản phẩm SCRUM-39:
+
+```sh
+npm run test:bridge --workspace @exam/business
+npm run test:business
+```
+
+`test:business` dùng entry sản phẩm với pipe/khóa/SQLite tạm và một ca launcher
+C–Node–TCP thật. Handler chưa nối trả lỗi; không dùng fixture thành công giả.
+Khôi phục/hủy WAITING khi startup thuộc EXAM-T53; chưa nghiệm thu LAN/50 người.
+Build business trước khi chạy `exam-server --config <file>`; operator chuẩn bị
+thư mục cha DB/log theo contract, không chạy thử trên dataset thật chưa được phép.
+
 Release build dùng `cmake --preset release` rồi `cmake --build --preset release`.
 Các thư viện tải source nằm trong từng build tree. Reconfigure/build cùng preset
 không cần tải lại nếu cache đầy đủ; xóa build tree thì lần configure cần mạng.
@@ -209,9 +221,10 @@ npm run check:business
 
 check:business build rồi chạy node apps/business/dist/main.js --version. Kết quả
 Node 24.15.0 / SQLite 3.51.3 trên máy phát triển hiện tại được in vào stderr.
-Chạy entry không tham số báo usage khác 0. M1 sẽ thêm mode phục vụ BP, M2 thêm
-migrations/auth/admin. npm run check kiểm tra desktop và business cùng lúc.
-Server C runtime sẽ spawn Node executable và compiled business entry bằng argv
+Chạy entry không tham số báo usage khác 0. Serve kiểm pipe/fd3, argv/init và
+DB/migration/K07 trước ready. Auth/admin/domain tiếp tục theo ticket riêng.
+npm run check kiểm tra desktop và business cùng lúc.
+Server C runtime spawn Node executable và compiled business entry bằng argv
 trực tiếp, giữ khóa DB và pipe theo config/README. Build business trước serve.
 
 ## 7. Thư mục và cấu hình

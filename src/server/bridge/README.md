@@ -5,7 +5,7 @@ connection identity và shutdown. B sở hữu response/event/control decoding, 
 routing, byte credit và slow-reader integration. Hợp đồng BP ở tài liệu 03 §18.
 
 Pipe tham gia cùng poll loop TCP. apps/business sở hữu trạng thái nghiệp vụ.
-Launcher nối các module này; Node dispatcher sản phẩm tiếp tục tại SCRUM-39.
+Launcher nối các module này; Node dispatcher sản phẩm đã có ở SCRUM-39.
 
 ## Launcher — SCRUM-17
 
@@ -58,12 +58,12 @@ và chờ reap tối đa 1s. Không tự restart/replay. Nếu kernel chưa cho 
 trả lỗi; fd3 của child vẫn giữ khóa tới khi child thật sự đóng. Logger drain/join
 vẫn có giới hạn filesystem đã ghi ở SCRUM-37 (không hứa hard timeout khi disk treo).
 
-**Bàn giao SCRUM-39:** Node entry sản phẩm hiện chưa có `--serve`; default config
-sẽ fail trước listen cho tới khi dispatcher cung cấp ready thật. Node phải kiểm
-pipe/fd3/argv/init, giữ fd3, validate config, open/migrate/K07 trước ready, xử lý
-FIFO, đóng DB trước stopped, kết thúc stdout rồi exit. Không đổi config mẫu sang
-fixture. `npm run test:launcher` dùng child test riêng với provider SQLite thật;
-không nghiệm thu handler/quyền nghiệp vụ/LAN/tải 50 người.
+**Tích hợp SCRUM-39:** Node entry sản phẩm đã có `--serve`: kiểm pipe/fd3/argv/init,
+giữ fd3, validate config, open/migrate/K07 trước ready, xử lý FIFO và đóng DB trước
+stopped. `npm run test:business` kiểm entry thật và roundtrip lỗi nghiệp vụ qua C.
+Không đổi config mẫu sang fixture. `npm run test:launcher` vẫn dùng child test
+riêng cho ca lỗi lifecycle. Handler/quyền, startup WAITING expiry (T53), LAN và
+tải 50 người chưa được nghiệm thu từ các test này.
 
 ## Log và stderr — SCRUM-37
 
@@ -162,4 +162,5 @@ Kiểm thử: `npm run check:native` gồm `logging.bounded` và stderr flood tr
 
 Chạy `ctest --preset dev -R transport.bp-routing --output-on-failure` sau
 khi build. Fixture dùng TCP loopback và payload BP tạo trong test. Roundtrip
-qua Node và pipe thật chờ launcher SCRUM-17 và dispatcher SCRUM-39.
+qua Node và pipe thật có trong `npm run test:business`; auth/epoch thành công và
+domain response/event thật vẫn cần kiểm khi owner nối handler.

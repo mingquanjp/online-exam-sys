@@ -58,3 +58,86 @@ tích hợp tại T09/T48; ticket này chưa thay đổi startup hoặc thêm ha
 
 `npm run test:logging --workspace @exam/business` kiểm FIFO, cap, stream lỗi,
 14 vectors chung C/TS và child Node thật tách stderr khỏi frame stdout.
+
+## BP input và dispatcher — SCRUM-39
+
+Nguồn: EXAM-T48, 02 §5/11, 03 §18, V03 và hợp đồng launcher SCRUM-17.
+`main.ts --serve --config <absolute-path>` chỉ dùng qua launcher C. C giữ flock;
+Node kiểm stdin/stdout/stderr là pipe (hoặc Unix socket trong test), fd3 là file
+và init trùng đường config argv. Kiểm descriptor không chứng minh chống một
+chương trình local cố ý giả launcher. Không mở khóa lại hoặc unlink file lock.
+
+Luồng sản phẩm: `init` → `loadServerConfig` / `openDatabase` (migration, WAL/FULL/FK,
+K07) → `ready` với `crypto.randomBytes(16)` → dispatcher FIFO. Node xét lại hạn
+startup sau DB đồng bộ, không chỉ trông vào callback timer. `--version` giữ hành
+vi cũ; stdout trong serve chỉ frame BP. Log dùng lại `LogQueue` trên stderr riêng.
+
+- `BpInput` dùng `Readable.read`, `Buffer.readUInt32BE` và validator hiện có.
+  Header 4 byte, kiểm 2..69632 trước cấp phát, một payload dở; mỗi lượt tối đa
+  64 KiB/16 frame rồi `setImmediate`. Stream Node còn có highWaterMark/buffer
+  riêng; đây không phải cam kết tổng RSS chỉ bằng kích thước một frame.
+  Object đã decode chuyển sang dispatcher, raw payload được xóa sau callback.
+  JSON tạo string/object JS nên không hứa xóa tuyệt đối mọi bản sao bộ nhớ.
+- `BusinessDispatcher.accept(message, bytes)` nhận object đã validate, byte
+  **raw gồm header** do reader cấp. FIFO giữ cả control/request/completion,
+  xử lý một công việc mỗi lượt. Control RX có cap 64/512 KiB tới xử lý xong;
+  request RX có cap 960/7.5 MiB tới kết thúc request. C vẫn sở hữu credit
+  end-to-end; các counter Node không tự trả credit C khi parse/write xong.
+- Context có `connection_id/generation/peer_ip` từ C, ban đầu chưa xác thực.
+  `closed` bỏ context kết nối, không sửa roster/activity/bài. Pending giữ target
+  gốc đến response. Per-context tối đa 8 pending; tổng tối đa 112 theo response
+  reservation 69636 byte của pool thường. Response và event còn chịu cap output
+  của `BpOutputQueue`, không dùng vùng control để giữ response auth.
+- Mỗi lượt gọi `DeadlineTimers.runDue` trước command và trước yield; idle wake
+  quay về cùng dispatcher. Không await/hash/socket/drain trong transaction.
+  Handler/completion phải đồng bộ và kết thúc transaction trước trả quyền.
+
+### Điểm nối handler cho các ticket sau
+
+`new BusinessDispatcher(db, output, maxConnections, hooks)` mượn DB/output.
+`hooks.request(pending, dispatcher)` nhận ticket và context, không tự tin user
+trong body. Owner bổ sung schema, authority, receipt, transaction và DTO.
+`complete(pending, reply, authorityEpoch?, terminalAuth?)` chỉ dùng trong lượt
+handler/completion sau transaction; giữ correlation/target gốc và chỉ nhận một
+response cuối. `terminalAuth` chỉ dành cho auth thành công theo encoder hiện có.
+
+Hash provider dùng lại `PasswordQueue`: callback gọi
+`postCompletion(pending, () => { /* kiểm lại ticket/account/authority rồi xử lý */ })`.
+Chỉ một callback chờ/ticket, không capture password/body thừa. Target đã closed
+hoặc đang shutdown sẽ kết thúc bằng INTERNAL_ERROR/NONE trước mutation, không
+chạy callback áp kết quả. Phiên bị revoke/thay/hết hạn nhưng TCP còn sống vẫn do
+owner auth kiểm lại và trả SESSION_* đúng đặc tả. Callback muộn sau terminal
+response trả false, không phát response thứ hai.
+
+`hooks.closed(context)` cho auth bỏ binding/presence đúng generation;
+`hooks.shutdown()` cho provider hủy job và enqueue completion lỗi.
+`hooks.backgroundIdle()` cần nối `PasswordQueue.counts.running/waiting` khi có
+auth: hủy logic không trả workspace của scrypt còn chạy. `idle` chỉ true sau
+shutdown, hết FIFO/pending và provider thực sự rảnh. Runtime hiện chưa tạo hash
+job/phiên; test hook dùng PasswordQueue thật với runner kiểm soát được.
+
+`sendEvent(context,type,body)` nhận DTO domain đã lọc, không phát event nghiệp
+vụ tự động. Chỉ nhận binding hiện hành, sau transaction và đủ frame/byte credit
+C đã grant. Trừ byte frame encode thực tế khi output accepted; thiếu credit/cap
+trả false để owner coalesce/sync, không xếp hàng vô hạn. Write callback không
+cấp lại grant. Auth owner vẫn phải enqueue binding trước terminal ACK/event.
+
+Runtime đóng DB trước `stopped`, chờ `pendingFrames=0` và log hết phần giữ rồi
+stop queues/end stream/thoát. Kiểm drain mỗi 10 ms **chỉ trong shutdown**, dùng
+một deadline V03, không busy-loop hoặc chờ vô hạn. EOF không có shutdown xử lý
+FIFO đã nhận và đóng DB nhưng thoát lỗi, không gửi stopped. BP/schema/lifecycle
+sai hoặc pipe lỗi fail-stop, không log raw frame/exception và không tự restart.
+
+Handler chưa nối: type NET chưa hỗ trợ trả INVALID_ARGUMENT; type đã khai báo
+nhưng chưa có handler trả INTERNAL_ERROR/NONE, không có response thành công giả.
+Khôi phục/hủy WAITING startup thuộc T53 và phải nối trước ready khi hoàn thiện
+nghiệp vụ; auth/domain/API quyền thật, LAN và tải 50 người vẫn chờ ticket sau.
+
+```sh
+npm run test:bridge --workspace @exam/business
+npm run test:business
+```
+
+Lệnh đầu kiểm input/dispatcher/output, SQLite thật trong fixture và callback
+provider. Lệnh sau kiểm entry Node sản phẩm cùng một ca launcher C/TCP thật;
+không nhận lỗi fallback là bằng chứng đăng nhập/thi thành công.

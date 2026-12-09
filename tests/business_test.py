@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""SCRUM-39: entry Node/SQLite và launcher C thật; chỉ dùng DB/thư mục tạm."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from launcher_test import frame, receive, wait_for
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = None
+NODE = None
+
+
+class BusinessTests(unittest.TestCase):
+    """Mỗi ca có dataset và process riêng; không chạm dữ liệu operator."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='exam business ')
+        self.directory = Path(self.temp.name)
+        self.children = []
+        self.locks = []
+        self.sockets = []
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            self.port = probe.getsockname()[1]
+        self.path = self.directory / 'server.json'
+        self.db = self.directory / 'exam.sqlite3'
+        self.config = {
+            'bind_host': '127.0.0.1', 'port': self.port,
+            'database_path': str(self.db), 'log_directory': str(self.directory / 'log'),
+            'node_executable': NODE,
+            'business_entry_path': str(ROOT / 'apps/business/dist/main.js'),
+            'business_startup_timeout_ms': 1000, 'business_shutdown_timeout_ms': 1000,
+        }
+        self.write_config()
+
+    def tearDown(self):
+        for sock in self.sockets:
+            sock.close()
+        for child in self.children:
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=5)
+        for lock in self.locks:
+            lock.close()
+        self.temp.cleanup()
+
+    def write_config(self):
+        self.path.write_text(json.dumps(self.config))
+
+    def spawn_node(self, inherited=True, config=None):
+        """Cấp fd3 bằng exec wrapper test, giữ advisory lock thật qua exec."""
+        command = [NODE, str(ROOT / 'apps/business/dist/main.js'), '--serve', '--config', str(config or self.path)]
+        pass_fds = ()
+        if inherited:
+            lock = open(str(self.db) + '.lock', 'a')
+            self.locks.append(lock)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            pass_fds = (lock.fileno(),)
+            command = [sys.executable, '-c',
+                       'import os,sys; os.dup2(int(sys.argv[1]),3); os.set_inheritable(3,True); '
+                       'os.execv(sys.argv[2],sys.argv[2:])', str(lock.fileno()), *command]
+        child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, pass_fds=pass_fds)
+        self.children.append(child)
+        return child
+
+    def send(self, child, message):
+        child.stdin.write(frame(message))
+        child.stdin.flush()
+
+    def read_bp(self, child):
+        """Đọc một BP với deadline thật, không treo khi child không trả ready."""
+        deadline = time.monotonic() + 3
+
+        def exact(count):
+            data = b''
+            while len(data) < count:
+                self.assertGreater(deadline - time.monotonic(), 0, 'BP read timeout')
+                ready, _, _ = select.select([child.stdout], [], [], max(0, deadline - time.monotonic()))
+                self.assertTrue(ready, 'BP read timeout')
+                chunk = os.read(child.stdout.fileno(), count - len(data))
+                self.assertTrue(chunk, 'unexpected BP EOF')
+                data += chunk
+            return data
+
+        length = struct.unpack('!I', exact(4))[0]
+        self.assertGreaterEqual(length, 2)
+        self.assertLessEqual(length, 69632)
+        return json.loads(exact(length))
+
+    def initialize(self, child):
+        self.send(child, {'bridge_v': 1, 'kind': 'init', 'server_config_path': str(self.path)})
+        ready = self.read_bp(child)
+        self.assertEqual(ready['kind'], 'ready')
+        self.assertEqual(ready['protocol_version'], 1)
+        self.assertEqual(ready['bridge_max_payload_bytes'], 69632)
+        self.assertRegex(ready['server_instance_id'], '^[0-9a-f]{32}$')
+        return ready
+
+    def assert_exit(self, child, code, no_more_stdout=True):
+        out, err = child.communicate(timeout=5)
+        self.assertEqual(child.returncode, code, err.decode())
+        if no_more_stdout:
+            self.assertEqual(out, b'')
+        # Diagnostic chỉ metadata JSONL, không raw Error/SQL/config hoặc secret test.
+        for line in err.splitlines():
+            row = json.loads(line)
+            self.assertEqual(row['source'], 'Node')
+        return out
+
+    def test_ready_shutdown_real_entry_and_new_instance(self):
+        first = self.spawn_node()
+        ready = self.initialize(first)
+        self.send(first, {'bridge_v': 1, 'kind': 'shutdown'})
+        self.assertEqual(self.read_bp(first), {'bridge_v': 1, 'kind': 'stopped'})
+        self.assert_exit(first, 0)
+        self.locks[0].close()
+        second = self.spawn_node()
+        other = self.initialize(second)
+        self.assertNotEqual(ready['server_instance_id'], other['server_instance_id'])
+        self.send(second, {'bridge_v': 1, 'kind': 'shutdown'})
+        self.assertEqual(self.read_bp(second)['kind'], 'stopped')
+        self.assert_exit(second, 0)
+
+    def test_missing_launcher_bad_config_and_init_mismatch_never_ready(self):
+        child = self.spawn_node(inherited=False)
+        self.assert_exit(child, 1)
+        self.assertFalse(self.db.exists())
+        child = self.spawn_node()
+        self.send(child, {'bridge_v': 1, 'kind': 'init', 'server_config_path': '/tmp/other-config.json'})
+        self.assert_exit(child, 1)
+        self.assertFalse(self.db.exists())
+        self.locks[-1].close()
+        self.config['unexpected'] = True
+        self.write_config()
+        child = self.spawn_node()
+        self.assert_exit(child, 1)
+        self.assertFalse(self.db.exists())
+
+    def test_no_init_timeout_and_truncated_eof(self):
+        child = self.spawn_node()
+        child.wait(timeout=3)
+        self.assert_exit(child, 1)
+        self.assertFalse(self.db.exists())
+        self.locks[-1].close()
+        child = self.spawn_node()
+        child.stdin.write(b'\x00\x00')
+        child.stdin.close()
+        child.stdin = None
+        self.assert_exit(child, 1)
+        self.assertFalse(self.db.exists())
+
+    def test_fifo_responses_before_stopped_after_coalesced_shutdown(self):
+        child = self.spawn_node()
+        self.initialize(child)
+        messages = [{'bridge_v': 1, 'kind': 'opened', 'connection_id': '9007199254740993',
+                     'generation': 7, 'peer_ip': '127.0.0.1'}]
+        for index in range(1, 18):
+            messages.append({'bridge_v': 1, 'kind': 'request', 'connection_id': '9007199254740993',
+                             'generation': 7, 'payload': {'v': 1, 'kind': 'request',
+                             'request_id': f'{index:032x}', 'type': 'auth.login',
+                             'operation_id': None, 'body': {'password': 'private-fixture-value'}}})
+        messages.append({'bridge_v': 1, 'kind': 'closed', 'connection_id': '9007199254740993',
+                         'generation': 7, 'reason': 'EOF'})
+        messages.append({'bridge_v': 1, 'kind': 'shutdown'})
+        child.stdin.write(b''.join(frame(message) for message in messages))
+        child.stdin.flush()
+        child.stdin.close()
+        child.stdin = None
+        for index in range(1, 18):
+            response = self.read_bp(child)
+            self.assertEqual(response['kind'], 'response')
+            self.assertEqual(response['connection_id'], '9007199254740993')
+            self.assertEqual(response['generation'], 7)
+            self.assertEqual(response['payload']['request_id'], f'{index:032x}')
+            self.assertEqual(response['payload']['error']['code'], 'INTERNAL_ERROR')
+            self.assertNotIn('private-fixture-value', json.dumps(response))
+        self.assertEqual(self.read_bp(child)['kind'], 'stopped')
+        self.assert_exit(child, 0)
+
+    def test_eof_without_shutdown_closes_database_and_exits_abnormally(self):
+        child = self.spawn_node()
+        self.initialize(child)
+        child.stdin.close()
+        child.stdin = None
+        self.assert_exit(child, 1)
+
+    def test_broken_stdout_fails_and_releases_child_database(self):
+        child = self.spawn_node()
+        self.initialize(child)
+        child.stdout.close()
+        child.stdout = None
+        self.send(child, {'bridge_v': 1, 'kind': 'opened', 'connection_id': '1',
+                          'generation': 1, 'peer_ip': '127.0.0.1'})
+        self.send(child, {'bridge_v': 1, 'kind': 'request', 'connection_id': '1', 'generation': 1,
+                          'payload': {'v': 1, 'kind': 'request', 'request_id': '1' * 32,
+                                      'type': 'auth.login', 'operation_id': None, 'body': {}}})
+        out, _err = child.communicate(timeout=5)
+        self.assertEqual(out, None)
+        self.assertEqual(child.returncode, 1)
+        self.locks[-1].close()
+        next_child = self.spawn_node()
+        self.initialize(next_child)
+        self.send(next_child, {'bridge_v': 1, 'kind': 'shutdown'})
+        self.assertEqual(self.read_bp(next_child)['kind'], 'stopped')
+        self.assert_exit(next_child, 0)
+
+    def test_k07_and_bad_schema_never_ready(self):
+        child = self.spawn_node()
+        self.initialize(child)
+        self.send(child, {'bridge_v': 1, 'kind': 'shutdown'})
+        self.read_bp(child)
+        self.assert_exit(child, 0)
+        self.locks[-1].close()
+        # Dùng Node SQLite cùng version production để tạo fixture K07, không mở DB thật.
+        script = """const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.argv[1]);
+        db.exec(`INSERT INTO users(id,username_key,display_name,password_hash,created_at)
+          VALUES(1,'fixture','Fixture','fixture',1);
+          INSERT INTO rooms(id,owner_id,name,easy_count,medium_count,hard_count,duration_seconds,
+            created_at,waiting_expires_at,started_at,deadline_at,state)
+          VALUES(1,1,'Fixture',1,0,0,60,1,1800001,10,60010,'RUNNING')`);db.close();"""
+        subprocess.run([NODE, '-e', script, str(self.db)], check=True, capture_output=True)
+        child = self.spawn_node()
+        self.send(child, {'bridge_v': 1, 'kind': 'init', 'server_config_path': str(self.path)})
+        self.assert_exit(child, 1)
+        self.locks[-1].close()
+        subprocess.run([NODE, '-e', "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.argv[1]);db.exec('PRAGMA foreign_keys=OFF;DROP TABLE users');db.close();", str(self.db)], check=True, capture_output=True)
+        child = self.spawn_node()
+        self.send(child, {'bridge_v': 1, 'kind': 'init', 'server_config_path': str(self.path)})
+        self.assert_exit(child, 1)
+
+    def test_wrong_direction_duplicate_init_and_invalid_generation(self):
+        for message in [{'bridge_v': 1, 'kind': 'stopped'},
+                        {'bridge_v': 1, 'kind': 'init', 'server_config_path': str(self.path)},
+                        {'bridge_v': 1, 'kind': 'closed', 'connection_id': '1', 'generation': 2, 'reason': 'EOF'}]:
+            child = self.spawn_node()
+            self.initialize(child)
+            self.send(child, message)
+            self.assert_exit(child, 1)
+            self.locks[-1].close()
+
+    def test_real_c_launcher_hello_ping_business_error_shutdown(self):
+        child = subprocess.Popen([BINARY, '--config', str(self.path)],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.children.append(child)
+
+        def connect():
+            try:
+                return socket.create_connection(('127.0.0.1', self.port), timeout=0.2)
+            except OSError:
+                return None
+
+        sock = wait_for(connect)
+        self.sockets.append(sock)
+        sock.settimeout(3)
+        for index, kind, body in [(1, 'sys.hello', {'client_name': 'business-test', 'client_version': '1'}),
+                                  (2, 'sys.ping', {'nonce': '1' * 32}),
+                                  (3, 'auth.login', {'username': 'fixture', 'password': 'private-fixture-value'})]:
+            sock.sendall(frame({'v': 1, 'kind': 'request', 'request_id': f'{index:032x}',
+                                'type': kind, 'operation_id': None, 'body': body}))
+            response = receive(sock)
+            self.assertEqual(response['request_id'], f'{index:032x}')
+            if kind == 'auth.login':
+                self.assertFalse(response['ok'])
+                self.assertEqual(response['error']['code'], 'INTERNAL_ERROR')
+            else:
+                self.assertTrue(response['ok'])
+        child.send_signal(signal.SIGTERM)
+        out, err = child.communicate(timeout=5)
+        self.assertEqual(child.returncode, 0, err.decode())
+        self.assertEqual(out, b'')
+        with open(str(self.db.resolve()) + '.lock', 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        log = (self.directory / 'log' / 'exam.log').read_text()
+        self.assertNotIn('private-fixture-value', log)
+        self.assertTrue(self.db.exists())
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--binary', required=True)
+    parser.add_argument('--node', default='node')
+    options, rest = parser.parse_known_args()
+    BINARY = str(Path(options.binary).resolve())
+    NODE = shutil.which(options.node)
+    if NODE is None:
+        parser.error('Node executable was not found')
+    unittest.main(argv=[sys.argv[0], *rest])

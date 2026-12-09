@@ -25,4 +25,5 @@ npm run test:config --workspace @exam/business
 Test đọc nguyên raw fixtures, so effective config và diagnostics, kiểm đọc file
 thật/đổi cwd bằng subprocess. Giới hạn wire NET/IPC/BP không thay đổi; decoder
 JSON dùng chung được tách ra để config local không bị áp nhầm cap frame NET.
-Chưa tích hợp BP init/readiness, launcher hay DB: thuộc T09/T48.
+BP init/readiness, launcher và DB đã dùng loader tại T09/T48 (SCRUM-17/39).
+Các test config ở đây vẫn chỉ nghiệm thu loader, không thay kiểm nghiệp vụ/tải.

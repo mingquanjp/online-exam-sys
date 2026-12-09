@@ -19,8 +19,9 @@ Mục tiêu thiết kế và kiểm chứng: tối thiểu 50 thí sinh hoạt �
 5. [Kế hoạch triển khai và phân công](docs/05-implementation-plan-and-task-allocation.md) — v0.7, module/interface, chủ trì phần chung, M0–M7 và tiêu chí hoàn thành; chưa gán lịch thiếu căn cứ.
 
 Bộ năm tài liệu đã được soạn làm nền tảng. Các quyết định đã chốt được phân biệt
-với thông số đề xuất và kết quả đo. Repo hiện đã có scaffold build C/desktop,
-business workspace TypeScript build được, socket và handlers ở các mốc tích hợp tiếp theo.
+với thông số đề xuất và kết quả đo. Repo hiện đã có build C/desktop, business
+workspace TypeScript, TCP transport và BP startup/dispatcher. Các handler nghiệp
+vụ tiếp tục ở các mốc tích hợp sau.
 
 [Review toàn diện thiết kế](docs/research/comprehensive-design-review.md) ghi rõ
 các điểm cần xử lý trước triển khai: phòng chờ bị bỏ, pending mutation qua server
@@ -93,9 +94,10 @@ Kiểm binary client độc lập bằng `npm run test:client` sau khi build nat
 
 `exam-server` có thêm
 `--config <server.json>`: đọc cấu hình, lấy khóa DB, spawn Node và chỉ listen sau
-BP ready. **Node entry sản phẩm hiện chưa có `--serve` (SCRUM-39)**; chạy với
-entry mặc định sẽ dừng lỗi trước listen. Kiểm launcher bằng child fixture có
-SQLite thật qua `npm run test:launcher`, sau khi build native. Xem
+BP ready. Node entry đã có `--serve --config` (SCRUM-39): kiểm init, mở/migrate
+SQLite và kiểm K07 trước ready; dispatcher xử lý BP tuần tự. Kiểm entry sản phẩm
+qua `npm run test:business`; `npm run test:launcher` vẫn dùng child fixture để
+kiểm lỗi lifecycle. Cần build native trước hai lệnh này. Xem
 [hợp đồng launcher](src/server/bridge/README.md#launcher--scrum-17).
 Electron đã spawn client C qua pipe riêng (SCRUM-41), hiển thị trạng thái kết nối
 và giữ pending trong main qua renderer reload. Xem
@@ -105,15 +107,16 @@ phục hồi reconnect đầy đủ tiếp tục ở ticket consumer.
 Stack M01 ngày 15/11/2026 gồm React/TypeScript/Electron, client C và server C TCP,
 Node TypeScript nghiệp vụ/SQLite. Electron–client C và server C–Node đều dùng pipe
 riêng. Node dùng node:sqlite và node:crypto, C dùng cJSON/libsodium cho transport.
-Launcher C và các module BP đã có; dispatcher Node và tích hợp nghiệp vụ tiếp tục ở M1/M2.
+Launcher C và dispatcher BP Node đã nối được; tích hợp auth/nghiệp vụ tiếp tục ở M1/M2.
+Handler chưa nối trả lỗi, chưa có luồng thi hoàn chỉnh hoặc nghiệm thu 50 người.
 
 ```sh
 npm run typecheck:business
 npm run check:business
 ```
 
-Business --version in Node/SQLite vào stderr. Đầu vào foundation là --version,
-M1/M2 sẽ thêm pipe server và migration. Sơ đồ/ownership theo tài liệu 02/05.
+Business --version in Node/SQLite vào stderr. Serve chỉ chạy qua launcher C có
+pipe/fd3; không chạy trực tiếp để bỏ khóa DB. Sơ đồ/ownership theo tài liệu 02/05.
 
 
 ## Nghiên cứu tính khả thi

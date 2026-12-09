@@ -1,0 +1,165 @@
+import { randomBytes } from 'node:crypto';
+import { closeSync, fstatSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import type { DatabaseSync } from 'node:sqlite';
+import { loadServerConfig } from '../config/config.js';
+import { openDatabase } from '../storage/database.js';
+import { BpInput } from './bp-input.js';
+import { BpOutputQueue, encodeBpOutput } from './bp-output.js';
+import { BusinessDispatcher } from './dispatcher.js';
+import { LogQueue } from './log.js';
+
+/**
+ * @brief Chạy Node child của launcher: init → DB ready → FIFO → drain/close.
+ * @param configPath Absolute config path do C truyền bằng argv, phải trùng init.
+ * @note fd 3 là bản kế thừa khóa flock do C giữ, không mở/khóa lại hoặc unlink file.
+ * Kiểm descriptor chỉ bảo vệ điều kiện chạy; không là cơ chế chống tiến trình local giả launcher.
+ */
+export function serveBusiness(configPath: string): void {
+  const startedAt = performance.now();
+  let db: DatabaseSync | undefined;
+  let input: BpInput | undefined;
+  let dispatcher: BusinessDispatcher | undefined;
+  let output: BpOutputQueue | undefined;
+  let log: LogQueue | undefined;
+  let startupTimer: NodeJS.Timeout | undefined;
+  let drainTimer: NodeJS.Timeout | undefined;
+  let shutdownDeadline = 0;
+  let requestedShutdown = false;
+  let finished = false;
+  let lockInherited = false;
+
+  /** @brief Dọn tài nguyên một lần; không tạo stopped khi lỗi startup/BP/EOF. */
+  function fail(): void {
+    if (finished) {
+      return;
+    }
+    finished = true;
+    clearTimeout(startupTimer);
+    clearTimeout(drainTimer);
+    input?.stop();
+    dispatcher?.stop();
+    output?.stop();
+    log?.emit('ERROR', 'business_error');
+    log?.stop();
+    try {
+      if (db?.isOpen) {
+        db.close();
+      }
+    } catch {
+      // Tiến trình phải thoát để SQLite/OS thu hồi; không báo đóng DB thành công.
+    }
+    if (lockInherited) {
+      closeSync(3);
+      lockInherited = false;
+    }
+    // Lỗi BP không hứa flush. Exit hữu hạn kể cả pipe treo hoặc provider async chưa trả.
+    process.exit(1);
+  }
+
+  /** @brief Chờ drain trong cùng thời hạn V03, không busy-loop hoặc await trong transaction. */
+  function finishShutdown(): void {
+    if (finished) {
+      return;
+    }
+    try {
+      if (performance.now() >= shutdownDeadline) {
+        fail();
+        return;
+      }
+      if (!dispatcher?.idle) {
+        drainTimer = setTimeout(finishShutdown, 10);
+        return;
+      }
+      if (db?.isOpen) {
+        db.close();
+        if (requestedShutdown) {
+          output!.enqueue(encodeBpOutput({ bridge_v: 1, kind: 'stopped' }));
+        }
+        log!.emit('INFO', 'process_stopped');
+      }
+      if (output!.pendingFrames !== 0 || log!.stats.held_records !== 0) {
+        drainTimer = setTimeout(finishShutdown, 10);
+        return;
+      }
+      if (!requestedShutdown) {
+        // Parent mất chiều ghi: đã xử lý FIFO/đóng DB nhưng không là shutdown có ACK.
+        fail();
+        return;
+      }
+      finished = true;
+      clearTimeout(startupTimer);
+      input!.stop();
+      dispatcher!.stop();
+      output!.stop();
+      log!.stop();
+      closeSync(3);
+      lockInherited = false;
+      process.stdin.destroy();
+      process.stdout.end();
+      process.stderr.end();
+      process.exitCode = 0;
+    } catch {
+      fail();
+    }
+  }
+
+  try {
+    if (!isAbsolute(configPath) || !fstatSync(3).isFile()) {
+      throw new Error('Launcher required');
+    }
+    lockInherited = true;
+    for (const fd of [0, 1, 2]) {
+      const stat = fstatSync(fd);
+      // Node test child có thể dùng Unix socket; C production dùng anonymous pipe.
+      if (!stat.isFIFO() && !stat.isSocket()) {
+        throw new Error('Private pipes required');
+      }
+    }
+    const config = loadServerConfig(configPath);
+    const startupDeadline = startedAt + config.business_startup_timeout_ms;
+    startupTimer = setTimeout(fail, Math.max(1, startupDeadline - performance.now()));
+    log = new LogQueue(process.stderr);
+    output = new BpOutputQueue(process.stdout, fail);
+    input = new BpInput(process.stdin, (message, bytes) => {
+      if (dispatcher === undefined) {
+        if (message.kind !== 'init' || message.server_config_path !== configPath) {
+          throw new Error('Expected matching init');
+        }
+        db = openDatabase(config.database_path);
+        dispatcher = new BusinessDispatcher(db, output!, config.max_connections, {
+          failure: fail,
+          shutdown: () => {
+            shutdownDeadline = performance.now() + config.business_shutdown_timeout_ms;
+            finishShutdown();
+          },
+        });
+        // DB đồng bộ có thể làm callback timeout trễ: xét lại trước khi phát ready.
+        if (performance.now() >= startupDeadline) {
+          throw new Error('Startup deadline');
+        }
+        output!.enqueue(encodeBpOutput({ bridge_v: 1, kind: 'ready',
+          server_instance_id: randomBytes(16).toString('hex'), protocol_version: 1,
+          bridge_max_payload_bytes: config.bridge_max_payload_bytes }));
+        log!.emit('INFO', 'process_started');
+        clearTimeout(startupTimer);
+        return;
+      }
+      dispatcher.accept(message, bytes);
+      if (message.kind === 'shutdown') {
+        requestedShutdown = true;
+      }
+    }, () => {
+      if (dispatcher === undefined) {
+        fail();
+      } else if (!requestedShutdown) {
+        dispatcher.endInput();
+      }
+    }, fail);
+    process.once('SIGTERM', fail);
+    process.once('SIGINT', fail);
+  } catch {
+    fail();
+  }
+}
