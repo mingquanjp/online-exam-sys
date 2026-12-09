@@ -1,5 +1,34 @@
-import { contextBridge } from 'electron';
+import { contextBridge, ipcRenderer } from 'electron';
 import type { DesktopAPI } from '../shared/desktop-api';
+import { CHANNELS } from '../shared/desktop-api';
 
-const desktopAPI: DesktopAPI = Object.freeze({ stage: 'foundation' });
+/** @brief Subscription chỉ phát tín hiệu invalidate; không xuất Electron event hoặc ipcRenderer. */
+function onChanged(channel: string, callback: () => void): () => void {
+  const listener = (): void => callback();
+  ipcRenderer.on(channel, listener);
+  return () => {
+    ipcRenderer.removeListener(channel, listener);
+  };
+}
+
+const desktopAPI: DesktopAPI = Object.freeze({
+  stage: 'bridge',
+  connect: () => ipcRenderer.invoke(CHANNELS.connect),
+  getStatus: () => ipcRenderer.invoke(CHANNELS.status),
+  register: (input: Parameters<DesktopAPI['register']>[0]) => ipcRenderer.invoke(CHANNELS.register, input),
+  login: (input: Parameters<DesktopAPI['login']>[0]) => ipcRenderer.invoke(CHANNELS.login, input),
+  logout: () => ipcRenderer.invoke(CHANNELS.logout),
+  saveAnswer: (input: Parameters<DesktopAPI['saveAnswer']>[0]) => ipcRenderer.invoke(CHANNELS.saveAnswer, input),
+  getPendingOperations: () => ipcRenderer.invoke(CHANNELS.pending),
+  onPendingChanged: (callback: () => void) => onChanged(CHANNELS.pendingChanged, callback),
+  onStatusChanged: (callback: () => void) => onChanged(CHANNELS.statusChanged, callback),
+  onDomainChanged: (callback: Parameters<DesktopAPI['onDomainChanged']>[0]) => {
+    /** @brief Chỉ body public từ main; callback không nhận event có quyền Electron. */
+    const listener = (_event: Electron.IpcRendererEvent, value: Parameters<typeof callback>[0]): void => callback(value);
+    ipcRenderer.on(CHANNELS.domainChanged, listener);
+    return () => {
+      ipcRenderer.removeListener(CHANNELS.domainChanged, listener);
+    };
+  },
+});
 contextBridge.exposeInMainWorld('desktop', desktopAPI);

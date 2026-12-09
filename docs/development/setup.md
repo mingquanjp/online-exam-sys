@@ -2,11 +2,13 @@
 
 Repo có desktop shell, các module C transport/config/BP và các module nghiệp vụ
 TypeScript/SQLite. `exam-client --config <client.json>` đã có pipe/TCP, hello/ping
-và chuyển IPC–NET; chưa được Electron shell khởi chạy. `exam-server --config <file>`
+và chuyển IPC–NET; Electron main đã khởi chạy một client C qua pipe riêng (SCRUM-41).
+`exam-server --config <file>`
 lấy khóa DB, spawn Node và listen sau ready. Node entry sản phẩm hiện chỉ hỗ trợ
 `--version`; dispatcher `--serve` thuộc SCRUM-39, vì vậy entry mặc định chưa chạy
-được server hoàn chỉnh. Các module SQLite có test độc lập; Electron spawn client C
-và tích hợp nghiệp vụ tiếp tục theo tài liệu 05.
+được server hoàn chỉnh trên baseline main của SCRUM-41. Các module SQLite có test
+độc lập; tích hợp nghiệp vụ tiếp tục theo tài liệu 05. Không lấy TCP peer fixture
+trong test desktop làm bằng chứng đăng nhập server/DB thật.
 
 ## 1. Công cụ
 
@@ -137,6 +139,11 @@ lệnh CMake/CTest trên; cần cmake/ctest trong PATH. Không tự gọi apt/br
 
 ## 5. Frontend và Electron
 
+Build native trước để có `build/dev/bin/exam-client`. Electron main chọn binary
+từ repo root (không từ cwd), đọc `config/client.example.json` bằng parser V03,
+truyền absolute config path cho C, đợi ready rồi connect. Không có server thì
+shell báo chưa kết nối, không giả trạng thái đăng nhập.
+
 ```sh
 npm ci
 npm run setup:desktop
@@ -145,8 +152,8 @@ npm run build:desktop
 npm run start:desktop
 ```
 
-`start:desktop` mở build đã tạo. Màn hình hiện “Khung ứng dụng”, chưa kết nối máy
-chủ. Để phát triển có HMR:
+`start:desktop` mở build đã tạo. Shell hiển thị trạng thái kết nối; màn hình auth/
+phòng/thi được tích hợp ở ticket sau. Để phát triển có HMR:
 
 ```sh
 npm run dev
@@ -159,10 +166,37 @@ Trên macOS sau khi đóng hết cửa sổ, Quit/Command+Q thoát app hoàn to�
 
 Build output ở apps/desktop/out/{main,preload,renderer}; main/preload dùng .cjs,
 renderer là React bundle. Build không tạo DMG/EXE/AppImage; packaging là mốc sau.
-Preload chỉ xuất constant stage, chưa có IPC command hoặc API Node tùy ý.
+Preload xuất API có tên chức năng, snapshot pending và subscription; không xuất
+Node/ipcRenderer/send tùy ý. Chi tiết ở [desktop bridge](../../apps/desktop/src/main/README.md).
 Sandbox/contextIsolation bật, nodeIntegration tắt; chặn navigation/window mới và
 permissions. CSP dev cho script/style inline phục vụ HMR; production hạn chế hơn,
-không cho renderer tự mở TCP/HTTP. Khi bổ sung IPC sẽ dùng whitelist/sender/schema.
+không cho renderer tự mở TCP/HTTP. IPC kiểm source main frame/URL và schema.
+
+Chọn config khác bằng tùy chọn Electron `--client-config /absolute/client.json`
+(chỉ main đọc, không truyền endpoint/password qua argv child). Ví dụ từ repo root,
+sau build desktop/native:
+
+```sh
+node_modules/.bin/electron apps/desktop --client-config /absolute/client.json
+```
+
+Không thay endpoint trong child đang chạy. Bản này lỗi child thì báo lỗi và yêu
+cầu mở lại app, không có vòng auto-respawn. Đóng app không tự rời phòng/nộp bài.
+Khi đóng app mất pending RAM, lần mở sau phải xác thực/sync theo C03.
+
+Kiểm bridge không cần mở cửa sổ; smoke Electron thật dùng `show:false`, profile
+tạm và preload sản phẩm. Cần runtime Electron đã cài và desktop session phù hợp:
+
+```sh
+npm run test:desktop
+npm run test:validation --workspace @exam/desktop
+npm run test:desktop:electron
+```
+
+`test:desktop` gồm binary C + TCP loopback với peer fixture. `test:desktop:electron`
+kiểm preload/invoke/source/reload trong hai lượt: child fixture và binary C thật
+với một TCP loopback. Peer vẫn là fixture, không chứng minh auth server/DB thật.
+Packaging/bộ cài, LAN hai máy và tải 50 người chưa nghiệm thu.
 
 ## 6. Business TypeScript trên máy chủ
 

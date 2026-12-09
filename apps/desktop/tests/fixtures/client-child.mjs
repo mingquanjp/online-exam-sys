@@ -1,0 +1,164 @@
+// Child fixture IPC; không thay bằng chứng binary C hoặc auth server thật.
+import { randomBytes } from 'node:crypto';
+const mode = process.argv[2];
+let bytes = Buffer.alloc(0);
+let sequence = 0;
+let user = null;
+let oldSave;
+let oldStatus;
+let oldLogin;
+const heldSaves = [];
+let connected = false;
+const instance = 'a'.repeat(32);
+const userA = { user_id: '9223372036854775807', username: 'student_a', display_name: 'Minh Quân', role: 'USER' };
+const userB = { ...userA, user_id: '2', username: 'student_b' };
+const encode = (value) => {
+  const body = Buffer.from(JSON.stringify(value));
+  const frame = Buffer.alloc(4 + body.length);
+  frame.writeUInt32BE(body.length);
+  body.copy(frame, 4);
+  return frame;
+};
+const send = (value) => process.stdout.write(encode(value));
+const event = (type, body) => send({ v: 1, kind: 'event', type, event_seq: String(++sequence), body });
+const reply = (r, body, effect = 'NONE') => send({ v: 1, kind: 'response', request_id: r.request_id,
+  type: r.type, operation_id: r.operation_id, ok: true, effect, replayed: false, body, error: null });
+const changeUser = (next) => {
+  user = next;
+  let auth = 'UNAUTHENTICATED';
+  let reason = 'LOGOUT';
+  if (user !== null) {
+    auth = 'AUTHENTICATED';
+    reason = 'LOGIN';
+  }
+  event('local.auth_changed', { auth, reason, user });
+};
+const saveBody = (r) => ({ attempt_id: r.body.attempt_id, position: r.body.position,
+  selected_option: r.body.selected_option, revision: r.body.expected_revision + 1, saved_at: 1 });
+
+if (mode === 'hang-shutdown') {
+  process.on('SIGTERM', () => {});
+}
+if (mode === 'no-ready') {
+  setInterval(() => {}, 1000);
+} else {
+  let version = 1;
+  if (mode === 'bad-ready') {
+    version = 2;
+  }
+  if (mode === 'malformed') {
+    // Một write < PIPE_BUF để lỗi có sẵn sau ready, trước lượt flush của main.
+    process.stdout.write(Buffer.concat([encode({ v: 1, kind: 'event', type: 'local.ready', event_seq: String(++sequence),
+      body: { client_version: '0.1.0', protocol_version: version } }), Buffer.from('password should never be relayed\n')]));
+  } else {
+    event('local.ready', { client_version: '0.1.0', protocol_version: version });
+  }
+}
+
+process.stdin.on('data', (chunk) => {
+  bytes = Buffer.concat([bytes, chunk]);
+  while (bytes.length >= 4 && bytes.length >= bytes.readUInt32BE() + 4) {
+    const end = bytes.readUInt32BE() + 4;
+    const r = JSON.parse(bytes.subarray(4, end));
+    bytes = bytes.subarray(end);
+    switch (r.type) {
+      case 'local.connect':
+        connected = true;
+        reply(r, { connected: true, server_instance_id: instance });
+        break;
+      case 'local.status': {
+        let auth = 'UNAUTHENTICATED';
+        let transport = 'DISCONNECTED';
+        if (user !== null) {
+          auth = 'AUTHENTICATED';
+        }
+        if (connected) {
+          transport = 'CONNECTED';
+        }
+        const snapshot = { transport, auth, user, server_instance_id: instance };
+        if (mode === 'logout-race' && user !== null) {
+          oldStatus = { request: r, body: snapshot };
+        } else {
+          reply(r, snapshot);
+        }
+        break;
+      }
+      case 'auth.login':
+        if (mode === 'login-logout-race') {
+          oldLogin = r;
+        } else {
+          reply(r, { user: userA }, 'APPLIED');
+          changeUser(userA);
+        }
+        break;
+      case 'auth.register':
+        reply(r, { user: userA }, 'APPLIED');
+        break;
+      case 'answer.save':
+        if (mode === 'shutdown-burst') {
+          heldSaves.push(r);
+        } else if (mode === 'hold' || mode === 'switch-user' || mode === 'close-input-first') {
+          oldSave = r;
+        } else if (mode === 'die') {
+          process.exit(1);
+        } else if (mode === 'unknown') {
+          send({ v: 1, kind: 'response', request_id: r.request_id, operation_id: r.operation_id,
+            type: r.type, ok: false, effect: 'UNKNOWN', replayed: false, body: null,
+            error: { code: 'LOCAL_CONNECTION_LOST', message: 'raw-secret', details: {}, retry_after_ms: null } });
+        } else if (mode === 'bad-correlation') {
+          reply({ ...r, operation_id: randomBytes(16).toString('hex') }, saveBody(r), 'APPLIED');
+        } else if (mode === 'token') {
+          reply(r, { ...saveBody(r), resume_token: 'secret' }, 'APPLIED');
+        } else {
+          reply(r, saveBody(r), 'APPLIED');
+        }
+        break;
+      case 'auth.logout':
+        if (mode === 'logout-race' || mode === 'login-logout-race') {
+          if (mode === 'logout-race') {
+            reply(oldStatus.request, oldStatus.body);
+          } else {
+            reply(oldLogin, { user: userA }, 'APPLIED');
+          }
+          // LOGIN đã xếp ở stdout trước lúc C nhận logout; main không được mở lại quyền lưu.
+          changeUser(userA);
+          setTimeout(() => {
+            reply(r, { logged_out: true }, 'APPLIED');
+            changeUser(null);
+          }, 30);
+          break;
+        }
+        reply(r, { logged_out: true }, 'APPLIED');
+        changeUser(null);
+        if (mode === 'switch-user') {
+          changeUser(userB);
+          reply(oldSave, saveBody(oldSave), 'APPLIED');
+        }
+        break;
+      case 'local.shutdown':
+        if (mode === 'shutdown-burst') {
+          for (const saved of heldSaves) {
+            reply(saved, saveBody(saved), 'APPLIED');
+          }
+          reply(r, { stopping: true });
+          process.stdout.end(() => process.exit(0));
+        } else if (mode === 'close-input-first') {
+          process.stdin.destroy();
+          setTimeout(() => {
+            reply(oldSave, saveBody(oldSave), 'APPLIED');
+            reply(r, { stopping: true });
+            process.stdout.end(() => process.exit(0));
+          }, 50);
+        } else if (mode !== 'hang-shutdown') {
+          reply(r, { stopping: true });
+          process.stdout.end(() => process.exit(0));
+        }
+        break;
+    }
+  }
+});
+process.stdin.on('end', () => {
+  if (mode !== 'hang-shutdown') {
+    process.stdout.end(() => process.exit(0));
+  }
+});

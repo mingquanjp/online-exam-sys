@@ -1,0 +1,292 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setTimeout as delay, setImmediate as tick } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { createExamPeer } from './fixtures/tcp-exam-peer.mjs';
+import { ClientBridge } from '../.test-output/apps/desktop/src/main/client-bridge.js';
+import { bindDesktopIpc } from '../.test-output/apps/desktop/src/main/desktop-ipc.js';
+import { CHANNELS } from '../.test-output/apps/desktop/src/shared/desktop-api.js';
+import { parseClientConfig } from '../.test-output/apps/business/src/config/config.js';
+
+const childPath = fileURLToPath(new URL('fixtures/client-child.mjs', import.meta.url));
+const config = parseClientConfig(Buffer.from('{"server_host":"127.0.0.1","server_port":5550}'));
+const credentials = { username: 'student_a', password: 'fixture-password' };
+const answer = { attempt_id: '9223372036854775807', position: 1, selected_option: 'B', expected_revision: 0 };
+
+async function waitFor(predicate, timeout = 2500) {
+  const until = Date.now() + timeout;
+  while (!predicate()) {
+    assert.ok(Date.now() < until, 'condition timed out');
+    await delay(10);
+  }
+}
+
+function fixture(t, mode = 'normal', options = {}) {
+  const bridge = new ClientBridge({ executable: process.execPath, args: [childPath, mode], config,
+    onChanged: () => {}, ...options });
+  t.after(() => bridge.shutdown());
+  return bridge;
+}
+
+async function login(bridge) {
+  await waitFor(() => bridge.status.transport === 'CONNECTED');
+  const result = await bridge.request('auth.login', credentials);
+  assert.equal(result.ok, true);
+  await waitFor(() => bridge.status.auth === 'AUTHENTICATED');
+}
+
+test('spawn/ready/connect; snapshot copy, auth public và đăng ký không tự login', async (t) => {
+  const bridge = fixture(t);
+  await waitFor(() => bridge.status.transport === 'CONNECTED');
+  const register = await bridge.request('auth.register', { ...credentials, display_name: 'Minh Quân' });
+  assert.equal(register.effect, 'APPLIED');
+  assert.equal(bridge.status.auth, 'UNAUTHENTICATED');
+  await login(bridge);
+  const snapshot = bridge.status;
+  snapshot.user.display_name = 'changed';
+  assert.equal(bridge.status.user.display_name, 'Minh Quân');
+  const saved = await bridge.request('answer.save', answer);
+  assert.equal(saved.ok, true);
+  assert.match(saved.operation_id, /^[0-9a-f]{32}$/);
+  assert.equal(saved.body.attempt_id, answer.attempt_id);
+  assert.equal(bridge.getPendingOperations().items.length, 0);
+  assert.equal(await bridge.shutdown(), true);
+});
+
+test('pending giữ ý định/operation qua reload consumer, không thêm child hoặc password', async (t) => {
+  const bridge = fixture(t, 'hold');
+  await login(bridge);
+  const pid = bridge.child.pid;
+  void bridge.request('answer.save', answer);
+  const first = bridge.getPendingOperations();
+  const second = bridge.getPendingOperations();
+  assert.equal(first.items.length, 1);
+  assert.deepEqual(first, second);
+  assert.equal(bridge.child.pid, pid);
+  assert.equal(first.items[0].status, 'PENDING');
+  assert.equal(first.items[0].resource_id, answer.attempt_id);
+  assert.equal(first.items[0].server_instance_id, 'a'.repeat(32));
+  first.items[0].selected_option = 'D';
+  assert.equal(bridge.getPendingOperations().items[0].selected_option, 'B');
+  assert.doesNotMatch(JSON.stringify(second), /fixture-password|resume_token|expected_revision/);
+});
+
+test('main giữ tối đa 32 pending/UNKNOWN; request vượt cap trả NONE, không auto replay', async (t) => {
+  const bridge = fixture(t, 'unknown');
+  await login(bridge);
+  for (let i = 0; i < 32; i++) {
+    const result = await bridge.request('answer.save', answer);
+    assert.equal(result.effect, 'UNKNOWN');
+    assert.doesNotMatch(JSON.stringify(result), /raw-secret/);
+  }
+  const rejected = await bridge.request('answer.save', answer);
+  assert.equal(rejected.error.code, 'LOCAL_QUEUE_FULL');
+  assert.equal(rejected.effect, 'NONE');
+  assert.equal(bridge.getPendingOperations().items.length, 32);
+  await delay(50);
+  assert.equal(bridge.getPendingOperations().items.length, 32);
+});
+
+test('child chết sau forward: UNKNOWN giữ metadata, không báo rollback hoặc lưu thành công', async (t) => {
+  const bridge = fixture(t, 'die');
+  await login(bridge);
+  const result = await bridge.request('answer.save', answer);
+  assert.equal(result.ok, false);
+  assert.equal(result.effect, 'UNKNOWN');
+  await waitFor(() => bridge.status.bridge === 'CLOSED');
+  assert.equal(bridge.getPendingOperations().items[0].status, 'UNKNOWN');
+  const rejected = await bridge.request('answer.save', answer);
+  assert.equal(rejected.effect, 'NONE');
+});
+
+test('sai correlation hoặc response chứa token đóng bridge, không relay body', async (t) => {
+  for (const mode of ['bad-correlation', 'token']) {
+    const bridge = fixture(t, mode);
+    await login(bridge);
+    const result = await bridge.request('answer.save', answer);
+    assert.equal(result.error.code, 'LOCAL_BRIDGE_PROTOCOL_ERROR');
+    assert.equal(result.effect, 'UNKNOWN');
+    assert.equal(result.body, null);
+    assert.doesNotMatch(JSON.stringify(result), /resume_token|secret/);
+  }
+});
+
+test('stdout lỗi trước flush: request còn trong main là NONE; không dò bỏ dòng log', async (t) => {
+  let result;
+  let bridge;
+  bridge = fixture(t, 'malformed', { onChanged: () => {
+    if (result === undefined && bridge.status.bridge === 'READY') {
+      result = bridge.request('auth.register', { ...credentials, display_name: 'test' });
+    }
+  } });
+  await waitFor(() => result !== undefined);
+  const reply = await result;
+  assert.equal(reply.effect, 'NONE');
+  assert.equal(reply.error.code, 'LOCAL_BRIDGE_PROTOCOL_ERROR');
+  assert.doesNotMatch(JSON.stringify(reply), /password should/);
+});
+
+test('logout intent chặn save ngay; completion user cũ không vào user mới', async (t) => {
+  const bridge = fixture(t, 'switch-user');
+  await login(bridge);
+  const old = bridge.request('answer.save', answer);
+  await tick();
+  const logout = bridge.request('auth.logout', {});
+  const rejected = await bridge.request('answer.save', answer);
+  assert.equal(rejected.error.code, 'LOCAL_AUTH_REQUIRED');
+  assert.equal((await logout).ok, true);
+  const result = await old;
+  assert.equal(result.effect, 'UNKNOWN');
+  assert.equal(result.body, null);
+  assert.equal(Object.hasOwn(result, 'selected_option'), false);
+  assert.equal(Object.hasOwn(result, 'resource_id'), false);
+  assert.equal(bridge.status.user.user_id, '2');
+  assert.deepEqual(bridge.getPendingOperations(), { items: [] });
+});
+
+test('snapshot local.status không tạo vòng status notification vô hạn', async (t) => {
+  let notifications = 0;
+  const bridge = fixture(t, 'normal', { onChanged: (kind) => {
+    if (kind === 'status') {
+      notifications++;
+    }
+  } });
+  await login(bridge);
+  await bridge.request('local.status', {});
+  const before = notifications;
+  for (let i = 0; i < 3; i++) {
+    await bridge.request('local.status', {});
+  }
+  assert.equal(notifications, before);
+});
+
+test('status/LOGIN đã xếp hàng trước logout không mở lại quyền lưu', async (t) => {
+  const bridge = fixture(t, 'logout-race');
+  await login(bridge);
+  const snapshot = bridge.request('local.status', {});
+  const logout = bridge.request('auth.logout', {});
+  await snapshot;
+  assert.equal(bridge.status.auth, 'PENDING');
+  const save = await bridge.request('answer.save', answer);
+  assert.equal(save.error.code, 'LOCAL_AUTH_REQUIRED');
+  assert.equal((await logout).ok, true);
+  await waitFor(() => bridge.status.user === null);
+});
+
+test('logout khi main đầy vẫn khóa thao tác mới và dừng phiên local', async (t) => {
+  const bridge = fixture(t, 'hold');
+  await login(bridge);
+  const saves = Array.from({ length: 32 }, () => bridge.request('answer.save', answer));
+  const logout = await bridge.request('auth.logout', {});
+  assert.equal(logout.ok, false);
+  assert.equal(logout.effect, 'NONE');
+  assert.notEqual(bridge.status.auth, 'AUTHENTICATED');
+  await bridge.shutdown();
+  await Promise.all(saves);
+});
+
+test('terminal login ACK vẫn nhận đúng request nhưng không hủy logout intent', async (t) => {
+  const bridge = fixture(t, 'login-logout-race');
+  await waitFor(() => bridge.status.transport === 'CONNECTED');
+  const pendingLogin = bridge.request('auth.login', credentials);
+  const pendingLogout = bridge.request('auth.logout', {});
+  assert.equal((await pendingLogin).ok, true);
+  assert.equal(bridge.status.auth, 'PENDING');
+  assert.equal(bridge.status.user, null);
+  assert.equal((await bridge.request('answer.save', answer)).error.code, 'LOCAL_AUTH_REQUIRED');
+  assert.equal((await pendingLogout).ok, true);
+  await waitFor(() => bridge.status.auth === 'UNAUTHENTICATED');
+});
+
+test('shutdown vẫn đọc ACK cuối khi child đóng stdin trước stdout', async (t) => {
+  const bridge = fixture(t, 'close-input-first');
+  await login(bridge);
+  const saved = bridge.request('answer.save', answer);
+  await tick();
+  const closed = bridge.shutdown();
+  assert.equal((await saved).effect, 'APPLIED');
+  assert.equal(await closed, true);
+  assert.equal(bridge.exited, true);
+});
+
+test('shutdown drain đủ burst vượt budget 16 frame trước EOF', async (t) => {
+  const bridge = fixture(t, 'shutdown-burst');
+  await login(bridge);
+  const saves = Array.from({ length: 17 }, () => bridge.request('answer.save', answer));
+  const closing = bridge.shutdown();
+  const results = await Promise.all(saves);
+  assert.equal(results.filter((reply) => reply.effect === 'APPLIED').length, 17);
+  assert.equal(await closing, true);
+  assert.deepEqual(bridge.getPendingOperations(), { items: [] });
+});
+
+test('API main từ chối sender/frame/URL sai và payload không thuộc hàm, trước khi forward', async (t) => {
+  const bridge = fixture(t);
+  await waitFor(() => bridge.status.transport === 'CONNECTED');
+  const handlers = new Map();
+  const frame = { url: 'file:///app/index.html' };
+  const contents = { mainFrame: frame };
+  const event = { sender: contents, senderFrame: frame };
+  const dispose = bindDesktopIpc({ handle: (name, fn) => handlers.set(name, fn), removeHandler: (name) => handlers.delete(name) },
+    bridge, () => ({ contents, url: frame.url }));
+  assert.equal(handlers.has('exam:send'), false);
+  for (const bad of [{ ...event, sender: {} }, { ...event, senderFrame: null }, { ...event, senderFrame: { url: frame.url } }]) {
+    assert.throws(() => handlers.get(CHANNELS.login)(bad, credentials), /Invalid desktop request/);
+  }
+  assert.throws(() => handlers.get(CHANNELS.connect)(event, { host: 'evil', token: 'secret' }));
+  assert.throws(() => handlers.get(CHANNELS.login)(event, { ...credentials, resume_token: 'secret' }));
+  assert.equal((await handlers.get(CHANNELS.login)(event, credentials)).ok, true);
+  assert.equal((await handlers.get(CHANNELS.status)(event)).user.username, credentials.username);
+  dispose();
+  assert.equal(handlers.size, 0);
+});
+
+test('ready sai version và spawn lỗi dọn child, không tự restart', async (t) => {
+  const wrong = fixture(t, 'bad-ready');
+  await waitFor(() => wrong.status.bridge === 'CLOSED');
+  assert.equal(wrong.failed, true);
+  const missing = fixture(t, 'normal', { executable: '/no-such-exam-client' });
+  await waitFor(() => missing.status.bridge === 'CLOSED');
+  assert.equal(missing.failed, true);
+});
+
+test('ready quá 5 giây và child bỏ qua graceful/TERM đều có giới hạn', { timeout: 12000 }, async (t) => {
+  const waiting = fixture(t, 'no-ready');
+  await waitFor(() => waiting.status.bridge === 'CLOSED', 6500);
+  const hanging = fixture(t, 'hang-shutdown');
+  await waitFor(() => hanging.status.transport === 'CONNECTED');
+  const start = Date.now();
+  assert.equal(await hanging.shutdown(), false);
+  assert.ok(Date.now() - start < 4500);
+  assert.equal(hanging.exited, true);
+});
+
+test('tích hợp binary C thật: hello/auth đã lọc token/save int64/logout/dừng sạch', async (t) => {
+  const directory = await mkdtemp(resolve(tmpdir(), 'exam-desktop-'));
+  const peer = await createExamPeer();
+  t.after(async () => {
+    await peer.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const effective = { ...config, server_port: peer.port };
+  const configPath = resolve(directory, 'client.json');
+  await writeFile(configPath, JSON.stringify(effective));
+  let binary = fileURLToPath(new URL('../../../build/dev/bin/exam-client', import.meta.url));
+  if (process.env.EXAM_CLIENT_BINARY) {
+    binary = process.env.EXAM_CLIENT_BINARY;
+  }
+  const bridge = new ClientBridge({ executable: binary, args: ['--config', configPath], config: effective, onChanged: () => {} });
+  t.after(() => bridge.shutdown());
+  await login(bridge);
+  assert.equal(bridge.status.server_instance_id, 'b'.repeat(32));
+  const saved = await bridge.request('answer.save', answer);
+  assert.equal(saved.body.revision, 1);
+  assert.equal(saved.body.attempt_id, answer.attempt_id);
+  assert.doesNotMatch(JSON.stringify(saved) + JSON.stringify(bridge.status), /resume_token|cccccccc/);
+  assert.equal((await bridge.request('auth.logout', {})).body.logged_out, true);
+  await waitFor(() => bridge.status.user === null);
+  assert.equal(await bridge.shutdown(), true);
+});

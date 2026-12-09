@@ -73,6 +73,7 @@ Regression cap IPC làm đầy pipe kernel để main chưa đọc kịp: bốn 
 260.808 byte vẫn được giữ và gửi đủ khi main đọc tiếp; năm frame tổng 326.010 byte
 vượt 256 KiB làm bridge dừng lỗi. Test `slow_main` giữ kiểm giới hạn số frame.
 
-Electron spawn/preload/pending registry thuộc [T50](../../docs/planning/sprint-1-tickets.md#exam-t50); reconnect/backoff/resume thuộc
-T27. Chưa nghiệm thu toàn AC-24/25, LAN hai máy hoặc tải 50 thí sinh.
+Electron spawn/preload/pending registry đã nối ở
+[SCRUM-41/T50](../../apps/desktop/src/main/README.md); reconnect/backoff/resume thuộc
+T27, recovery/logout fault đầy đủ T62. Chưa nghiệm thu toàn AC-24/25, LAN hai máy hoặc tải 50 thí sinh.
 Bằng chứng và giới hạn ở [SCRUM-19](../../docs/planning/scrum-19-client-evidence.md).
