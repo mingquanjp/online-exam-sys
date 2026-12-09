@@ -136,7 +136,7 @@ test('response/error base không nhận body lỗi hoặc error null trái trạ
   fails(() => errorDto({ ...error, stack: 'secret' }), 'body');
 });
 
-test('type NET chưa hỗ trợ nhận INVALID_ARGUMENT tương quan, IPC vẫn giữ whitelist', () => {
+test('type bị từ chối nhận INVALID_ARGUMENT tương quan; request/success IPC vẫn giữ whitelist', () => {
   const input = request('unknown.type');
   const response = { ...input, kind: 'response', ok: false, effect: 'NONE', replayed: false, body: null,
     error: { code: 'INVALID_ARGUMENT', message: 'Lệnh không được hỗ trợ.', retry_after_ms: null, details: {} } };
@@ -147,10 +147,11 @@ test('type NET chưa hỗ trợ nhận INVALID_ARGUMENT tương quan, IPC vẫn 
   assert.deepEqual(decode(response, 'NET'), response);
   assert.deepEqual(decode(bp(response), 'BP').payload, response);
   fails(() => decode(input, 'IPC'), 'body');
-  fails(() => decode(response, 'IPC'), 'boundary');
+  assert.deepEqual(decode(response, 'IPC'), response);
   const success = { ...response, ok: true, body: {}, error: null };
   const otherError = { ...response, error: { ...response.error, code: 'INTERNAL_ERROR' } };
   for (const bad of [success, otherError]) {
+    fails(() => decode(bad, 'IPC'), 'boundary');
     fails(() => decode(bad, 'NET'), 'boundary');
     fails(() => decode(bp(bad), 'BP'), 'boundary');
   }

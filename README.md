@@ -86,9 +86,12 @@ ctest --preset dev
 
 CMake tải cJSON pin checksum, libsodium từ package manager. SQLite dùng module
 node:sqlite của Node 24.15.0 trong apps/business.
-Hai binary mới kiểm chứng build/dependency, chưa mở socket/DB hoặc đọc config.
-Electron hiện mở desktop shell, chưa spawn client C. Config mẫu ở `config/` là
-chuẩn bị cho mốc sau; không có `--config` ở binary hiện tại.
+`exam-client --config <client.json>` đã có vòng IPC/TCP, hello/ping, mapping,
+timeout/retry giới hạn và lọc token. Child đợi framed `local.connect` qua stdin,
+không tự kết nối khi chạy CLI. Xem [hướng dẫn client](src/client/README.md).
+`exam-server` trên main này vẫn chỉ có `--version`; launcher thuộc PR SCRUM-17 riêng.
+Electron hiện mở desktop shell, chưa spawn client C. Kiểm binary client độc lập
+bằng `npm run test:client` sau khi build native.
 
 Stack M01 ngày 15/11/2026 gồm React/TypeScript/Electron, client C và server C TCP,
 Node TypeScript nghiệp vụ/SQLite. Electron–client C và server C–Node đều dùng pipe
