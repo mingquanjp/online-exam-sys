@@ -73,3 +73,45 @@ không chứa Promise/await; dispatcher là nơi điều phối tuần tự.
 Chạy `npm run test:timing --workspace @exam/business`. Clock/SQL/idle wake đã có
 test thành phần; chưa là kiểm chứng dispatcher BP, handler/finalizer hoặc LAN.
 Xem [bằng chứng SCRUM-22](../../../../docs/planning/scrum-22-timing-activity-evidence.md).
+
+## Room core — SCRUM-26 / EXAM-T18
+
+`RoomService.handle(type, userId, operationId, body)` xử lý `room.list/create/configure/get/join/leave`
+và tra `operation.get`. Runtime gọi sau `AuthService.resolveAuthority`; user/role
+không lấy từ body. Các lần ghi dùng lại repository, `ActivityReservations`,
+`withTransaction`, fingerprint và ledger. Mutation và receipt cùng commit; lỗi
+rollback không phát event, replay không tạo lại phòng/thành viên hoặc gia hạn giờ.
+
+- Chủ tự là member khi tạo; mỗi user một activity, tối đa 50 toàn server kể cả
+  offline. Join lặp cùng phòng không thêm trùng; chỉ người thường rời WAITING.
+- Cấu hình thay toàn bộ, kiểm version và số câu active theo chủ đề/độ khó trong
+  transaction. Start phải kiểm lại kho ở ticket riêng, catalog không giữ chỗ câu.
+- RoomSummary/RoomView whitelist trường công khai; chỉ member đọc RoomView và
+  chỉ có `my_attempt_id` của người gọi. List giảm theo ID số, cursor đúng hàng
+  thực trả; response kiểm byte budget NET, không cắt JSON.
+- Roster ghép membership SQLite với `Sessions.currentContext`. Hook attach/
+  detach/disconnect phát `room.changed(PRESENCE)` cho phòng activity hiện hành;
+  đóng binding cũ không làm phiên mới offline. RoomView lịch sử vẫn đọc presence
+  hiện tại khi được refresh. Không thêm cột online hoặc map presence thứ hai.
+- Event membership/config/presence dùng `BusinessDispatcher.sendEvent` sau commit,
+  chỉ nhắm binding thành viên hiện hành. Thiếu credit thì bỏ hint; không có queue
+  event bền hoặc retry vô hạn. Consumer UI dùng refresh/sync theo 03 §8.
+
+Create lấy cùng cặp UTC/monotonic để lưu hạn chờ và giữ deadline 30 phút. Startup
+khôi phục thời gian còn lại bằng `restoreWaitingDeadline`; configure/join/resume
+không đăng ký lại để gia hạn. Kiểm hạn ngay trước ghi bằng `admitBeforeDeadline`.
+**Callback chờ ở SCRUM-26 chỉ giữ deadline để chặn W muộn; chưa tự cancel/release.**
+T53 phải thay callback bằng hủy phòng thật và hoàn thiện startup expiry trước
+listen. Room còn WAITING nhưng hết hạn trả `ROOM_WAIT_EXPIRED`, RoomView có
+`waiting_remaining_ms=0`, `accepts_members=false`; không báo đã hủy/nhả chỗ giả.
+
+`operation.get` dùng ledger và quyền tài nguyên gốc, cùng user đã auth. Receipt
+leave vẫn đọc được sau rời; create/configure/start/end cần chủ, join cần membership,
+admin cần ADMIN hiện hành, receipt bài cần chính chủ. Đây là điểm nối ledger cho
+room; không tự nối mọi handler bank/attempt vào dispatcher.
+
+Chạy `npm run test:room --workspace @exam/business` và `npm run test:business`.
+Test room dùng SQLite/timer thật, clock điều khiển; test entry có C/TCP/BP/auth/
+scrypt/SQLite thật trên loopback. UI, start/cancel/expiry đầy đủ, LAN hai máy và
+workload 50 thí sinh còn ở ticket consumer; cap 50 trong test thành phần không
+thay nghiệm thu ứng dụng 50 người.

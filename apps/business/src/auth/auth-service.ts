@@ -16,6 +16,8 @@ interface AuthOptions {
   passwords?: PasswordQueue;
   now?: ClockNow;
   jobNow?: () => number;
+  business?: (pending: PendingRequest, user: Extract<Authority, { ok: true }>['user']) => boolean;
+  presenceChanged?: (userId: string) => void;
 }
 type AuthJob = Extract<PasswordAdmission, { status: 'accepted' }>;
 
@@ -55,7 +57,7 @@ export class AuthService {
     this.jobNow = options.jobNow ?? (() => performance.now());
     this.sessions = new Sessions(dispatcher.db, dispatcher.timers, this.now,
       (context) => dispatcher.publishBinding(context),
-      (context, reason) => dispatcher.closeConnection(context, reason));
+      (context, reason) => dispatcher.closeConnection(context, reason), options.presenceChanged);
   }
 
   /** @brief Runtime đợi workspace crypto thật kết thúc khi shutdown, không chỉ đợi BP response. */
@@ -111,6 +113,9 @@ export class AuthService {
         server_time_ms: this.now().utc_ms };
       this.sessions.renew(context);
       this.dispatcher.complete(pending, success(body));
+    } else if (this.options.business?.(pending, authority.user)) {
+      // Consumer đã complete sau kiểm quyền tài nguyên/commit; chỉ gia hạn khi consumer thành công.
+      return;
     } else {
       // Có authority chưa có nghĩa handler đã triển khai. Không trả thành công giả cho domain.
       this.dispatcher.complete(pending, requestError('INTERNAL_ERROR'));

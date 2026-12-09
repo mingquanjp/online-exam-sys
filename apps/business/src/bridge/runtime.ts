@@ -7,11 +7,12 @@ import { loadServerConfig } from '../config/config.js';
 import { openDatabase } from '../storage/database.js';
 import { BpInput } from './bp-input.js';
 import { BpOutputQueue, encodeBpOutput } from './bp-output.js';
-import { BusinessDispatcher } from './dispatcher.js';
+import { BusinessDispatcher, requestError } from './dispatcher.js';
 import { LogQueue } from './log.js';
 import { AuthService } from '../auth/auth-service.js';
 import { readAdmissionCapacity, rejectsNewOperation } from '../domain/admission.js';
 import { OperationsRepository } from '../storage/operations-repository.js';
+import { RoomService, ROOM_READ_TYPES, ROOM_WRITE_TYPES } from '../domain/room-service.js';
 
 /**
  * @brief Chạy Node child của launcher: init → DB ready → FIFO → drain/close.
@@ -25,6 +26,7 @@ export function serveBusiness(configPath: string): void {
   let input: BpInput | undefined;
   let dispatcher: BusinessDispatcher | undefined;
   let auth: AuthService | undefined;
+  let rooms: RoomService | undefined;
   let output: BpOutputQueue | undefined;
   let log: LogQueue | undefined;
   let startupTimer: NodeJS.Timeout | undefined;
@@ -148,7 +150,8 @@ export function serveBusiness(configPath: string): void {
             finishShutdown();
           },
         });
-        auth = new AuthService(dispatcher, { admitRegistration: () => {
+        /** @brief Dùng một mẫu filesystem chung cho auth/room; luôn đo ngoài transaction. */
+        function allowsNewWrite(type: string, alreadyInRoom = false): boolean {
           // Policy C08 dùng mẫu filesystem tối đa một lần/giây, không đọc file trong transaction.
           if (performance.now() - sampledAt >= 1000) {
             sampledAt = performance.now();
@@ -158,8 +161,48 @@ export function serveBusiness(configPath: string): void {
               capacity = null;
             }
           }
-          return !rejectsNewOperation('auth.register', capacity, operations.count());
-        } });
+          return !rejectsNewOperation(type, capacity, operations.count(), { alreadyInRoom });
+        }
+        auth = new AuthService(dispatcher, {
+          admitRegistration: () => allowsNewWrite('auth.register'),
+          presenceChanged: (userId) => rooms!.presenceChanged(userId),
+          business: (pending, user) => {
+            const type = pending.request.type;
+            const read = ROOM_READ_TYPES.includes(type as (typeof ROOM_READ_TYPES)[number]);
+            const write = ROOM_WRITE_TYPES.includes(type as (typeof ROOM_WRITE_TYPES)[number]);
+            if (!read && !write) {
+              return false;
+            }
+            const result = rooms!.handle(type, user.user_id, pending.request.operation_id, pending.request.body);
+            if (result.ok) {
+              auth!.sessions.renew(pending.context);
+              let effect: 'APPLIED' | 'NONE' = 'NONE';
+              if (write) {
+                effect = 'APPLIED';
+              }
+              dispatcher!.complete(pending, { ok: true, effect, replayed: result.value.replayed,
+                body: result.value.body, error: null });
+            } else {
+              const reply = requestError(result.error.code);
+              reply.effect = result.error.effect;
+              reply.error!.details = result.error.details ?? {};
+              reply.error!.retry_after_ms = result.error.retry_after_ms ?? null;
+              dispatcher!.complete(pending, reply);
+            }
+            return true;
+          },
+        });
+        rooms = new RoomService(db, dispatcher.timers, { allowsNewWrite,
+          connected: (userId) => auth!.sessions.currentContext(userId) !== null,
+          changed: (roomId, members, reason) => {
+            for (const userId of members) {
+              const context = auth!.sessions.currentContext(userId);
+              if (context !== null) {
+                dispatcher!.sendEvent(context, 'room.changed', { room_id: roomId, reason });
+              }
+            }
+          },
+        });
         // DB đồng bộ có thể làm callback timeout trễ: xét lại trước khi phát ready.
         if (performance.now() >= startupDeadline) {
           throw new Error('Startup deadline');
