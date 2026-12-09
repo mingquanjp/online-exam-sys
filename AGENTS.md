@@ -7,8 +7,9 @@
   không tự ghi đè nghiệp vụ/kiến trúc. Không tự thêm tầng, dependency hoặc scope.
 - Khi nhận task và chuẩn bị Git, theo [workflow Jira–GitHub](docs/development/git-workflow.md).
   Jira nguồn tại [backlog](docs/planning/backlog.md); đọc AC/Blocks và đối chiếu key thật.
-- Mỗi task ghi ngắn mục tiêu, nguồn, phạm vi và tiêu chí đạt; không tạo tài liệu
-  lặp đặc tả. Còn quyết định chưa chốt thì làm phần độc lập và xác nhận trước code phụ thuộc.
+- Mỗi task ghi ngắn mục tiêu, nguồn, phạm vi và tiêu chí đạt trong ticket/PR;
+  không tạo tài liệu lặp đặc tả. Còn quyết định chưa chốt thì làm phần độc lập
+  và xác nhận trước code phụ thuộc.
 
 ## Kiến trúc và phối hợp
 
@@ -76,6 +77,13 @@
   gộp việc khác vào task. Không tự commit/push/mở PR/merge/cập nhật Jira khi chưa được giao.
 - Bàn giao nêu thay đổi, kiểm tra thực/kết quả, giới hạn và bước kế tiếp. Done
   theo AC/review/tích hợp trong workflow, không từ việc AI đã sinh code.
+- Ưu tiên ghi bằng chứng kiểm thử ngắn trong PR: lệnh/ca đã chạy, kết quả,
+  môi trường liên quan và giới hạn. Chỉ tạo evidence riêng khi cần lưu bảng
+  benchmark, kết quả dài, cách tái hiện tích hợp nhiều bước hoặc đầu ra tài liệu
+  được ticket/AC yêu cầu rõ. Khi đã có tài liệu phù hợp thì cập nhật và dẫn link,
+  tránh chép lại contract/README hoặc lặp cùng nội dung giữa PR và evidence.
+  Không mặc định mỗi ticket cần một file evidence; việc gọn tài liệu không giảm
+  yêu cầu code, test và kiểm chứng đúng, đủ theo ticket/AC.
 
 ## Mặc định khi được yêu cầu review PR
 
@@ -100,6 +108,9 @@ trước khi review; không cần người dùng nhắc lại toàn bộ quy t�
 - Kết quả tách lỗi cần sửa trước merge, giới hạn kiểm chứng và gợi ý tùy chọn
   nếu có. Không bịa finding để đủ số lượng; không có lỗi có bằng chứng thì nói rõ.
   Ghi đúng test đã chạy/chưa chạy; không gọi AI review là human approval.
+- Đánh giá độ phủ và bằng chứng thực tế, không theo số file/dòng hoặc việc có
+  file evidence riêng. Bằng chứng đủ trong PR không cần chép sang file khác;
+  vẫn nêu thiếu test/kiểm chứng trọng yếu hoặc đầu ra tài liệu bắt buộc theo AC.
 - Nhận xét review viết ngắn gọn, tự nhiên như trao đổi giữa đồng đội: mở đầu
   bằng kết luận, tập trung vào code, lỗi cụ thể, hướng sửa và kết quả kiểm tra.
   Giữ phạm vi/giới hạn ảnh hưởng tới kết luận; không chép lại toàn checklist.
