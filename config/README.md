@@ -221,9 +221,8 @@ SCRUM-35/SCRUM-12 và cùng 46 vectors. Startup/BP/runtime tích hợp vẫn NOT
 - Chỉ báo tạo thành công sau commit. Không có admin/password mặc định, không có
   đường đăng ký mạng tự nhận ADMIN. Không thêm UI quản trị toàn bộ tài khoản.
 
-Kiểm chứng dự kiến AC-27/28: DB trống → migration → admin offline → login → bank
-UI; thử trùng tên, server đang chạy, thiếu/sai/khóa lạ, thiếu trường có mặc định,
-đổi cwd, lỗi DB. Đây là tiêu chí cần chạy sau triển khai, chưa được đánh dấu đạt.
+Xem [lệnh tạo admin và kiểm thử trên WSL](../apps/business/src/admin/README.md).
+Luồng nghiệm thu AC-27/28 tiếp tục từ tài khoản đã tạo đến đăng nhập và mở UI ngân hàng.
 
 ## Phần bổ sung M01
 

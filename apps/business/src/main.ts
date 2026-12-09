@@ -1,4 +1,5 @@
 import 'node:sqlite';
+import { runCreateAdmin } from './admin/create-admin.js';
 import { runSeed } from './admin/seed.js';
 import { serveBusiness } from './bridge/runtime.js';
 
@@ -12,7 +13,10 @@ if (args.length === 1 && args[0] === '--version') {
   serveBusiness(args[2]!);
 } else if (args.length === 4 && args[0] === '--seed' && args[2] === '--config') {
   await runSeed(args[3]!, args[1]!);
+} else if (args.length === 3 && args[0] === '--create-admin' && args[1] === '--config') {
+  await runCreateAdmin(args[2]!);
 } else {
-  process.stderr.write('Usage: node dist/main.js --version | --serve --config <absolute-path> | --seed <F|S|E> --config <absolute-path>\n');
+  process.stderr.write('Usage: node dist/main.js --version | --serve --config <absolute-path> | '
+    + '--seed <F|S|E> --config <absolute-path> | --create-admin --config <absolute-path>\n');
   process.exitCode = 1;
 }
