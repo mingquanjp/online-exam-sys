@@ -1,10 +1,10 @@
 # Thiết lập môi trường và chạy khung project
 
 Phạm vi hiện tại theo M01 ngày 15/11/2026 gồm native C, desktop shell và
-workspace nghiệp vụ TypeScript build được. Không có
-socket, đọc config runtime, SQLite migration hoặc nghiệp vụ. `exam-client` và
-`exam-server` mới có `--version`; không khởi chạy chúng như server/client mạng.
-Electron spawn client C và C spawn Node/BP được triển khai M1 theo tài liệu 05.
+workspace nghiệp vụ TypeScript. `exam-client --config <client.json>` đã có pipe/TCP,
+hello/ping và chuyển IPC–NET; chưa được Electron shell khởi chạy. `exam-server`
+trên main này vẫn chỉ có `--version`, launcher SCRUM-17 được tích hợp riêng.
+Các module SQLite đã có test độc lập; chưa có ứng dụng nghiệp vụ chạy xuyên suốt.
 Node business entry hiện hỗ trợ --version, dùng stdout cho pipe ở bước tích hợp.
 
 ## 1. Công cụ
@@ -99,10 +99,21 @@ ctest --preset dev
 ./build/dev/bin/exam-server --version
 ```
 
-Kết quả hai binary link được. Server --version thực hiện sodium_init và in
-phiên bản libsodium/transport vào stderr, SQLite runtime do business --version báo. Chưa listen cổng,
-chưa tạo file DB. Chạy không tham số trả lỗi usage để tránh hiểu là server đã chạy.
-CTest chỉ có hai smoke checks này, chưa có PT/LT nghiệp vụ.
+`--version` chỉ kiểm build/dependency, không mở socket hoặc DB. Server báo phiên
+bản libsodium vào stderr, SQLite runtime do business --version báo. CTest đã có
+RX/TX/validator/config/reactor/BP/log/client ngoài hai version smoke; không thay
+nghiệm thu nghiệp vụ/LAN/50 người.
+
+Client chạy dưới tiến trình cha có pipe stdin/stdout riêng:
+
+```sh
+./build/dev/bin/exam-client --config config/client.example.json
+```
+
+Lệnh này dành cho parent biết framed IPC, không nhập JSON thuần từ terminal.
+Child phát local.ready rồi đợi local.connect; endpoint phải khớp file cấu hình.
+Chạy test có parent/peer điều khiển bằng `npm run test:client`; mọi config test
+nằm trong thư mục tạm. Xem [contract client](../../src/client/README.md).
 
 Release build dùng `cmake --preset release` rồi `cmake --build --preset release`.
 Các thư viện tải source nằm trong từng build tree. Reconfigure/build cùng preset
@@ -184,7 +195,7 @@ client trên LAN phải là IP server; bind 0.0.0.0 không phải địa chỉ �
   là Electron GUI đã được kiểm chứng.
 - `npm ci` yêu cầu manifest/lock khớp. Sau thay dependency có chủ đích, chạy npm
   install tại root và review package-lock, không bỏ lockfile hoặc dùng force.
-- `--version` hiện in foundation only là đúng phạm vi, không phải đã phục vụ TCP.
+- Không dùng `--version` làm bằng chứng vòng I/O hoặc ứng dụng nghiệp vụ đã chạy.
 
 Nguồn build/security: [electron-vite](https://electron-vite.org/guide/),
 [Electron security](https://www.electronjs.org/docs/latest/tutorial/security/),

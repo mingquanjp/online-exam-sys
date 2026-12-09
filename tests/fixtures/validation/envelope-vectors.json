@@ -93,7 +93,7 @@
     "name": "response-unknown-ipc",
     "channel": "IPC",
     "raw": "{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"unknown.type\",\"operation_id\":null,\"body\":null,\"ok\":false,\"effect\":\"NONE\",\"replayed\":false,\"error\":{\"code\":\"INVALID_ARGUMENT\",\"message\":\"Dữ liệu sai.\",\"retry_after_ms\":null,\"details\":{}}}",
-    "expected_status": "ENVELOPE"
+    "expected_status": "OK"
   },
   {
     "name": "response-unknown-success",
@@ -292,5 +292,17 @@
     "channel": "BP",
     "raw": "{\"bridge_v\":1,\"kind\":\"request\",\"connection_id\":\"9007199254740993\",\"generation\":1,\"payload\":{\"v\":1,\"kind\":\"request\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"room.list\",\"operation_id\":null,\"body\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{}}}}}}}}}}}}}}}}}}",
     "expected_status": "DEPTH"
+  },
+  {
+    "name": "ipc-forbidden-type-error",
+    "channel": "IPC",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"sys.ping\",\"operation_id\":null,\"ok\":false,\"effect\":\"NONE\",\"replayed\":false,\"body\":null,\"error\":{\"code\":\"INVALID_ARGUMENT\",\"message\":\"Type không được gọi qua IPC.\",\"retry_after_ms\":null,\"details\":{}}}",
+    "expected_status": "OK"
+  },
+  {
+    "name": "ipc-forbidden-type-success",
+    "channel": "IPC",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"request_id\":\"11111111111111111111111111111111\",\"type\":\"sys.ping\",\"operation_id\":null,\"ok\":true,\"effect\":\"NONE\",\"replayed\":false,\"body\":{},\"error\":null}",
+    "expected_status": "ENVELOPE"
   }
 ]
