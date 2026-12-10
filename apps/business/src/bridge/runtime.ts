@@ -12,7 +12,9 @@ import { LogQueue } from './log.js';
 import { AuthService } from '../auth/auth-service.js';
 import { readAdmissionCapacity, rejectsNewOperation } from '../domain/admission.js';
 import { AnswerSave } from '../domain/answer-save.js';
+import { AttemptFinalizer } from '../domain/attempt-finalizer.js';
 import { AttemptRead } from '../domain/attempt-read.js';
+import { AttemptSubmit } from '../domain/attempt-submit.js';
 import { OperationsRepository } from '../storage/operations-repository.js';
 import { RoomService, ROOM_READ_TYPES, ROOM_WRITE_TYPES } from '../domain/room-service.js';
 import { questionBankRequests } from './question-bank-requests.js';
@@ -178,6 +180,8 @@ export function serveBusiness(configPath: string): void {
         const attempts = new AttemptRead(db, dispatcher.timers);
         const answers = new AnswerSave(db, dispatcher.timers,
           (userId, type, resourceId) => rooms!.canReadReceipt(userId, type, resourceId));
+        const submissions = new AttemptSubmit(db, new AttemptFinalizer(db), dispatcher.timers,
+          (userId, type, resourceId) => rooms!.canReadReceipt(userId, type, resourceId));
         auth = new AuthService(dispatcher, {
           admitRegistration: () => allowsNewWrite('auth.register'),
           presenceChanged: (userId) => rooms!.presenceChanged(userId),
@@ -196,7 +200,8 @@ export function serveBusiness(configPath: string): void {
               return { ok: true, effect: 'NONE', replayed: false, body: published.value, error: null };
             }
             const read = ROOM_READ_TYPES.includes(type as (typeof ROOM_READ_TYPES)[number]);
-            const write = type === 'answer.save' || ROOM_WRITE_TYPES.includes(type as (typeof ROOM_WRITE_TYPES)[number]);
+            const attemptWrite = type === 'answer.save' || type === 'attempt.submit';
+            const write = attemptWrite || ROOM_WRITE_TYPES.includes(type as (typeof ROOM_WRITE_TYPES)[number]);
             if (type === 'attempt.get' || type === 'attempt.items') {
               let attempt;
               if (type === 'attempt.get') {
@@ -213,11 +218,28 @@ export function serveBusiness(configPath: string): void {
               return bankRequests(request, user);
             }
             let result;
-            if (type === 'answer.save') {
+            if (attemptWrite) {
               if (request.operation_id === null) {
                 return requestError('INVALID_ARGUMENT');
               }
-              result = answers.save(user.user_id, request.operation_id, request.body);
+              if (type === 'answer.save') {
+                result = answers.save(user.user_id, request.operation_id, request.body);
+              } else {
+                const submitted = submissions.submit(user.user_id, request.operation_id, request.body);
+                if (submitted.ok && submitted.value.finalizedActivity !== null) {
+                  const activity = submitted.value.finalizedActivity;
+                  // Nộp một bài thi không kết thúc phòng. Chỉ timer riêng của bài luyện mới được hủy.
+                  if (activity.kind === 'PRACTICE') {
+                    dispatcher!.timers.cancel(activity);
+                  }
+                  const context = auth!.sessions.currentContext(user.user_id);
+                  if (context !== null) {
+                    dispatcher!.sendEvent(context, 'attempt.changed',
+                      { attempt_id: submitted.value.body.attempt_id, reason: 'FINALIZED' });
+                  }
+                }
+                result = submitted;
+              }
             } else {
               result = rooms!.handle(type, user.user_id, request.operation_id, request.body);
             }
