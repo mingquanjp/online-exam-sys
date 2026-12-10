@@ -373,6 +373,92 @@ class BusinessTests(unittest.TestCase):
                                   (question_id,)).fetchall()
             self.assertEqual([json.loads(row[0]) for row in receipts], [created['body'], updated['body']])
 
+    def test_real_tcp_published_results_require_owner_and_host(self):
+        """SCRUM-30: đọc điểm đã chốt qua TCP, Auth và SQLite trên DB tạm."""
+        admin_password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+        seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
+                                input=f'{admin_password}\n{user_password}\n', text=True,
+                                capture_output=True, timeout=15)
+        self.assertEqual(seeded.returncode, 0, 'temporary seed F failed')
+        # Dựng phòng đã kết thúc để startup K07 giữ nguyên. Ca timer/công bố thuộc SCRUM-50.
+        with sqlite3.connect(self.db) as db:
+            db.executescript('''PRAGMA foreign_keys = ON;
+                BEGIN;
+                INSERT INTO rooms (id, owner_id, name, topic_id, easy_count, medium_count, hard_count,
+                    duration_seconds, state, created_at, waiting_expires_at, started_at, deadline_at, ended_at)
+                VALUES (1, 2, 'Phòng đã thi', 1, 4, 5, 3, 60, 'ENDED', 1, 1800001, 1000, 61000, 2000),
+                       (2, 2, 'Phòng chờ', 1, 4, 5, 3, 60, 'WAITING', 1, 1800001, NULL, NULL, NULL);
+                INSERT INTO room_members (room_id, user_id, joined_at) VALUES (1, 2, 1), (1, 3, 1), (2, 2, 1);
+                INSERT INTO attempts (id, user_id, room_id, kind, state, topic_id, easy_count, medium_count,
+                    hard_count, duration_seconds, total_count, started_at, deadline_at, finalized_at, finalize_reason, correct_count)
+                VALUES (1, 2, 1, 'EXAM', 'FINALIZED', 1, 4, 5, 3, 60, 12, 1000, 61000, 1500, 'EARLY_SUBMIT', 1),
+                       (2, 3, 1, 'EXAM', 'FINALIZED', 1, 4, 5, 3, 60, 12, 1000, 61000, 2000, 'HOST_END', 0);
+                INSERT INTO attempt_items
+                SELECT a.id, row_number() OVER (PARTITION BY a.id ORDER BY q.id), q.id, q.version, q.topic_id,
+                    t.name, q.difficulty, q.prompt, q.option_a, q.option_b, q.option_c, q.option_d, q.correct_option
+                FROM attempts a CROSS JOIN questions q JOIN topics t ON t.id = q.topic_id;
+                INSERT INTO answers SELECT attempt_id, position, correct_option_snapshot, 1, 1400
+                FROM attempt_items WHERE attempt_id = 1 AND position = 1;
+                COMMIT;''')
+
+        child = subprocess.Popen([BINARY, '--config', str(self.path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.children.append(child)
+        index = 0
+
+        def call(sock, kind, body):
+            nonlocal index
+            index += 1
+            request_id = f'{index:032x}'
+            sock.sendall(frame({'v': 1, 'kind': 'request', 'request_id': request_id,
+                                'type': kind, 'operation_id': None, 'body': body}))
+            reply = receive(sock)
+            self.assertEqual((reply['request_id'], reply['type'], reply['operation_id']), (request_id, kind, None))
+            return reply
+
+        def connect():
+            try:
+                return socket.create_connection(('127.0.0.1', self.port), timeout=0.2)
+            except OSError:
+                return None
+
+        sockets = []
+        for username, password in [('seed_user_01', user_password), ('seed_user_02', user_password),
+                                   ('seed_admin', admin_password)]:
+            sock = wait_for(connect)
+            self.sockets.append(sock)
+            sockets.append(sock)
+            sock.settimeout(5)
+            self.assertTrue(call(sock, 'sys.hello', {'client_name': 'results-test', 'client_version': '1'})['ok'])
+            if len(sockets) == 1:
+                self.assertEqual(call(sock, 'result.get', {'attempt_id': '1'})['error']['code'], 'AUTH_REQUIRED')
+                self.assertEqual(call(sock, 'room.results', {'room_id': '1'})['error']['code'], 'AUTH_REQUIRED')
+            self.assertTrue(call(sock, 'auth.login', {'username': username, 'password': password})['ok'])
+
+        host, student, admin = sockets
+        own = call(host, 'result.get', {'attempt_id': '1'})
+        self.assertTrue(own['ok'], own['error'])
+        self.assertEqual((own['effect'], own['replayed']), ('NONE', False))
+        result = {'attempt_id': '1', 'kind': 'EXAM', 'room_id': '1', 'finalized_at': 1500,
+                  'finalize_reason': 'EARLY_SUBMIT', 'score': {'correct_count': 1, 'total_count': 12, 'score_text': '0.83'}}
+        self.assertEqual(own['body'], {'result': result})
+        self.assertEqual(call(student, 'result.get', {'attempt_id': '2'})['body']['result']['score']['score_text'], '0.00')
+        self.assertEqual(call(host, 'result.get', {'attempt_id': '2'})['error']['code'], 'NOT_FOUND')
+        self.assertEqual(call(admin, 'result.get', {'attempt_id': '1'})['error']['code'], 'NOT_FOUND')
+        self.assertEqual(call(host, 'result.get', {'attempt_id': 1})['error']['code'], 'INVALID_ARGUMENT')
+        table = call(host, 'room.results', {'room_id': '1'})
+        self.assertTrue(table['ok'], table['error'])
+        self.assertEqual((table['effect'], table['replayed']), ('NONE', False))
+        self.assertEqual([item['user']['user_id'] for item in table['body']['items']], ['2', '3'])
+        self.assertEqual(table['body']['items'][0]['result'], result)
+        for other in (student, admin):
+            self.assertEqual(call(other, 'room.results', {'room_id': '1'})['error']['code'], 'FORBIDDEN')
+        hidden = call(host, 'room.results', {'room_id': '2'})
+        self.assertEqual(hidden['error']['code'], 'RESULTS_NOT_RELEASED')
+        self.assertIsNone(hidden['body'])
+        child.send_signal(signal.SIGTERM)
+        child.communicate(timeout=5)
+        self.assertEqual(child.returncode, 0)
+
     def test_real_tcp_auth_register_resume_replace_logout_and_restart(self):
         """Auth thật qua C/BP/Node/scrypt/SQLite; mọi dữ liệu nằm trong dataset tạm."""
         def start():

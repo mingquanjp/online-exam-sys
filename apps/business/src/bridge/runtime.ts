@@ -14,6 +14,7 @@ import { readAdmissionCapacity, rejectsNewOperation } from '../domain/admission.
 import { OperationsRepository } from '../storage/operations-repository.js';
 import { RoomService, ROOM_READ_TYPES, ROOM_WRITE_TYPES } from '../domain/room-service.js';
 import { questionBankRequests } from './question-bank-requests.js';
+import { PublishedResults } from '../domain/published-results.js';
 
 /**
  * @brief Chạy Node child của launcher: init → DB ready → FIFO → drain/close.
@@ -136,6 +137,7 @@ export function serveBusiness(configPath: string): void {
           throw new Error('Expected matching init');
         }
         db = openDatabase(config.database_path);
+        const results = new PublishedResults(db);
         const operations = new OperationsRepository(db);
         let sampledAt = -Infinity;
         let capacity: ReturnType<typeof readAdmissionCapacity> | null = null;
@@ -176,6 +178,18 @@ export function serveBusiness(configPath: string): void {
           presenceChanged: (userId) => rooms!.presenceChanged(userId),
           handleBusiness: (request, user) => {
             const type = request.type;
+            if (type === 'result.get' || type === 'room.results') {
+              let published;
+              if (type === 'result.get') {
+                published = results.get(user.user_id, request.body);
+              } else {
+                published = results.roomResults(user.user_id, request.body);
+              }
+              if (!published.ok) {
+                return requestError(published.error.code);
+              }
+              return { ok: true, effect: 'NONE', replayed: false, body: published.value, error: null };
+            }
             const read = ROOM_READ_TYPES.includes(type as (typeof ROOM_READ_TYPES)[number]);
             const write = ROOM_WRITE_TYPES.includes(type as (typeof ROOM_WRITE_TYPES)[number]);
             if (!read && !write) {
