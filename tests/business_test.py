@@ -400,6 +400,10 @@ class BusinessTests(unittest.TestCase):
                 INSERT INTO answers SELECT attempt_id, position, correct_option_snapshot, 1, 1400
                 FROM attempt_items WHERE attempt_id = 1 AND position = 1;
                 COMMIT;''')
+            # Ca này cần phòng còn WAITING, không phải phòng đã hết hạn từ Unix epoch.
+            created_at = int(time.time() * 1000)
+            db.execute('UPDATE rooms SET created_at=?, waiting_expires_at=? WHERE id=2',
+                       (created_at, created_at + 1800000))
 
         child = subprocess.Popen([BINARY, '--config', str(self.path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.children.append(child)
@@ -654,8 +658,93 @@ class BusinessTests(unittest.TestCase):
         self.assertTrue(call(host, 'admin.question.update', question_update, f'{202:032x}')['ok'])
         self.assertEqual(call(resumed, 'catalog.list', catalog)['body']['all_available']['easy'], 4)
         self.assertTrue(call(host, 'room.create', create_body, f'{101:032x}')['replayed'])
+        # Cancel qua auth/C/BP thật; ADMIN không có ngoại lệ để hủy phòng của chủ khác.
+        self.assertEqual(call(resumed, 'room.cancel', room, f'{301:032x}')['error']['code'], 'FORBIDDEN')
+        cancelled = call(host, 'room.cancel', room, f'{302:032x}')
+        self.assertTrue(cancelled['ok'], cancelled['error'])
+        self.assertEqual(cancelled['body']['cancel_reason'], 'HOST_CANCEL')
+        self.assertEqual(cancelled['effect'], 'APPLIED')
+        self.assertEqual(call(host, 'room.get', room)['body']['room']['state'], 'CANCELLED')
+        self.assertEqual(len(call(resumed, 'room.get', room)['body']['members']), 2)
+        self.assertEqual(call(resumed, 'state.get', {})['body']['activity']['kind'], 'NONE')
+        self.assertEqual(call(host, 'state.get', {})['body']['activity']['kind'], 'NONE')
+        self.assertTrue(call(host, 'room.cancel', room, f'{302:032x}')['replayed'])
+        self.assertEqual(call(host, 'operation.get', {'operation_id': f'{302:032x}'})['body']['receipt'],
+                         {'type': 'room.cancel', 'body': cancelled['body']})
+        self.assertEqual(call(host, 'room.cancel', room, f'{303:032x}')['body'], cancelled['body'])
+        self.assertEqual(call(resumed, 'room.join', room, f'{304:032x}')['error']['code'], 'ROOM_CANCELLED')
+        self.assertTrue(any(event['body']['reason'] == 'CANCELLED' for event in events))
+        with sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM attempts').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT count(*) FROM user_activity').fetchone()[0], 0)
         server.send_signal(signal.SIGTERM)
         self.assert_exit(server, 0)
+
+    def test_waiting_startup_expiry_and_idle_timer_with_real_entry(self):
+        """Hạn UTC đã lưu: phòng cũ hủy trước ready, phòng còn hạn tự hủy khi không có client."""
+        first = self.spawn_node()
+        self.initialize(first)
+        self.send(first, {'bridge_v': 1, 'kind': 'shutdown'})
+        self.assertEqual(self.read_bp(first)['kind'], 'stopped')
+        self.assert_exit(first, 0)
+        self.locks[-1].close()
+        # Dựng dữ liệu offline trong DB tạm, không rút ngắn timeout sản phẩm 1800 giây.
+        now = int(time.time() * 1000)
+        with sqlite3.connect(self.db) as db:
+            for user in (1, 2):
+                db.execute('''INSERT INTO users(id,username_key,display_name,password_hash,created_at)
+                              VALUES (?, ?, 'Fixture', 'fixture', 1)''', (user, f'user_{user}'))
+                expiry = now - 1
+                if user == 2:
+                    expiry = now + 2500
+                db.execute('''INSERT INTO rooms(id,owner_id,name,easy_count,medium_count,hard_count,
+                              duration_seconds,created_at,waiting_expires_at)
+                              VALUES (?, ?, 'Waiting', 1, 0, 0, 60, ?, ?)''',
+                           (user, user, expiry - 1800000, expiry))
+                db.execute('INSERT INTO room_members VALUES (?, ?, ?)', (user, user, expiry - 1800000))
+                db.execute('INSERT INTO user_activity(user_id, room_id) VALUES (?, ?)', (user, user))
+        second = self.spawn_node()
+        self.initialize(second)
+        with sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True) as db:
+            self.assertEqual(db.execute('SELECT state,cancel_reason FROM rooms WHERE id=1').fetchone(),
+                             ('CANCELLED', 'WAIT_TIMEOUT'))
+            self.assertEqual(db.execute('SELECT state FROM rooms WHERE id=2').fetchone()[0], 'WAITING')
+            # Không gửi request sau ready: timer phải đánh thức dispatcher idle.
+            expired = wait_for(lambda: db.execute("SELECT state='CANCELLED' FROM rooms WHERE id=2").fetchone()[0],
+                               timeout=5)
+            self.assertTrue(expired)
+            self.assertEqual(db.execute('SELECT count(*) FROM user_activity').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT count(*) FROM room_members').fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT count(*) FROM attempts').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT count(*) FROM operations').fetchone()[0], 0)
+        self.send(second, {'bridge_v': 1, 'kind': 'shutdown'})
+        self.assertEqual(self.read_bp(second)['kind'], 'stopped')
+        self.assert_exit(second, 0)
+
+    def test_waiting_startup_database_failure_never_ready(self):
+        """Bảo trì phòng chờ lỗi phải rollback và không phát ready thành công giả."""
+        first = self.spawn_node()
+        self.initialize(first)
+        self.send(first, {'bridge_v': 1, 'kind': 'shutdown'})
+        self.read_bp(first)
+        self.assert_exit(first, 0)
+        self.locks[-1].close()
+        with sqlite3.connect(self.db) as db:
+            db.executescript('''INSERT INTO users(id,username_key,display_name,password_hash,created_at)
+                VALUES (1,'fixture','Fixture','fixture',1);
+                INSERT INTO rooms(id,owner_id,name,easy_count,medium_count,hard_count,duration_seconds,
+                                  created_at,waiting_expires_at)
+                VALUES (1,1,'Waiting',1,0,0,60,1,1800001);
+                INSERT INTO room_members VALUES (1,1,1);
+                INSERT INTO user_activity(user_id,room_id) VALUES (1,1);
+                CREATE TRIGGER fixture_fail BEFORE DELETE ON user_activity
+                BEGIN SELECT RAISE(ABORT,'fixture'); END;''')
+        second = self.spawn_node()
+        self.send(second, {'bridge_v': 1, 'kind': 'init', 'server_config_path': str(self.path)})
+        self.assert_exit(second, 1)
+        with sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True) as db:
+            self.assertEqual(db.execute('SELECT state FROM rooms').fetchone()[0], 'WAITING')
+            self.assertEqual(db.execute('SELECT count(*) FROM user_activity').fetchone()[0], 1)
 
     def test_real_c_client_ipc_auth_does_not_expose_token_and_accepts_terminal_ack(self):
         """Client C thật kiểm DTO/effect, lọc token và đưa kết quả ra IPC của Electron."""
