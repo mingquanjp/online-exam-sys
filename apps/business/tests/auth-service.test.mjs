@@ -27,7 +27,7 @@ async function waitFor(check) {
  * @brief SQLite/dispatcher/BP encoder thật; runner điều khiển để tái hiện callback race.
  * @note real=true dùng scrypt thật; fake runner chỉ chứng minh orchestration, không chứng minh crypto.
  */
-function fixture(t, { manual = false, real = false, admit = () => true } = {}) {
+function fixture(t, { manual = false, real = false, admit = () => true, presence = () => {} } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'exam-auth-'));
   const db = openDatabase(join(directory, 'exam.sqlite3'));
   const frames = [];
@@ -62,7 +62,7 @@ function fixture(t, { manual = false, real = false, admit = () => true } = {}) {
     maintenance: () => auth.maintenance(),
     failure: () => failures.push('dispatcher'),
   });
-  const options = { admitRegistration: admit,
+  const options = { admitRegistration: admit, presenceChanged: presence,
     now: () => ({ mono_ms: clock.mono, utc_ms: clock.utc }) };
   if (!real) {
     options.passwords = passwords;
@@ -509,4 +509,27 @@ test('auth/SQLite/dispatcher dùng scrypt thật: register, sai/đúng password,
   assert.equal((await f.login('1', 'real_user')).ok, true);
   assert.deepEqual((await f.call('state.get')).body.activity, { kind: 'NONE', room_id: null, attempt_id: null });
   assert.equal((await f.call('auth.logout')).ok, true);
+});
+
+
+test('presence dùng binding mới: closed cũ sau resume không đánh offline, logout bỏ online', async (t) => {
+  const changes = [];
+  const f = fixture(t, { presence: (userId) => changes.push(userId) });
+  f.user();
+  const login = await f.login();
+  assert.equal(f.auth.sessions.currentContext('1').connection_id, '1');
+  assert.equal(changes.length, 1);
+  const resumed = await f.call('auth.resume', { resume_token: login.body.resume_token }, '2');
+  assert.equal(resumed.ok, true);
+  const current = f.auth.sessions.currentContext('1');
+  assert.equal(current.connection_id, '2');
+  const beforeClose = changes.length;
+  f.close('1');
+  await f.call('state.get', {}, '2');
+  assert.equal(f.auth.sessions.currentContext('1'), current);
+  assert.equal(changes.length, beforeClose);
+  const logout = await f.call('auth.logout', {}, '2');
+  assert.equal(logout.ok, true);
+  assert.equal(f.auth.sessions.currentContext('1'), null);
+  assert.equal(changes.length, beforeClose + 1);
 });

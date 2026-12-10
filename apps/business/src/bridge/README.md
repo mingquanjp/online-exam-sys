@@ -132,11 +132,11 @@ một deadline V03, không busy-loop hoặc chờ vô hạn. EOF không có shut
 FIFO đã nhận và đóng DB nhưng thoát lỗi, không gửi stopped. BP/schema/lifecycle
 sai hoặc pipe lỗi fail-stop, không log raw frame/exception và không tự restart.
 
-Runtime có auth/session/state.get thật. Type NET chưa hỗ trợ trả INVALID_ARGUMENT;
+Runtime có auth/session/state.get thật và room core/roster/operation.get (SCRUM-26). Type NET chưa hỗ trợ trả INVALID_ARGUMENT;
 API nghiệp vụ cần authority, sau đó type đã khai báo nhưng chưa nối handler trả
 INTERNAL_ERROR/NONE, không có response thành công giả.
 Khôi phục/hủy WAITING startup thuộc T53 và phải nối trước ready khi hoàn thiện
-nghiệp vụ; handler domain/quyền tài nguyên, LAN và tải 50 người vẫn chờ ticket sau.
+nghiệp vụ; handler domain còn lại, UI, LAN và tải 50 người vẫn chờ ticket sau.
 
 ```sh
 npm run test:bridge --workspace @exam/business

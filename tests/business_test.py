@@ -537,6 +537,126 @@ class BusinessTests(unittest.TestCase):
         self.assertNotIn('private-fixture-value', log)
         self.assertNotIn(old_token, log)
 
+    def test_real_tcp_room_core_receipt_and_presence(self):
+        """Room qua auth/C/BP/SQLite thật; dữ liệu F được seed offline trước khi listen."""
+        seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
+                                input='private-fixture-admin\nprivate-fixture-user\n', text=True,
+                                capture_output=True, timeout=30)
+        self.assertEqual(seeded.returncode, 0, seeded.stderr)
+        server = subprocess.Popen([BINARY, '--config', str(self.path)],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.children.append(server)
+        index = 0
+        events = []
+
+        def call(sock, kind, body, operation=None):
+            nonlocal index
+            index += 1
+            request_id = f'{index:032x}'
+            sock.sendall(frame({'v': 1, 'kind': 'request', 'request_id': request_id,
+                                'type': kind, 'operation_id': operation, 'body': body}))
+            while True:
+                reply = receive(sock)
+                if reply['kind'] == 'event':
+                    self.assertEqual(reply['type'], 'room.changed')
+                    events.append(reply)
+                    continue
+                self.assertEqual(reply['request_id'], request_id)
+                return reply
+
+        def connect():
+            try:
+                sock = socket.create_connection(('127.0.0.1', self.port), timeout=0.2)
+                sock.settimeout(3)
+                return sock
+            except OSError:
+                return None
+
+        def hello():
+            sock = wait_for(connect)
+            self.sockets.append(sock)
+            self.assertTrue(call(sock, 'sys.hello', {'client_name': 'room-test', 'client_version': '1'})['ok'])
+            return sock
+
+        host = hello()
+        user = hello()
+        outsider = hello()
+        room_config = {'topic_id': None, 'easy_count': 1, 'medium_count': 1, 'hard_count': 1, 'duration_seconds': 900}
+        create_body = {'name': 'Phòng LAN', 'config': room_config}
+        self.assertEqual(call(host, 'room.create', create_body, f'{101:032x}')['error']['code'], 'AUTH_REQUIRED')
+        self.assertTrue(call(host, 'auth.login', {'username': 'seed_admin', 'password': 'private-fixture-admin'})['ok'])
+        logged = call(user, 'auth.login', {'username': 'seed_user_01', 'password': 'private-fixture-user'})
+        self.assertTrue(logged['ok'])
+        self.assertTrue(call(outsider, 'auth.login', {'username': 'seed_user_02', 'password': 'private-fixture-user'})['ok'])
+        created = call(host, 'room.create', create_body, f'{101:032x}')
+        self.assertTrue(created['ok'])
+        self.assertEqual(created['effect'], 'APPLIED')
+        room = {'room_id': created['body']['room_id']}
+        self.assertTrue(call(host, 'room.create', create_body, f'{101:032x}')['replayed'])
+        # Cùng server/phiên phải giữ cả bank và room sau khi ghép hai dispatcher.
+        catalog = {'after_id': None}
+        self.assertEqual(call(user, 'catalog.list', catalog)['body']['all_available']['easy'], 4)
+        question = {'topic_id': '1', 'difficulty': 'EASY', 'prompt': 'Câu kiểm tích hợp',
+                    'options': {'A': 'a', 'B': 'b', 'C': 'c', 'D': 'd'}, 'correct_option': 'A', 'active': True}
+        self.assertEqual(call(user, 'admin.question.create', question, f'{201:032x}')['error']['code'], 'FORBIDDEN')
+        bank_created = call(host, 'admin.question.create', question, f'{201:032x}')
+        self.assertTrue(bank_created['ok'], bank_created['error'])
+        self.assertEqual(call(user, 'catalog.list', catalog)['body']['all_available']['easy'], 5)
+        self.assertTrue(call(host, 'admin.question.create', question, f'{201:032x}')['replayed'])
+        bank_receipt = call(host, 'operation.get', {'operation_id': f'{201:032x}'})['body']['receipt']
+        self.assertEqual(bank_receipt, {'type': 'admin.question.create', 'body': bank_created['body']})
+        self.assertEqual(call(user, 'operation.get', {'operation_id': f'{201:032x}'})['body'],
+                         {'found': False, 'receipt': None})
+        # Ledger chung: kiểm quyền tài nguyên gốc rồi báo conflict, không ghi W thứ hai.
+        self.assertEqual(call(host, 'admin.question.create', question, f'{101:032x}')['error']['code'],
+                         'OPERATION_CONFLICT')
+        self.assertEqual(call(host, 'room.create', create_body, f'{201:032x}')['error']['code'],
+                         'OPERATION_CONFLICT')
+        self.assertEqual(call(host, 'operation.get', {'operation_id': f'{101:032x}'})['body']['receipt']['type'],
+                         'room.create')
+        self.assertTrue(call(user, 'room.join', room, f'{102:032x}')['ok'])
+        view = call(host, 'room.get', room)['body']
+        self.assertEqual(len(view['members']), 2)
+        self.assertTrue(all(member['connected'] for member in view['members']))
+        self.assertEqual(call(outsider, 'room.get', room)['error']['code'], 'FORBIDDEN')
+        changed = {**room, 'expected_config_version': 1, 'name': 'Đã đổi', 'config': room_config}
+        self.assertEqual(call(user, 'room.configure', changed, f'{103:032x}')['error']['code'], 'FORBIDDEN')
+        self.assertEqual(call(host, 'room.configure', changed, f'{104:032x}')['body']['config_version'], 2)
+        self.assertEqual(call(host, 'room.configure', changed, f'{105:032x}')['error']['code'], 'VERSION_CONFLICT')
+        self.assertEqual(call(host, 'room.leave', room, f'{106:032x}')['error']['code'], 'OWNER_CANNOT_LEAVE')
+        user.close()
+
+        def offline():
+            snapshot = call(host, 'room.get', room)['body']
+            return snapshot if not snapshot['members'][1]['connected'] else None
+
+        disconnected = wait_for(offline)
+        self.assertEqual(disconnected['room']['member_count'], 2)
+        resumed = hello()
+        self.assertTrue(call(resumed, 'auth.resume', {'resume_token': logged['body']['resume_token']})['ok'])
+        self.assertTrue(call(host, 'room.get', room)['body']['members'][1]['connected'])
+        self.assertEqual(call(resumed, 'state.get', {})['body']['activity']['room_id'], room['room_id'])
+        self.assertTrue(call(resumed, 'room.leave', room, f'{107:032x}')['ok'])
+        receipt = call(resumed, 'operation.get', {'operation_id': f'{107:032x}'})
+        self.assertEqual(receipt['body']['receipt']['body'], {**room, 'left': True})
+        self.assertEqual(call(resumed, 'state.get', {})['body']['activity']['kind'], 'NONE')
+        self.assertTrue(call(resumed, 'room.join', room, f'{108:032x}')['ok'])
+        listed = call(outsider, 'room.list', {'state': None, 'after_id': None})['body']
+        self.assertEqual(len(listed['items']), 1)
+        self.assertNotIn('members', listed['items'][0])
+        self.assertTrue(any(event['body']['reason'] == 'MEMBERSHIP' for event in events))
+        self.assertTrue(any(event['body']['reason'] == 'CONFIG' for event in events))
+        self.assertTrue(any(event['body']['reason'] == 'PRESENCE' for event in events))
+        self.assertNotIn('password_hash', json.dumps(view))
+        self.assertNotIn('correct_option', json.dumps(view))
+        # Sau reconnect/leave/configure, ngân hàng vẫn phục vụ trên đúng server đó.
+        question_update = dict(question, question_id=bank_created['body']['question_id'], expected_version=1, active=False)
+        self.assertTrue(call(host, 'admin.question.update', question_update, f'{202:032x}')['ok'])
+        self.assertEqual(call(resumed, 'catalog.list', catalog)['body']['all_available']['easy'], 4)
+        self.assertTrue(call(host, 'room.create', create_body, f'{101:032x}')['replayed'])
+        server.send_signal(signal.SIGTERM)
+        self.assert_exit(server, 0)
+
     def test_real_c_client_ipc_auth_does_not_expose_token_and_accepts_terminal_ack(self):
         """Client C thật kiểm DTO/effect, lọc token và đưa kết quả ra IPC của Electron."""
         server = subprocess.Popen([BINARY, '--config', str(self.path)],
@@ -578,6 +698,8 @@ class BusinessTests(unittest.TestCase):
         self.assertTrue(registered['ok'])
         self.assertTrue(call('auth.login', {'username': 'ipc_user', 'password': 'private-fixture-value'})['ok'])
         self.assertEqual(call('state.get', {})['body']['user']['username'], 'ipc_user')
+        self.assertEqual(call('room.list', {'state': None, 'after_id': None})['body'],
+                         {'items': [], 'has_more': False, 'next_after': None})
         self.assertEqual(call('auth.logout', {})['body']['logged_out'], True)
         self.assertTrue(call('local.shutdown', {})['ok'])
         out, err = client.communicate(timeout=5)

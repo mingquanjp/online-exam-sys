@@ -45,7 +45,8 @@ export class Sessions {
    */
   constructor(db: DbReadContext, private readonly timers: Pick<DeadlineTimers, 'getDeadline'>,
     private readonly now: ClockNow, private readonly binding: (context: ConnectionContext) => void,
-    private readonly close: (context: ConnectionContext, reason: string) => void) {
+    private readonly close: (context: ConnectionContext, reason: string) => void,
+    private readonly presenceChanged?: (userId: string) => void) {
     this.users = new UsersRepository(db);
     this.activities = new UserActivityRepository(db);
     this.roomState = db.prepare('SELECT state FROM rooms WHERE id = ?');
@@ -147,8 +148,26 @@ export class Sessions {
       const session = this.byUser.get(context.user_id);
       if (session?.context === context) {
         session.context = null;
+        this.presenceChanged?.(session.userId);
       }
     }
+  }
+
+  /**
+   * @brief Đọc binding còn quyền cho roster/event; không tin fd hay user_id từ request.
+   * @param userId ID đã lấy từ membership/authority của server.
+   * @returns Context hiện hành hoặc null nếu offline/không còn quyền.
+   * @note Chỉ gọi qua dispatcher: kiểm phiên có thể revoke và phát binding/presence.
+   */
+  currentContext(userId: string): ConnectionContext | null {
+    const session = this.byUser.get(userId);
+    if (session === undefined || session.context === null || session.context.closed) {
+      return null;
+    }
+    if (!this.check(session).ok) {
+      return null;
+    }
+    return session.context;
   }
 
   /** @brief Dựng Activity từ reservation bền, kể cả thí sinh đã nộp sớm nhưng phòng chưa ENDED. */
@@ -238,6 +257,7 @@ export class Sessions {
     context.binding_epoch = (this.nextEpoch++).toString();
     this.revoked.delete(context);
     this.binding(context);
+    this.presenceChanged?.(session.userId);
   }
 
   /** @brief Thu hồi mirror trước close, giữ epoch cũ ở ticket để C loại output cũ. */
@@ -252,6 +272,7 @@ export class Sessions {
       if (close) {
         this.close(context, reason);
       }
+      this.presenceChanged?.(session.userId);
     }
   }
 

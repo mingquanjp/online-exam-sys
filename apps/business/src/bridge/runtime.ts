@@ -12,6 +12,7 @@ import { LogQueue } from './log.js';
 import { AuthService } from '../auth/auth-service.js';
 import { readAdmissionCapacity, rejectsNewOperation } from '../domain/admission.js';
 import { OperationsRepository } from '../storage/operations-repository.js';
+import { RoomService, ROOM_READ_TYPES, ROOM_WRITE_TYPES } from '../domain/room-service.js';
 import { questionBankRequests } from './question-bank-requests.js';
 import { PublishedResults } from '../domain/published-results.js';
 
@@ -27,6 +28,7 @@ export function serveBusiness(configPath: string): void {
   let input: BpInput | undefined;
   let dispatcher: BusinessDispatcher | undefined;
   let auth: AuthService | undefined;
+  let rooms: RoomService | undefined;
   let output: BpOutputQueue | undefined;
   let log: LogQueue | undefined;
   let startupTimer: NodeJS.Timeout | undefined;
@@ -135,6 +137,7 @@ export function serveBusiness(configPath: string): void {
           throw new Error('Expected matching init');
         }
         db = openDatabase(config.database_path);
+        const results = new PublishedResults(db);
         const operations = new OperationsRepository(db);
         let sampledAt = -Infinity;
         let capacity: ReturnType<typeof readAdmissionCapacity> | null = null;
@@ -151,11 +154,12 @@ export function serveBusiness(configPath: string): void {
           },
         });
         /**
-         * @brief Dùng chung mẫu filesystem C08 cho đăng ký và thao tác mới trong ngân hàng.
+         * @brief Dùng chung mẫu filesystem C08 cho auth, phòng và ngân hàng, ngoài transaction.
          * @param type Lệnh đã validate ở tầng nghiệp vụ.
+         * @param alreadyInRoom Thành viên đang join lại đúng phòng, được giữ ngoại lệ C08.
          * @return true nếu C08 cho phép thao tác mới.
          */
-        const allowsNewWork = (type: string): boolean => {
+        function allowsNewWrite(type: string, alreadyInRoom = false): boolean {
           // Policy C08 dùng mẫu filesystem tối đa một lần/giây, không đọc file trong transaction.
           if (performance.now() - sampledAt >= 1000) {
             sampledAt = performance.now();
@@ -165,25 +169,56 @@ export function serveBusiness(configPath: string): void {
               capacity = null;
             }
           }
-          return !rejectsNewOperation(type, capacity, operations.count());
-        };
-        const bankRequests = questionBankRequests(db, allowsNewWork);
-        const results = new PublishedResults(db);
+          return !rejectsNewOperation(type, capacity, operations.count(), { alreadyInRoom });
+        }
+        const bankRequests = questionBankRequests(db, allowsNewWrite,
+          (user, type, resourceId) => rooms!.canReadReceipt(user.user_id, type, resourceId));
         auth = new AuthService(dispatcher, {
-          admitRegistration: () => allowsNewWork('auth.register'),
+          admitRegistration: () => allowsNewWrite('auth.register'),
+          presenceChanged: (userId) => rooms!.presenceChanged(userId),
           handleBusiness: (request, user) => {
-            let result;
-            if (request.type === 'result.get') {
-              result = results.get(user.user_id, request.body);
-            } else if (request.type === 'room.results') {
-              result = results.roomResults(user.user_id, request.body);
-            } else {
+            const type = request.type;
+            if (type === 'result.get' || type === 'room.results') {
+              let published;
+              if (type === 'result.get') {
+                published = results.get(user.user_id, request.body);
+              } else {
+                published = results.roomResults(user.user_id, request.body);
+              }
+              if (!published.ok) {
+                return requestError(published.error.code);
+              }
+              return { ok: true, effect: 'NONE', replayed: false, body: published.value, error: null };
+            }
+            const read = ROOM_READ_TYPES.includes(type as (typeof ROOM_READ_TYPES)[number]);
+            const write = ROOM_WRITE_TYPES.includes(type as (typeof ROOM_WRITE_TYPES)[number]);
+            if (!read && !write) {
               return bankRequests(request, user);
             }
-            if (!result.ok) {
-              return requestError(result.error.code);
+            const result = rooms!.handle(type, user.user_id, request.operation_id, request.body);
+            if (result.ok) {
+              let effect: 'APPLIED' | 'NONE' = 'NONE';
+              if (write) {
+                effect = 'APPLIED';
+              }
+              return { ok: true, effect, replayed: result.value.replayed, body: result.value.body, error: null };
             }
-            return { ok: true, effect: 'NONE', replayed: false, body: result.value, error: null };
+            const reply = requestError(result.error.code);
+            reply.effect = result.error.effect;
+            reply.error!.details = result.error.details ?? {};
+            reply.error!.retry_after_ms = result.error.retry_after_ms ?? null;
+            return reply;
+          },
+        });
+        rooms = new RoomService(db, dispatcher.timers, { allowsNewWrite,
+          connected: (userId) => auth!.sessions.currentContext(userId) !== null,
+          changed: (roomId, members, reason) => {
+            for (const userId of members) {
+              const context = auth!.sessions.currentContext(userId);
+              if (context !== null) {
+                dispatcher!.sendEvent(context, 'room.changed', { room_id: roomId, reason });
+              }
+            }
           },
         });
         // DB đồng bộ có thể làm callback timeout trễ: xét lại trước khi phát ready.

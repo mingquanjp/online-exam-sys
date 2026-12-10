@@ -6,7 +6,8 @@ và chuyển IPC–NET; Electron main đã khởi chạy một client C qua pipe
 `exam-server --config <file>` lấy khóa DB, spawn Node và listen sau ready.
 Node entry hỗ trợ `--version` và `--serve --config` qua launcher; BP input/dispatcher
 và DB readiness đã nối thật (SCRUM-39). Auth/session và `state.get` đã nối thật
-(SCRUM-20); các handler domain, màn hình nghiệp vụ và luồng thi hoàn chỉnh
+(SCRUM-20); room core/roster/operation.get đã nối tiếp ở SCRUM-26. Start/cancel/expiry,
+màn hình nghiệp vụ và luồng thi hoàn chỉnh
 tiếp tục tích hợp theo tài liệu 05.
 Không lấy TCP peer fixture trong test desktop làm bằng chứng đăng nhập server/DB thật.
 

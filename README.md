@@ -109,7 +109,8 @@ Node TypeScript nghiệp vụ/SQLite. Electron–client C và server C–Node đ
 riêng. Node dùng node:sqlite và node:crypto, C dùng cJSON/libsodium cho transport.
 Launcher C và dispatcher BP Node đã nối được. SCRUM-20 có auth/session và
 `state.get` thật qua C/BP/SQLite; xem [auth README](apps/business/src/auth/README.md#authsession--scrum-20).
-Handler domain và UI nghiệp vụ tiếp tục tích hợp; chưa có luồng thi hoàn chỉnh
+Room core và roster đã nối qua auth/dispatcher (SCRUM-26); xem [room README](apps/business/src/domain/README.md#room-core--scrum-26--exam-t18).
+Start/cancel/expiry và UI nghiệp vụ tiếp tục tích hợp; chưa có luồng thi hoàn chỉnh
 hoặc nghiệm thu 50 người.
 
 ```sh
