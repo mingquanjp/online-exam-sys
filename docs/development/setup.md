@@ -6,7 +6,7 @@ và chuyển IPC–NET; Electron main đã khởi chạy một client C qua pipe
 `exam-server --config <file>` lấy khóa DB, spawn Node và listen sau ready.
 Node entry hỗ trợ `--version` và `--serve --config` qua launcher; BP input/dispatcher
 và DB readiness đã nối thật (SCRUM-39). Auth/session và `state.get` đã nối thật
-(SCRUM-20); room core/roster/operation.get đã nối tiếp ở SCRUM-26. Start/cancel/expiry,
+(SCRUM-20); room core/roster/operation.get đã nối tiếp ở SCRUM-26, cancel/expiry ở SCRUM-44. Start/end,
 màn hình nghiệp vụ và luồng thi hoàn chỉnh
 tiếp tục tích hợp theo tài liệu 05.
 Không lấy TCP peer fixture trong test desktop làm bằng chứng đăng nhập server/DB thật.
@@ -141,7 +141,8 @@ npm run test:business
 thật với scrypt, gồm resume/thay phiên/logout/restart. Handler domain chưa nối
 trả lỗi; không dùng fixture thành công giả. Kiểm auth riêng bằng
 `npm run test:auth --workspace @exam/business`.
-Khôi phục/hủy WAITING khi startup thuộc EXAM-T53; chưa nghiệm thu LAN/50 người.
+SCRUM-44 xử lý WAITING quá hạn trước ready và tự hủy khi idle. Test startup dùng
+hạn UTC đã lưu trong DB tạm, không thay lượt chờ đủ 30 phút của LT-15 hoặc tải 50 người.
 Build business trước khi chạy `exam-server --config <file>`; operator chuẩn bị
 thư mục cha DB/log theo contract, không chạy thử trên dataset thật chưa được phép.
 

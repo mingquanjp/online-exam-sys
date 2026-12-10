@@ -6,7 +6,7 @@ import { RoomMembersRepository } from '../storage/room-members-repository.js';
 import { RoomsRepository, type RoomRow } from '../storage/rooms-repository.js';
 import { UsersRepository } from '../storage/users-repository.js';
 import { UserActivityRepository } from '../storage/user-activity-repository.js';
-import { bindId, type DbReadContext, type RoomConfig } from '../storage/storage-types.js';
+import { bindId, type CancelReason, type DbReadContext, type RoomConfig } from '../storage/storage-types.js';
 import { enumeration, exactKeys, hexId, id, integer, invalid, nullableId, optionalInteger, text,
   ValidationError, type JsonObject } from '../validation/schema.js';
 import { channelLimits } from '../validation/strict-json.js';
@@ -16,10 +16,11 @@ import type { DeadlineTimers } from './deadline-timers.js';
 import { canonicalOperation } from './operation-fingerprint.js';
 
 export const ROOM_READ_TYPES = ['room.list', 'room.get', 'operation.get'] as const;
-export const ROOM_WRITE_TYPES = ['room.create', 'room.configure', 'room.join', 'room.leave'] as const;
+export const ROOM_WRITE_TYPES = ['room.create', 'room.configure', 'room.join', 'room.leave', 'room.cancel'] as const;
 const ROOM_STATES = ['WAITING', 'RUNNING', 'ENDED', 'CANCELLED'] as const;
 const MAX_VERSION = 2147483647;
 const WAITING_MS = 1800000;
+const EXPIRY_RETRY_MS = 1000n;
 // Chừa envelope NET của response; roster tối đa 50 được kiểm riêng trước trả.
 const MAX_BODY_BYTES = channelLimits('NET').bytes - (Buffer.byteLength(JSON.stringify({
   v: 1, kind: 'response', request_id: '0'.repeat(32), type: 'room.configure',
@@ -27,10 +28,11 @@ const MAX_BODY_BYTES = channelLimits('NET').bytes - (Buffer.byteLength(JSON.stri
 })) - 4);
 
 type RoomWrite = (typeof ROOM_WRITE_TYPES)[number];
+type RoomChangeReason = 'MEMBERSHIP' | 'CONFIG' | 'PRESENCE' | 'CANCELLED';
 export type RoomResult = TransactionResult<{ body: JsonObject; replayed: boolean }>;
 interface RoomOptions {
   connected: (userId: string) => boolean;
-  changed: (roomId: string, members: string[], reason: 'MEMBERSHIP' | 'CONFIG' | 'PRESENCE') => void;
+  changed: (roomId: string, members: string[], reason: RoomChangeReason) => void;
   allowsNewWrite: (type: RoomWrite, alreadyInRoom: boolean) => boolean;
   now?: ClockNow;
 }
@@ -90,7 +92,7 @@ export class RoomService {
    * @param db Kết nối đã migrate, cùng kết nối mà dispatcher và repository đang dùng.
    * @param timers Registry deadline mượn; caller dọn khi shutdown.
    * @param options Presence/event/admission từ runtime; callback event chỉ chạy sau commit.
-   * @note T53 sẽ thay callback deadline bằng cancel thật. Ở đây giữ hạn để khóa mutation, chưa tự hủy phòng.
+   * @note Startup xử lý WAITING quá hạn trước ready; chưa có binding nên không phát event lúc khôi phục.
    */
   constructor(private readonly db: DbReadContext, private readonly timers: DeadlineTimers,
     private readonly options: RoomOptions) {
@@ -106,8 +108,12 @@ export class RoomService {
     // Khôi phục đúng thời gian còn lại, không cấp lại 30 phút khi restart.
     const waiting = db.prepare("SELECT CAST(id AS TEXT) AS id, waiting_expires_at FROM rooms WHERE state = 'WAITING'");
     for (const row of waiting.all()) {
-      this.timers.register({ kind: 'ROOM', id: row.id as string },
-        restoreWaitingDeadline(row.waiting_expires_at as number, this.now), () => {});
+      const roomId = row.id as string;
+      const deadline = restoreWaitingDeadline(row.waiting_expires_at as number, this.now);
+      this.timers.register({ kind: 'ROOM', id: roomId }, deadline, () => this.expireWaitingRoom(roomId));
+      if (deadline <= this.now().mono_ms) {
+        this.expireWaitingRoom(roomId, true);
+      }
     }
   }
 
@@ -152,8 +158,64 @@ export class RoomService {
   }
 
   /** @brief Phát hint sau commit; callback runtime lọc binding hiện hành và tuân BP credit. */
-  private notify(roomId: string, reason: 'MEMBERSHIP' | 'CONFIG' | 'PRESENCE'): void {
+  private notify(roomId: string, reason: RoomChangeReason): void {
     this.options.changed(roomId, this.members.list(roomId).map((member) => member.user_id), reason);
+  }
+
+  /**
+   * @brief Ghi hủy và nhả đúng activity trong transaction của caller; giữ nguyên roster.
+   * @param room Phòng đã được caller kiểm WAITING và quyền/hạn tương ứng.
+   * @param cancelledAt UTC do server đọc trong transaction, không lấy từ client.
+   * @param reason Chủ hủy còn hạn hoặc server xác định đã hết hạn.
+   * @returns DTO terminal; caller ghi receipt nếu có và commit trước event/dọn timer.
+   */
+  private cancelWaitingRoom(room: RoomRow, cancelledAt: number, reason: CancelReason): JsonObject {
+    if (!this.rooms.cancel(room.id, cancelledAt, reason)) {
+      throw new Error('Expected a WAITING room');
+    }
+    for (const member of this.members.list(room.id)) {
+      this.reservations.release(member.user_id, { kind: 'ROOM', id: room.id });
+    }
+    return { room_id: room.id, state: 'CANCELLED', cancelled_at: cancelledAt, cancel_reason: reason };
+  }
+
+  /**
+   * @brief Callback nội bộ qua dispatcher, hoặc bảo trì startup trước ready; không cần client online.
+   * @param roomId Phòng gắn với timer chờ; luôn đọc lại state để bỏ callback cũ sau start.
+   * @param startup Không phát event; lỗi DB làm startup thất bại thay vì phục vụ phòng chưa bảo trì.
+   * @note Lỗi rollback được hẹn lại sau một giây, vẫn giữ deadline cũ để khóa mutation quá hạn.
+   */
+  private expireWaitingRoom(roomId: string, startup = false): void {
+    const ref = { kind: 'ROOM' as const, id: roomId };
+    const result = withTransaction(this.db, () => {
+      const room = this.rooms.findById(roomId);
+      if (room === null || room.state !== 'WAITING') {
+        return { ok: true as const, value: false };
+      }
+      const deadline = this.timers.getDeadline(ref);
+      if (deadline === null) {
+        throw new Error('WAITING room requires a deadline');
+      }
+      const current = this.now();
+      if (current.mono_ms < deadline) {
+        return { ok: true as const, value: false };
+      }
+      this.cancelWaitingRoom(room, current.utc_ms, 'WAIT_TIMEOUT');
+      return { ok: true as const, value: true };
+    });
+    if (!result.ok) {
+      if (startup || result.error.effect === 'UNKNOWN') {
+        throw new Error('Could not commit WAITING expiry');
+      }
+      this.timers.retry(ref, this.now().mono_ms + EXPIRY_RETRY_MS, () => this.expireWaitingRoom(roomId));
+      return;
+    }
+    if (result.value) {
+      this.timers.cancel(ref);
+      if (!startup) {
+        this.notify(roomId, 'CANCELLED');
+      }
+    }
   }
 
   /** @brief Whitelist RoomSummary; không đưa password/hash hoặc bài của người khác vào DTO. */
@@ -303,7 +365,7 @@ export class RoomService {
     if (roomId !== undefined && existing === null) {
       return failure('NOT_FOUND');
     }
-    if (type === 'room.configure' && existing?.owner_id !== userId) {
+    if ((type === 'room.configure' || type === 'room.cancel') && existing?.owner_id !== userId) {
       return failure('FORBIDDEN');
     }
     const { sha256_hex: fingerprint } = canonicalOperation(type, request as Parameters<typeof canonicalOperation>[1]);
@@ -321,6 +383,7 @@ export class RoomService {
       return failure('RESOURCE_LIMIT');
     }
     let createdDeadline: bigint | null = null;
+    let cancelled = false;
     const result = withTransaction(this.db, () => {
       if (type === 'room.create') {
         const config = request.config as RoomConfig;
@@ -347,6 +410,33 @@ export class RoomService {
       const room = this.rooms.findById(request.room_id as string);
       if (room === null) {
         return failure('NOT_FOUND');
+      }
+      if (type === 'room.cancel') {
+        if (room.owner_id !== userId) {
+          return failure('FORBIDDEN');
+        }
+        let saved: JsonObject;
+        const current = this.now();
+        if (room.state === 'CANCELLED') {
+          saved = { room_id: room.id, state: room.state,
+            cancelled_at: room.cancelled_at, cancel_reason: room.cancel_reason };
+        } else {
+          if (room.state !== 'WAITING') {
+            return failure('ROOM_NOT_WAITING');
+          }
+          const deadline = this.timers.getDeadline({ kind: 'ROOM', id: room.id });
+          if (deadline === null) {
+            throw new Error('WAITING room requires a deadline');
+          }
+          let reason: CancelReason = 'HOST_CANCEL';
+          if (current.mono_ms >= deadline) {
+            reason = 'WAIT_TIMEOUT';
+          }
+          saved = this.cancelWaitingRoom(room, current.utc_ms, reason);
+          cancelled = true;
+        }
+        this.operations.record(userId, operationId, room.id, fingerprint, { type, body: saved }, current.utc_ms);
+        return { ok: true as const, value: { body: saved, replayed: false } };
       }
       const stateError = this.waitingError(room);
       if (stateError !== null) {
@@ -416,13 +506,20 @@ export class RoomService {
       const savedId = result.value.body.room_id as string;
       if (type === 'room.create') {
         // Dùng cùng mốc tạo UTC để không gia hạn theo thời điểm ACK.
-        this.timers.register({ kind: 'ROOM', id: savedId }, createdDeadline!, () => {});
+        this.timers.register({ kind: 'ROOM', id: savedId }, createdDeadline!, () => this.expireWaitingRoom(savedId));
       }
-      let reason: 'CONFIG' | 'MEMBERSHIP' = 'MEMBERSHIP';
-      if (type === 'room.configure') {
-        reason = 'CONFIG';
+      if (type === 'room.cancel') {
+        if (cancelled) {
+          this.timers.cancel({ kind: 'ROOM', id: savedId });
+          this.notify(savedId, 'CANCELLED');
+        }
+      } else {
+        let reason: RoomChangeReason = 'MEMBERSHIP';
+        if (type === 'room.configure') {
+          reason = 'CONFIG';
+        }
+        this.notify(savedId, reason);
       }
-      this.notify(savedId, reason);
     }
     return result;
   }

@@ -39,7 +39,8 @@ function fixture(t) {
   }
   const service = new RoomService(db, timers, {
     now: () => time, connected: (userId) => online.has(userId),
-    allowsNewWrite: (type, alreadyInRoom) => admission || type === 'room.leave' || (type === 'room.join' && alreadyInRoom),
+    allowsNewWrite: (type, alreadyInRoom) => admission || type === 'room.leave' || type === 'room.cancel' ||
+      (type === 'room.join' && alreadyInRoom),
     changed: (roomId, members, reason) => {
       assert.equal(db.isTransaction, false, 'event chỉ được phát sau commit');
       events.push({ roomId, members, reason });
@@ -201,7 +202,193 @@ test('hết hạn chờ khóa W mới, UTC nhảy không đổi hạn; receipt c
   assert.equal(f.write('room.configure', '1', { room_id: '1', expected_config_version: 1, name: 'x', config }).error.code,
     'ROOM_WAIT_EXPIRED');
   assert.equal(f.create('1', config, operation(99)).value.replayed, true);
-  assert.equal(f.view().value.body.room.state, 'WAITING', 'cancel tự động thuộc T53');
+  assert.equal(f.view().value.body.room.state, 'WAITING', 'chưa cho dispatcher chạy callback tới hạn');
+  assert.equal(f.count('user_activity'), 1);
+});
+
+test('chủ hủy atomically, giữ roster/không bài; quyền, schema và retry đúng receipt', (t) => {
+  const f = fixture(t);
+  f.create();
+  f.write('room.join', '2', { room_id: '1' });
+  f.create('3');
+  const room = { room_id: '1' };
+  for (const user of [null, '2', '4']) {
+    let expected = 'FORBIDDEN';
+    if (user === null) {
+      expected = 'AUTH_REQUIRED';
+    }
+    assert.equal(f.write('room.cancel', user, room).error.code, expected);
+  }
+  for (const body of [{}, { room_id: 1 }, { room_id: '1', reason: 'HOST_CANCEL' }]) {
+    assert.equal(f.write('room.cancel', '1', body).error.code, 'INVALID_ARGUMENT');
+  }
+  assert.equal(f.write('room.cancel', '1', { room_id: '99' }).error.code, 'NOT_FOUND');
+  f.setAdmission(false); // C08 vẫn cho hủy/giải phóng ca hiện hữu.
+  f.setTime({ utc_ms: 2000, mono_ms: 1100n });
+  const result = f.write('room.cancel', '1', room, operation(90));
+  assert.equal(result.ok, true);
+  const terminal = { ...room, state: 'CANCELLED', cancelled_at: 2000, cancel_reason: 'HOST_CANCEL' };
+  assert.deepEqual(result.value, { body: terminal, replayed: false });
+  const view = f.view().value.body;
+  assert.equal(view.room.state, 'CANCELLED');
+  assert.equal(view.members.length, 2);
+  assert.equal(view.accepts_members, false);
+  assert.equal(view.waiting_remaining_ms, null);
+  assert.deepEqual([view.room.started_at, view.room.deadline_at, view.room.ended_at], [null, null, null]);
+  assert.deepEqual(f.db.prepare('SELECT user_id, room_id FROM user_activity').all().map((row) => ({ ...row })),
+    [{ user_id: 3, room_id: 2 }]);
+  assert.equal(f.count('attempts'), 0);
+  assert.equal(f.count('attempt_items'), 0);
+  assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '1' }), null);
+  assert.deepEqual(f.events.at(-1), { roomId: '1', members: ['1', '2'], reason: 'CANCELLED' });
+  const eventCount = f.events.length;
+  f.setTime({ utc_ms: 3000, mono_ms: 2100n });
+  assert.equal(f.write('room.cancel', '1', room, operation(90)).value.replayed, true);
+  assert.deepEqual(f.write('room.cancel', '1', room, operation(91)).value.body, terminal);
+  assert.equal(f.events.length, eventCount, 'replay/no-op không phát lại event');
+  assert.deepEqual(f.read('operation.get', '1', { operation_id: operation(90) }).value.body.receipt,
+    { type: 'room.cancel', body: terminal });
+  assert.equal(f.write('room.cancel', '1', { room_id: '2' }, operation(90)).error.code, 'FORBIDDEN');
+  assert.equal(f.write('room.leave', '1', room, operation(90)).error.code, 'OPERATION_CONFLICT');
+  f.setAdmission(true);
+  assert.equal(f.create('2').ok, true, 'thành viên được tạo phòng mới sau cancel');
+  assert.equal(f.view('1', '2').value.body.members.length, 2, 'roster cũ vẫn đọc theo membership');
+  const nextRoom = f.create('1').value.body.room_id;
+  assert.deepEqual(f.write('room.cancel', '1', room, operation(91)).value.body, terminal);
+  assert.deepEqual(f.write('room.cancel', '1', room, operation(92)).value.body, terminal);
+  assert.equal(f.db.prepare('SELECT CAST(room_id AS TEXT) AS id FROM user_activity WHERE user_id=1').get().id,
+    nextRoom, 'retry/no-op phòng cũ không nhả activity mới');
+});
+
+test('timer hủy đúng biên khi offline, retry cancel giữ WAIT_TIMEOUT và không gia hạn', (t) => {
+  const f = fixture(t);
+  f.create();
+  f.write('room.join', '2', { room_id: '1' });
+  f.online.clear();
+  f.setTime({ utc_ms: 1800999, mono_ms: 1800099n });
+  assert.equal(f.timers.runDue(), 0);
+  assert.equal(f.view().value.body.room.state, 'WAITING');
+  f.setTime({ utc_ms: 1801000, mono_ms: 1800100n });
+  assert.equal(f.timers.runDue(), 1);
+  const terminal = { room_id: '1', state: 'CANCELLED', cancelled_at: 1801000, cancel_reason: 'WAIT_TIMEOUT' };
+  assert.equal(f.count('user_activity'), 0);
+  assert.equal(f.count('room_members'), 2);
+  assert.equal(f.count('attempts'), 0);
+  assert.equal(f.count('operations'), 2, 'timer không tạo operation của client');
+  assert.equal(f.events.at(-1).reason, 'CANCELLED');
+  f.setTime({ utc_ms: 1802000, mono_ms: 1801100n });
+  assert.deepEqual(f.write('room.cancel', '1', { room_id: '1' }, operation(80)).value.body, terminal);
+  assert.equal(f.write('room.cancel', '1', { room_id: '1' }, operation(80)).value.replayed, true);
+  assert.equal(f.timers.runDue(), 0);
+});
+
+test('cancel qua hạn trong xử lý dùng WAIT_TIMEOUT, không ghi HOST_CANCEL muộn', (t) => {
+  const f = fixture(t);
+  f.create();
+  f.setTime({ utc_ms: 1801000, mono_ms: 1800100n });
+  assert.equal(f.write('room.cancel', '1', { room_id: '1' }).value.body.cancel_reason, 'WAIT_TIMEOUT');
+  assert.equal(f.timers.size, 0);
+});
+
+test('receipt/release lỗi rollback cancel, giữ deadline/activity và không phát event giả', (t) => {
+  const f = fixture(t);
+  f.create();
+  f.write('room.join', '2', { room_id: '1' });
+  const eventCount = f.events.length;
+  for (const trigger of [
+    "CREATE TRIGGER fixture_fail BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+    "CREATE TRIGGER fixture_fail BEFORE DELETE ON user_activity WHEN OLD.user_id = 2 BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+  ]) {
+    f.db.exec(trigger);
+    assert.equal(f.write('room.cancel', '1', { room_id: '1' }, operation(80)).error.code, 'DATABASE_ERROR');
+    assert.equal(f.view().value.body.room.state, 'WAITING');
+    assert.equal(f.count('user_activity'), 2);
+    assert.equal(f.count('operations'), 2);
+    assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '1' }), 1800100n);
+    assert.equal(f.events.length, eventCount);
+    f.db.exec('DROP TRIGGER fixture_fail');
+  }
+  assert.equal(f.write('room.cancel', '1', { room_id: '1' }, operation(80)).ok, true);
+});
+
+test('expiry DB lỗi giữ hạn cũ; retry một giây không busy-loop, rồi nhả chỗ sau commit', (t) => {
+  const f = fixture(t);
+  f.create();
+  f.write('room.join', '2', { room_id: '1' });
+  const eventCount = f.events.length;
+  f.db.exec("CREATE TRIGGER fixture_fail BEFORE DELETE ON user_activity BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+  f.setTime({ utc_ms: 1801000, mono_ms: 1800100n });
+  assert.equal(f.timers.runDue(), 1);
+  assert.equal(f.timers.runDue(), 0);
+  assert.equal(f.view().value.body.room.state, 'WAITING');
+  assert.equal(f.view().value.body.waiting_remaining_ms, 0);
+  assert.equal(f.view().value.body.accepts_members, false);
+  assert.equal(f.write('room.join', '3', { room_id: '1' }).error.code, 'ROOM_WAIT_EXPIRED');
+  assert.equal(f.write('room.configure', '1', { room_id: '1', expected_config_version: 1, name: 'x', config })
+    .error.code, 'ROOM_WAIT_EXPIRED');
+  assert.equal(f.count('user_activity'), 2);
+  assert.equal(f.events.length, eventCount);
+  assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '1' }), 1800100n);
+  f.db.exec('DROP TRIGGER fixture_fail');
+  f.setTime({ utc_ms: 1801999, mono_ms: 1801099n });
+  assert.equal(f.timers.runDue(), 0);
+  f.setTime({ utc_ms: 1802000, mono_ms: 1801100n });
+  assert.equal(f.timers.runDue(), 1);
+  assert.equal(f.view().value.body.room.state, 'CANCELLED');
+  assert.equal(f.count('user_activity'), 0);
+  assert.equal(f.events.length, eventCount + 1);
+});
+
+test('callback WAITING cũ không hủy RUNNING hoặc xóa lịch thi mới; cancel bị từ chối', (t) => {
+  const f = fixture(t);
+  f.create();
+  const oldCallback = f.timers.entries.get('ROOM:1').onDue;
+  assert.equal(withTransaction(f.db, () => {
+    f.db.exec("UPDATE rooms SET state = 'RUNNING', started_at = 1000, deadline_at = 901000 WHERE id = 1");
+    return { ok: true, value: null };
+  }).ok, true);
+  f.timers.register({ kind: 'ROOM', id: '1' }, 900100n, () => {});
+  oldCallback();
+  assert.equal(f.view().value.body.room.state, 'RUNNING');
+  assert.equal(f.count('user_activity'), 1);
+  assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '1' }), 900100n);
+  assert.equal(f.write('room.cancel', '1', { room_id: '1' }).error.code, 'ROOM_NOT_WAITING');
+  // Chiều ngược lại: cancel commit trước thì UPDATE start có điều kiện phải thất bại.
+  const secondRoom = f.create('2').value.body.room_id;
+  assert.equal(f.write('room.cancel', '2', { room_id: secondRoom }).ok, true);
+  assert.deepEqual(withTransaction(f.db, () => ({ ok: true,
+    value: f.service.rooms.start(secondRoom, 1, 1000, 901000) })), { ok: true, value: false });
+  assert.equal(f.service.rooms.findById(secondRoom).state, 'CANCELLED');
+});
+
+test('startup còn hạn chỉ khôi phục thời gian còn lại, UTC nhảy trong instance không gia hạn', (t) => {
+  const f = fixture(t);
+  f.create();
+  f.timers.stop();
+  let current = { utc_ms: 1800000, mono_ms: 10n }; // Còn 1000ms theo UTC đã lưu.
+  const timers = new DeadlineTimers(f.db, () => {}, () => current);
+  t.after(() => timers.stop());
+  const restored = new RoomService(f.db, timers, { now: () => current,
+    connected: () => false, changed: () => {}, allowsNewWrite: () => true });
+  assert.equal(timers.getDeadline({ kind: 'ROOM', id: '1' }), 1010n);
+  assert.equal(restored.handle('room.get', '1', null, { room_id: '1' }).value.body.waiting_remaining_ms, 1000);
+  current = { utc_ms: 1000, mono_ms: 1010n };
+  assert.equal(timers.runDue(), 1);
+  assert.equal(f.count('user_activity'), 0);
+  assert.equal(restored.handle('room.get', '1', null, { room_id: '1' }).value.body.room.state, 'CANCELLED');
+});
+
+test('startup không phục vụ khi transaction expiry thất bại', (t) => {
+  const f = fixture(t);
+  f.create();
+  f.timers.stop();
+  f.db.exec("CREATE TRIGGER fixture_fail BEFORE DELETE ON user_activity BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+  const now = () => ({ utc_ms: 1801000, mono_ms: 99n });
+  const timers = new DeadlineTimers(f.db, () => {}, now);
+  t.after(() => timers.stop());
+  assert.throws(() => new RoomService(f.db, timers, { now, connected: () => false,
+    changed: () => assert.fail('không phát event khi startup lỗi'), allowsNewWrite: () => true }), /expiry/);
+  assert.equal(f.db.prepare('SELECT state FROM rooms').get().state, 'WAITING');
   assert.equal(f.count('user_activity'), 1);
 });
 
@@ -283,16 +470,22 @@ test('trùng op khác body/conflict, quyền receipt sau leave và giữa hai us
   assert.equal(f.read('operation.get', '1', { operation_id: 'invalid' }).error.code, 'INVALID_ARGUMENT');
 });
 
-test('phục hồi WAITING chỉ giữ thời gian còn lại, phòng quá hạn không nhận join', (t) => {
+test('startup hủy WAITING quá hạn, giữ roster và không phát event trước ready', (t) => {
   const f = fixture(t);
   f.create();
   f.timers.stop();
   const timers = new DeadlineTimers(f.db, () => {}, () => ({ utc_ms: 1801000, mono_ms: 99n }));
   const restored = new RoomService(f.db, timers, { now: () => ({ utc_ms: 1801000, mono_ms: 99n }),
-    connected: () => false, changed: () => {}, allowsNewWrite: () => true });
+    connected: () => false, changed: () => assert.fail('startup chưa có binding để phát event'), allowsNewWrite: () => true });
   t.after(() => timers.stop());
-  assert.equal(restored.handle('room.get', '1', null, { room_id: '1' }).value.body.waiting_remaining_ms, 0);
-  assert.equal(restored.handle('room.join', '2', operation(1), { room_id: '1' }).error.code, 'ROOM_WAIT_EXPIRED');
+  const view = restored.handle('room.get', '1', null, { room_id: '1' }).value.body;
+  assert.equal(view.room.state, 'CANCELLED');
+  assert.equal(view.room.cancel_reason, 'WAIT_TIMEOUT');
+  assert.equal(view.waiting_remaining_ms, null);
+  assert.equal(view.members.length, 1);
+  assert.equal(f.count('user_activity'), 0);
+  assert.equal(timers.size, 0);
+  assert.equal(restored.handle('room.join', '2', operation(1), { room_id: '1' }).error.code, 'ROOM_CANCELLED');
 });
 
 test('BEGIN/kiểm nguồn qua hạn thì không configure/join/leave; chấp nhận trước hạn được commit sau', (t) => {

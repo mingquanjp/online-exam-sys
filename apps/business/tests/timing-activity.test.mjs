@@ -524,3 +524,34 @@ test('callback throw không làm mất các timer khác; consumer nhận lỗi t
   assert.equal(timers.runDue(), 1);
   assert.equal(nextRan, true);
 });
+
+test('retry chỉ dời lần đánh thức, không đổi deadline; vẫn qua dispatcher và dọn khi stop', (t) => {
+  const f = fixture(t);
+  const clock = fakeClock();
+  const timers = new DeadlineTimers(f.db, () => {}, () => clock.now());
+  t.after(() => timers.stop());
+  let count = 0;
+  timers.register(ROOM, 10n, () => {
+    count++;
+    timers.retry(ROOM, 1010n, () => { count++; });
+  });
+  clock.mono = 10n;
+  assert.equal(timers.runDue(), 1);
+  assert.equal(count, 1);
+  assert.equal(timers.getDeadline(ROOM), 10n);
+  assert.equal(timers.runDue(), 0, 'không chạy lại ngay trong cùng thời điểm');
+  assert.equal(withTransaction(f.db, () => {
+    assert.throws(() => timers.retry(ROOM, 1010n, () => {}), /transaction/);
+    assert.equal(admitBeforeDeadline(f.db, timers.getDeadline(ROOM), () => clock.now()), null);
+    return { ok: true, value: null };
+  }).ok, true);
+  clock.mono = 1009n;
+  assert.equal(timers.runDue(), 0);
+  clock.mono = 1010n;
+  assert.equal(timers.runDue(), 1);
+  assert.equal(count, 2);
+  timers.cancel(ROOM);
+  assert.throws(() => timers.retry(ROOM, 2010n, () => {}), /active deadline/);
+  timers.stop();
+  assert.throws(() => timers.retry(ROOM, 2010n, () => {}), /active deadline/);
+});
