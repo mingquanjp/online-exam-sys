@@ -13,6 +13,7 @@ import { AuthService } from '../auth/auth-service.js';
 import { readAdmissionCapacity, rejectsNewOperation } from '../domain/admission.js';
 import { OperationsRepository } from '../storage/operations-repository.js';
 import { questionBankRequests } from './question-bank-requests.js';
+import { operationLookup } from './operation-lookup.js';
 
 /**
  * @brief Chạy Node child của launcher: init → DB ready → FIFO → drain/close.
@@ -166,9 +167,16 @@ export function serveBusiness(configPath: string): void {
           }
           return !rejectsNewOperation(type, capacity, operations.count());
         };
+        const bankRequests = questionBankRequests(db, allowsNewWork);
+        const lookupOperation = operationLookup(db, operations);
         auth = new AuthService(dispatcher, {
           admitRegistration: () => allowsNewWork('auth.register'),
-          handleBusiness: questionBankRequests(db, allowsNewWork),
+          handleBusiness: (request, user) => {
+            if (request.type === 'operation.get') {
+              return lookupOperation(user, request.body);
+            }
+            return bankRequests(request, user);
+          },
         });
         // DB đồng bộ có thể làm callback timeout trễ: xét lại trước khi phát ready.
         if (performance.now() >= startupDeadline) {
