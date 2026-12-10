@@ -19,12 +19,13 @@ export function bindDesktopIpc(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, b
       return bridge.status;
     },
     [CHANNELS.register]: (input) => bridge.request('auth.register', input),
+    [CHANNELS.currentState]: () => bridge.request('state.get', {}),
     [CHANNELS.login]: (input) => bridge.request('auth.login', input),
     [CHANNELS.logout]: () => bridge.request('auth.logout', {}),
     [CHANNELS.saveAnswer]: (input) => bridge.request('answer.save', input),
     [CHANNELS.pending]: () => bridge.getPendingOperations(),
   };
-  const noArguments: readonly string[] = [CHANNELS.connect, CHANNELS.status, CHANNELS.logout, CHANNELS.pending];
+  const noArguments: readonly string[] = [CHANNELS.connect, CHANNELS.status, CHANNELS.currentState, CHANNELS.logout, CHANNELS.pending];
   for (const [channel, handle] of Object.entries(routes)) {
     ipc.handle(channel, (event: IpcMainInvokeEvent, input: unknown) => {
       try {

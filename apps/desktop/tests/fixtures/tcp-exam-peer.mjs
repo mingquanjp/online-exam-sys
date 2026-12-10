@@ -35,6 +35,8 @@ export async function createExamPeer({ holdAnswers = false } = {}) {
         } else if (r.type === 'auth.logout') {
           body = { logged_out: true };
           effect = 'APPLIED';
+        } else if (r.type === 'state.get') {
+          body = { user, activity: { kind: 'NONE', room_id: null, attempt_id: null }, server_time_ms: 10 };
         } else {
           body = { nonce: r.body.nonce, server_time_ms: 10 };
         }

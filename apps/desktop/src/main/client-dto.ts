@@ -1,9 +1,9 @@
-import { exactKeys, text, id, hexId, integer, enumeration, boolean, invalid } from '../../../business/src/validation/schema.js';
+import { exactKeys, text, id, nullableId, hexId, integer, enumeration, boolean, invalid } from '../../../business/src/validation/schema.js';
 import { localBody } from '../../../business/src/validation/envelope.js';
 import type { User, ClientStatus, Reply } from '../shared/desktop-api.js';
 
 export const COMMANDS = ['local.connect', 'local.status', 'local.shutdown',
-  'auth.register', 'auth.login', 'auth.logout', 'answer.save'] as const;
+  'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save'] as const;
 export type Command = (typeof COMMANDS)[number];
 export const TRANSPORTS = ['DISCONNECTED', 'CONNECTING', 'HANDSHAKING', 'CONNECTED', 'RECONNECTING'] as const;
 export const AUTH_STATES = ['UNAUTHENTICATED', 'PENDING', 'AUTHENTICATED', 'REAUTH_REQUIRED'] as const;
@@ -13,7 +13,7 @@ export function commandBody(type: Command, value: unknown): Record<string, unkno
   if (type.startsWith('local.')) {
     return localBody(type, value);
   }
-  if (type === 'auth.logout') {
+  if (type === 'auth.logout' || type === 'state.get') {
     return exactKeys(value, []);
   }
   if (type === 'answer.save') {
@@ -105,6 +105,21 @@ export function publicReply(row: Record<string, unknown>): Reply {
           saved_at: integer(data.saved_at, 0, Number.MAX_SAFE_INTEGER, 'saved_at') };
         break;
       }
+      case 'state.get': {
+        const data = exactKeys(row.body, ['user', 'activity', 'server_time_ms']);
+        const activity = exactKeys(data.activity, ['kind', 'room_id', 'attempt_id']);
+        const kind = enumeration(activity.kind, ['NONE', 'ROOM', 'PRACTICE'], 'kind');
+        const roomId = nullableId(activity.room_id, 'room_id');
+        const attemptId = nullableId(activity.attempt_id, 'attempt_id');
+        if ((kind === 'NONE' && (roomId !== null || attemptId !== null)) ||
+            (kind === 'ROOM' && roomId === null) ||
+            (kind === 'PRACTICE' && (roomId !== null || attemptId === null))) {
+          invalid('activity');
+        }
+        body = { user: publicUser(data.user), activity: { kind, room_id: roomId, attempt_id: attemptId },
+          server_time_ms: integer(data.server_time_ms, 0, Number.MAX_SAFE_INTEGER, 'server_time_ms') };
+        break;
+      }
       default:
         invalid('type');
     }
@@ -140,7 +155,8 @@ export function publicReply(row: Record<string, unknown>): Reply {
   const replayed = boolean(row.replayed, 'replayed');
   if ((!row.ok && effect === 'APPLIED') || (replayed && row.type !== 'answer.save') ||
       (typeof row.type === 'string' && row.type.startsWith('local.') && row.ok && effect !== 'NONE') ||
-      (row.ok && !type.startsWith('local.') && effect !== 'APPLIED')) {
+      (row.ok && type === 'state.get' && effect !== 'NONE') ||
+      (row.ok && !type.startsWith('local.') && type !== 'state.get' && effect !== 'APPLIED')) {
     invalid('effect');
   }
   let operation: string | null = null;

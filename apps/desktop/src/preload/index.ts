@@ -15,6 +15,7 @@ const desktopAPI: DesktopAPI = Object.freeze({
   stage: 'bridge',
   connect: () => ipcRenderer.invoke(CHANNELS.connect),
   getStatus: () => ipcRenderer.invoke(CHANNELS.status),
+  getCurrentState: () => ipcRenderer.invoke(CHANNELS.currentState),
   register: (input: Parameters<DesktopAPI['register']>[0]) => ipcRenderer.invoke(CHANNELS.register, input),
   login: (input: Parameters<DesktopAPI['login']>[0]) => ipcRenderer.invoke(CHANNELS.login, input),
   logout: () => ipcRenderer.invoke(CHANNELS.logout),

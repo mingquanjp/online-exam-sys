@@ -168,8 +168,9 @@ npm run build:desktop
 npm run start:desktop
 ```
 
-`start:desktop` mở build đã tạo. Shell hiển thị trạng thái kết nối; màn hình auth/
-phòng/thi được tích hợp ở ticket sau. Để phát triển có HMR:
+`start:desktop` mở build đã tạo. Màn tài khoản đã nối đăng ký/đăng nhập/đăng xuất
+và đọc hoạt động hiện tại từ server; màn phòng/thi tiếp tục ở ticket sau.
+Để phát triển có HMR:
 
 ```sh
 npm run dev
@@ -207,12 +208,19 @@ tạm và preload sản phẩm. Cần runtime Electron đã cài và desktop ses
 npm run test:desktop
 npm run test:validation --workspace @exam/desktop
 npm run test:desktop:electron
+npm run test:auth-ui --workspace @exam/desktop
 ```
 
 `test:desktop` gồm binary C + TCP loopback với peer fixture. `test:desktop:electron`
 kiểm preload/invoke/source/reload trong hai lượt: child fixture và binary C thật
 với một TCP loopback. Peer vẫn là fixture, không chứng minh auth server/DB thật.
 Packaging/bộ cài, LAN hai máy và tải 50 người chưa nghiệm thu.
+
+`test:auth-ui` cần build native/business trước. Test dùng Electron ẩn, profile/DB
+tạm và seed F qua CLI thật; kiểm form, lỗi, state/reload, logout ACK/UNKNOWN và
+đổi tài khoản. Lượt `real` nối C client/server + Node/SQLite loopback; lượt fixture
+kiểm loading, gửi lặp và lỗi đọc state. Không chạy seed/migration vào DB operator.
+Chi tiết phạm vi ở [màn tài khoản](../../apps/desktop/src/main/README.md#màn-tài-khoản--scrum-21).
 
 ## 6. Business TypeScript trên máy chủ
 

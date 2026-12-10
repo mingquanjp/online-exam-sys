@@ -14,6 +14,14 @@ export interface ClientStatus {
   bridge: 'STARTING' | 'READY' | 'CLOSED';
 }
 
+export interface CurrentState {
+  user: User;
+  activity: { kind: 'NONE' | 'ROOM' | 'PRACTICE'; room_id: string | null; attempt_id: string | null };
+  server_time_ms: number;
+}
+
+export type StateReply = Omit<Reply, 'body'> & { body: CurrentState | null };
+
 export interface PendingOperation {
   request_id: string;
   operation_id: string | null;
@@ -47,6 +55,7 @@ export interface DesktopAPI {
   readonly stage: 'bridge';
   connect(): Promise<Reply>;
   getStatus(): Promise<ClientStatus>;
+  getCurrentState(): Promise<StateReply>;
   register(input: { username: string; display_name: string; password: string }): Promise<Reply>;
   login(input: { username: string; password: string }): Promise<Reply>;
   logout(): Promise<Reply>;
@@ -59,7 +68,7 @@ export interface DesktopAPI {
 
 // Tên channel cố định; không cung cấp invoke/send tổng quát cho renderer.
 export const CHANNELS = {
-  connect: 'exam:connect', status: 'exam:status', register: 'exam:register', login: 'exam:login',
+  connect: 'exam:connect', status: 'exam:status', currentState: 'exam:current-state', register: 'exam:register', login: 'exam:login',
   logout: 'exam:logout', saveAnswer: 'exam:save-answer', pending: 'exam:pending',
   pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
   domainChanged: 'exam:domain-changed',
