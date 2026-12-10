@@ -23,6 +23,8 @@ export function bindDesktopIpc(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, b
     [CHANNELS.login]: (input) => bridge.request('auth.login', input),
     [CHANNELS.logout]: () => bridge.request('auth.logout', {}),
     [CHANNELS.saveAnswer]: (input) => bridge.request('answer.save', input),
+    [CHANNELS.getAttempt]: (input) => bridge.request('attempt.get', input),
+    [CHANNELS.listAttemptItems]: (input) => bridge.request('attempt.items', input),
     [CHANNELS.pending]: () => bridge.getPendingOperations(),
   };
   const noArguments: readonly string[] = [CHANNELS.connect, CHANNELS.status, CHANNELS.currentState, CHANNELS.logout, CHANNELS.pending];

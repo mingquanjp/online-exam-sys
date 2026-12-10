@@ -282,6 +282,13 @@ test('tích hợp binary C thật: hello/auth đã lọc token/save int64/logout
   t.after(() => bridge.shutdown());
   await login(bridge);
   assert.equal(bridge.status.server_instance_id, 'b'.repeat(32));
+  const requestAttempt = { attempt_id: answer.attempt_id };
+  const view = await bridge.request('attempt.get', requestAttempt);
+  assert.equal(view.effect, 'NONE');
+  assert.deepEqual(view.body?.attempt, { ...requestAttempt, room_id: '1', total_count: 1, remaining_ms: 50000, writable: true });
+  const page = await bridge.request('attempt.items', { ...requestAttempt, after_position: 0 });
+  assert.equal(page.body?.items[0].prompt, 'Câu hỏi thử');
+  assert.equal(page.body?.next_after_position, null);
   const saved = await bridge.request('answer.save', answer);
   assert.equal(saved.body.revision, 1);
   assert.equal(saved.body.attempt_id, answer.attempt_id);

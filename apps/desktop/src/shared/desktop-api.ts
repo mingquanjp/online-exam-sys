@@ -51,6 +51,26 @@ export interface SaveAnswer {
   expected_revision: number;
 }
 
+export type Choice = SaveAnswer['selected_option'];
+export type SavedAnswer = Pick<SaveAnswer, 'position' | 'selected_option'> & { revision: number; saved_at: number };
+export interface AttemptView {
+  attempt: { attempt_id: string; room_id: string | null; total_count: number; remaining_ms: number; writable: boolean };
+  answers: SavedAnswer[];
+}
+export interface AttemptItem {
+  position: number;
+  topic_name: string;
+  difficulty: 'EASY' | 'MEDIUM' | 'HARD';
+  prompt: string;
+  options: Record<Choice, string>;
+}
+export interface AttemptPage {
+  attempt_id: string;
+  items: AttemptItem[];
+  has_more: boolean;
+  next_after_position: number | null;
+}
+
 export interface DesktopAPI {
   readonly stage: 'bridge';
   connect(): Promise<Reply>;
@@ -59,7 +79,9 @@ export interface DesktopAPI {
   register(input: { username: string; display_name: string; password: string }): Promise<Reply>;
   login(input: { username: string; password: string }): Promise<Reply>;
   logout(): Promise<Reply>;
-  saveAnswer(input: SaveAnswer): Promise<Reply>;
+  getAttempt(input: { attempt_id: string }): Promise<Omit<Reply, 'body'> & { body: AttemptView | null }>;
+  listAttemptItems(input: { attempt_id: string; after_position: number; limit?: number }): Promise<Omit<Reply, 'body'> & { body: AttemptPage | null }>;
+  saveAnswer(input: SaveAnswer): Promise<Omit<Reply, 'body'> & { body: (SavedAnswer & { attempt_id: string }) | null }>;
   getPendingOperations(): Promise<{ items: PendingOperation[] }>;
   onPendingChanged(callback: () => void): () => void;
   onStatusChanged(callback: () => void): () => void;
@@ -70,6 +92,7 @@ export interface DesktopAPI {
 export const CHANNELS = {
   connect: 'exam:connect', status: 'exam:status', currentState: 'exam:current-state', register: 'exam:register', login: 'exam:login',
   logout: 'exam:logout', saveAnswer: 'exam:save-answer', pending: 'exam:pending',
+  getAttempt: 'exam:attempt', listAttemptItems: 'exam:attempt-items',
   pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
   domainChanged: 'exam:domain-changed',
 } as const;

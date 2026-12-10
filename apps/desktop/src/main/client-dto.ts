@@ -3,7 +3,7 @@ import { localBody } from '../../../business/src/validation/envelope.js';
 import type { User, ClientStatus, Reply } from '../shared/desktop-api.js';
 
 export const COMMANDS = ['local.connect', 'local.status', 'local.shutdown',
-  'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save'] as const;
+  'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save', 'attempt.get', 'attempt.items'] as const;
 export type Command = (typeof COMMANDS)[number];
 export const TRANSPORTS = ['DISCONNECTED', 'CONNECTING', 'HANDSHAKING', 'CONNECTED', 'RECONNECTING'] as const;
 export const AUTH_STATES = ['UNAUTHENTICATED', 'PENDING', 'AUTHENTICATED', 'REAUTH_REQUIRED'] as const;
@@ -22,6 +22,19 @@ export function commandBody(type: Command, value: unknown): Record<string, unkno
       selected_option: enumeration(row.selected_option, ['A', 'B', 'C', 'D'], 'selected_option'),
       expected_revision: integer(row.expected_revision, 0, 2147483647, 'expected_revision') };
   }
+  if (type === 'attempt.get') {
+    const row = exactKeys(value, ['attempt_id']);
+    return { attempt_id: id(row.attempt_id, 'attempt_id') };
+  }
+  if (type === 'attempt.items') {
+    const row = exactKeys(value, ['attempt_id', 'after_position'], ['limit']);
+    const body: Record<string, unknown> = { attempt_id: id(row.attempt_id, 'attempt_id'),
+      after_position: integer(row.after_position, 0, 100, 'after_position') };
+    if (Object.hasOwn(row, 'limit')) {
+      body.limit = integer(row.limit, 1, 5, 'limit');
+    }
+    return body;
+  }
   const fields = ['username', 'password'];
   if (type === 'auth.register') {
     fields.push('display_name');
@@ -36,6 +49,14 @@ export function commandBody(type: Command, value: unknown): Record<string, unkno
     body.display_name = text(row.display_name, 'display_name', 1, 100, { trim: true });
   }
   return body;
+}
+
+/** @brief Giữ revision và lựa chọn đã commit từ snapshot hoặc ACK. */
+function savedAnswer(row: Record<string, unknown>) {
+  return { position: integer(row.position, 1, 100, 'position'),
+    selected_option: enumeration(row.selected_option, ['A', 'B', 'C', 'D'] as const, 'selected_option'),
+    revision: integer(row.revision, 1, 2147483647, 'revision'),
+    saved_at: integer(row.saved_at, 0, Number.MAX_SAFE_INTEGER, 'saved_at') };
 }
 
 /** @brief Chỉ xuất bốn trường User; từ chối token/hash/khóa lạ. */
@@ -99,10 +120,50 @@ export function publicReply(row: Record<string, unknown>): Reply {
       }
       case 'answer.save': {
         const data = exactKeys(row.body, ['attempt_id', 'position', 'selected_option', 'revision', 'saved_at']);
-        body = { attempt_id: id(data.attempt_id, 'attempt_id'), position: integer(data.position, 1, 100, 'position'),
-          selected_option: enumeration(data.selected_option, ['A', 'B', 'C', 'D'], 'selected_option'),
-          revision: integer(data.revision, 1, 2147483647, 'revision'),
-          saved_at: integer(data.saved_at, 0, Number.MAX_SAFE_INTEGER, 'saved_at') };
+        body = { attempt_id: id(data.attempt_id, 'attempt_id'), ...savedAnswer(data) };
+        break;
+      }
+      case 'attempt.get': {
+        const data = exactKeys(row.body, ['attempt', 'answers']);
+        const meta = exactKeys(data.attempt, ['attempt_id', 'room_id', 'total_count', 'writable', 'remaining_ms',
+          'kind', 'state', 'started_at', 'deadline_at', 'finalized_at', 'finalize_reason', 'config',
+          'result_available', 'server_time_ms']);
+        const total = integer(meta.total_count, 1, 100, 'total_count');
+        if (!Array.isArray(data.answers) || data.answers.length > total) {
+          invalid('answers');
+        }
+        const answers = data.answers.map((item) =>
+          savedAnswer(exactKeys(item, ['position', 'selected_option', 'revision', 'saved_at'])));
+        if (answers.some((answer, index) => answer.position > total || (index > 0 && answer.position <= answers[index - 1].position))) {
+          invalid('answers');
+        }
+        body = { attempt: { attempt_id: id(meta.attempt_id, 'attempt_id'), room_id: nullableId(meta.room_id, 'room_id'),
+          total_count: total, writable: boolean(meta.writable, 'writable'),
+          remaining_ms: integer(meta.remaining_ms, 0, Number.MAX_SAFE_INTEGER, 'remaining_ms') }, answers };
+        break;
+      }
+      case 'attempt.items': {
+        const data = exactKeys(row.body, ['attempt_id', 'items', 'has_more', 'next_after_position']);
+        if (!Array.isArray(data.items) || data.items.length > 5) {
+          invalid('items');
+        }
+        const items = data.items.map((value) => {
+          const item = exactKeys(value, ['position', 'topic_name', 'difficulty', 'prompt', 'options']);
+          const options = exactKeys(item.options, ['A', 'B', 'C', 'D']);
+          const rules = { allowLineTab: true };
+          return { position: integer(item.position, 1, 100, 'position'), topic_name: text(item.topic_name, 'topic_name', 1, 100),
+            difficulty: enumeration(item.difficulty, ['EASY', 'MEDIUM', 'HARD'] as const, 'difficulty'),
+            prompt: text(item.prompt, 'prompt', 1, 4096, rules),
+            options: { A: text(options.A, 'A', 1, 1024, rules), B: text(options.B, 'B', 1, 1024, rules),
+              C: text(options.C, 'C', 1, 1024, rules), D: text(options.D, 'D', 1, 1024, rules) } };
+        });
+        const has_more = boolean(data.has_more, 'has_more');
+        const cursor = data.next_after_position;
+        if (items.some((item, index) => index > 0 && item.position <= items[index - 1].position) ||
+            (has_more && (items.length === 0 || cursor !== items.at(-1)?.position)) || (!has_more && cursor !== null)) {
+          invalid('next_after_position');
+        }
+        body = { attempt_id: id(data.attempt_id, 'attempt_id'), items, has_more, next_after_position: cursor };
         break;
       }
       case 'state.get': {
@@ -137,7 +198,7 @@ export function publicReply(row: Record<string, unknown>): Reply {
     const safeDetails: Record<string, unknown> = {};
     if (Object.hasOwn(details, 'field')) {
       safeDetails.field = enumeration(details.field, ['username', 'password', 'display_name', 'body', 'type',
-        'attempt_id', 'position', 'selected_option', 'expected_revision', 'host', 'port'], 'field');
+        'attempt_id', 'position', 'selected_option', 'expected_revision', 'after_position', 'limit', 'host', 'port'], 'field');
     }
     for (const field of ['position', 'current_revision']) {
       if (Object.hasOwn(details, field)) {
@@ -153,10 +214,9 @@ export function publicReply(row: Record<string, unknown>): Reply {
   }
   const effect = enumeration(row.effect, ['NONE', 'APPLIED', 'UNKNOWN'], 'effect');
   const replayed = boolean(row.replayed, 'replayed');
+  const read = type.startsWith('local.') || type === 'state.get' || type === 'attempt.get' || type === 'attempt.items';
   if ((!row.ok && effect === 'APPLIED') || (replayed && row.type !== 'answer.save') ||
-      (typeof row.type === 'string' && row.type.startsWith('local.') && row.ok && effect !== 'NONE') ||
-      (row.ok && type === 'state.get' && effect !== 'NONE') ||
-      (row.ok && !type.startsWith('local.') && type !== 'state.get' && effect !== 'APPLIED')) {
+      (row.ok && read && effect !== 'NONE') || (row.ok && !read && effect !== 'APPLIED')) {
     invalid('effect');
   }
   let operation: string | null = null;

@@ -37,6 +37,15 @@ export async function createExamPeer({ holdAnswers = false } = {}) {
           effect = 'APPLIED';
         } else if (r.type === 'state.get') {
           body = { user, activity: { kind: 'NONE', room_id: null, attempt_id: null }, server_time_ms: 10 };
+        } else if (r.type === 'attempt.get') {
+          body = { attempt: { attempt_id: r.body.attempt_id, room_id: '1', total_count: 1, writable: true,
+            remaining_ms: 50000, kind: 'EXAM', state: 'OPEN', started_at: 10, deadline_at: 60010,
+            finalized_at: null, finalize_reason: null, config: {}, result_available: false, server_time_ms: 10010 },
+          answers: [] };
+        } else if (r.type === 'attempt.items') {
+          body = { attempt_id: r.body.attempt_id, items: [{ position: 1, topic_name: 'TCP', difficulty: 'EASY',
+            prompt: 'Câu hỏi thử', options: { A: 'a', B: 'b', C: 'c', D: 'd' } }],
+          has_more: false, next_after_position: null };
         } else {
           body = { nonce: r.body.nonce, server_time_ms: 10 };
         }

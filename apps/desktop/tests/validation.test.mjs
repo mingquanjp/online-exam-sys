@@ -3,12 +3,26 @@ import assert from 'node:assert/strict';
 import { assertIpcSource, validateIpcCall } from '../.test-output/apps/desktop/src/main/ipc-validation.js';
 import { decodeObject } from '../.test-output/apps/business/src/validation/strict-json.js';
 import { readFileSync } from 'node:fs';
+import { commandBody, publicReply } from '../.test-output/apps/desktop/src/main/client-dto.js';
 
 const url = 'http://127.0.0.1:5173/';
 const frame = { url };
 const contents = { mainFrame: frame };
 const event = { sender: contents, senderFrame: frame };
 const request = (type = 'local.status', body = {}) => ({ v: 1, kind: 'request', request_id: 'a'.repeat(32), type, operation_id: null, body });
+
+test('IPC bài thi kiểm cursor và chỉ nhận snapshot công khai', () => {
+  const input = { attempt_id: '7', after_position: 0 };
+  assert.deepEqual(commandBody('attempt.items', input), input);
+  assert.throws(() => commandBody('attempt.items', { ...input, limit: 6 }));
+  const item = { position: 1, topic_name: 'TCP', difficulty: 'EASY', prompt: 'Câu hỏi',
+    options: { A: 'a', B: 'b', C: 'c', D: 'd' } };
+  const body = { attempt_id: '7', items: [item], has_more: true, next_after_position: 1 };
+  const reply = { ...request('attempt.items'), ok: true, effect: 'NONE', replayed: false, body, error: null };
+  assert.deepEqual(publicReply(reply).body, body);
+  assert.throws(() => publicReply({ ...reply, body: { ...body, next_after_position: 2 } }));
+  assert.throws(() => publicReply({ ...reply, body: { ...body, items: [{ ...item, correct_option: 'A' }] } }));
+});
 
 test('main dùng cùng bộ wire vectors, không copy validator', () => {
   const vectors = JSON.parse(readFileSync(new URL('../../../tests/fixtures/validation/wire-vectors.json', import.meta.url)));
