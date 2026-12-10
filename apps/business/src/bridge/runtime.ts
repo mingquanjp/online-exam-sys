@@ -7,11 +7,12 @@ import { loadServerConfig } from '../config/config.js';
 import { openDatabase } from '../storage/database.js';
 import { BpInput } from './bp-input.js';
 import { BpOutputQueue, encodeBpOutput } from './bp-output.js';
-import { BusinessDispatcher } from './dispatcher.js';
+import { BusinessDispatcher, requestError } from './dispatcher.js';
 import { LogQueue } from './log.js';
 import { AuthService } from '../auth/auth-service.js';
 import { readAdmissionCapacity, rejectsNewOperation } from '../domain/admission.js';
 import { OperationsRepository } from '../storage/operations-repository.js';
+import { RoomService, ROOM_READ_TYPES, ROOM_WRITE_TYPES } from '../domain/room-service.js';
 import { questionBankRequests } from './question-bank-requests.js';
 
 /**
@@ -26,6 +27,7 @@ export function serveBusiness(configPath: string): void {
   let input: BpInput | undefined;
   let dispatcher: BusinessDispatcher | undefined;
   let auth: AuthService | undefined;
+  let rooms: RoomService | undefined;
   let output: BpOutputQueue | undefined;
   let log: LogQueue | undefined;
   let startupTimer: NodeJS.Timeout | undefined;
@@ -150,11 +152,12 @@ export function serveBusiness(configPath: string): void {
           },
         });
         /**
-         * @brief Dùng chung mẫu filesystem C08 cho đăng ký và thao tác mới trong ngân hàng.
+         * @brief Dùng chung mẫu filesystem C08 cho auth, phòng và ngân hàng, ngoài transaction.
          * @param type Lệnh đã validate ở tầng nghiệp vụ.
+         * @param alreadyInRoom Thành viên đang join lại đúng phòng, được giữ ngoại lệ C08.
          * @return true nếu C08 cho phép thao tác mới.
          */
-        const allowsNewWork = (type: string): boolean => {
+        function allowsNewWrite(type: string, alreadyInRoom = false): boolean {
           // Policy C08 dùng mẫu filesystem tối đa một lần/giây, không đọc file trong transaction.
           if (performance.now() - sampledAt >= 1000) {
             sampledAt = performance.now();
@@ -164,11 +167,45 @@ export function serveBusiness(configPath: string): void {
               capacity = null;
             }
           }
-          return !rejectsNewOperation(type, capacity, operations.count());
-        };
+          return !rejectsNewOperation(type, capacity, operations.count(), { alreadyInRoom });
+        }
+        const bankRequests = questionBankRequests(db, allowsNewWrite,
+          (user, type, resourceId) => rooms!.canReadReceipt(user.user_id, type, resourceId));
         auth = new AuthService(dispatcher, {
-          admitRegistration: () => allowsNewWork('auth.register'),
-          handleBusiness: questionBankRequests(db, allowsNewWork),
+          admitRegistration: () => allowsNewWrite('auth.register'),
+          presenceChanged: (userId) => rooms!.presenceChanged(userId),
+          handleBusiness: (request, user) => {
+            const type = request.type;
+            const read = ROOM_READ_TYPES.includes(type as (typeof ROOM_READ_TYPES)[number]);
+            const write = ROOM_WRITE_TYPES.includes(type as (typeof ROOM_WRITE_TYPES)[number]);
+            if (!read && !write) {
+              return bankRequests(request, user);
+            }
+            const result = rooms!.handle(type, user.user_id, request.operation_id, request.body);
+            if (result.ok) {
+              let effect: 'APPLIED' | 'NONE' = 'NONE';
+              if (write) {
+                effect = 'APPLIED';
+              }
+              return { ok: true, effect, replayed: result.value.replayed, body: result.value.body, error: null };
+            }
+            const reply = requestError(result.error.code);
+            reply.effect = result.error.effect;
+            reply.error!.details = result.error.details ?? {};
+            reply.error!.retry_after_ms = result.error.retry_after_ms ?? null;
+            return reply;
+          },
+        });
+        rooms = new RoomService(db, dispatcher.timers, { allowsNewWrite,
+          connected: (userId) => auth!.sessions.currentContext(userId) !== null,
+          changed: (roomId, members, reason) => {
+            for (const userId of members) {
+              const context = auth!.sessions.currentContext(userId);
+              if (context !== null) {
+                dispatcher!.sendEvent(context, 'room.changed', { room_id: roomId, reason });
+              }
+            }
+          },
         });
         // DB đồng bộ có thể làm callback timeout trễ: xét lại trước khi phát ready.
         if (performance.now() >= startupDeadline) {

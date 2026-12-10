@@ -26,9 +26,10 @@ const countsByDifficulty = `
 export class CatalogRepository {
   private readonly listPage;
   private readonly countAll;
+  private readonly countTopic;
 
   /**
-   * @brief Chuẩn bị hai câu đọc cho trang catalog và tổng câu khả dụng toàn kho.
+   * @brief Chuẩn bị trang catalog và số đếm khả dụng toàn kho/theo chủ đề.
    * @param db Kết nối SQLite đã migrate, do dispatcher quản lý.
    */
   constructor(db: DbReadContext) {
@@ -42,6 +43,21 @@ export class CatalogRepository {
     this.countAll = db.prepare(`SELECT ${countsByDifficulty}
       FROM questions AS q JOIN topics AS t ON t.id = q.topic_id
       WHERE q.active = 1 AND t.active = 1`);
+    this.countTopic = db.prepare(`SELECT ${countsByDifficulty}
+      FROM questions AS q JOIN topics AS t ON t.id = q.topic_id
+      WHERE q.active = 1 AND t.active = 1 AND q.topic_id = ?`);
+  }
+
+  /**
+   * @brief Đếm đúng nguồn câu active của cấu hình, không phụ thuộc trang catalog.
+   * @param topicId null chọn toàn kho; ID cụ thể chỉ tính chủ đề đó.
+   * @returns Số câu từng độ khó; chủ đề thiếu/ngừng dùng có số đếm bằng 0.
+   */
+  available(topicId: DbId | null): QuestionCounts {
+    if (topicId === null) {
+      return { ...this.countAll.get() } as unknown as QuestionCounts;
+    }
+    return { ...this.countTopic.get(bindId(topicId)) } as unknown as QuestionCounts;
   }
 
   /**

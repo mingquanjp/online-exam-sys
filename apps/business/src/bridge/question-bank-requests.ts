@@ -3,6 +3,7 @@ import { clockNow } from '../domain/clock.js';
 import { QuestionBank } from '../domain/question-bank.js';
 import { CatalogRepository } from '../storage/catalog-repository.js';
 import type { TransactionError } from '../storage/database.js';
+import type { OperationReceipt } from '../storage/operations-repository.js';
 import type { DbReadContext } from '../storage/storage-types.js';
 import type { RequestDto } from '../validation/envelope.js';
 import { exactKeys, nullableId, optionalInteger } from '../validation/schema.js';
@@ -25,12 +26,14 @@ function errorReply(error: TransactionError): RequestReply {
  * @brief Nối catalogue và lệnh admin vào cùng kết nối, sau bước Auth đã xác thực phiên.
  * @param db SQLite do dispatcher quản lý.
  * @param allowsNewWrite Policy C08 của runtime, domain gọi sau khi tra replay.
+ * @param canReadOtherReceipt Kiểm quyền tài nguyên gốc khi ID thao tác đã dùng ở domain khác.
  * @return Handler đồng bộ trả reply hoặc undefined với lệnh ngoài ngân hàng.
  */
-export function questionBankRequests(db: DbReadContext, allowsNewWrite: (type: string) => boolean) {
+export function questionBankRequests(db: DbReadContext, allowsNewWrite: (type: string) => boolean,
+  canReadOtherReceipt: (user: Pick<Extract<Authority, { ok: true }>['user'], 'user_id' | 'role'>, type: OperationReceipt['type'],
+    resourceId: string) => boolean) {
   const catalog = new CatalogRepository(db);
-  // Runtime chưa có handler ghi tài nguyên ngoài ngân hàng để cấp quyền replay ở đây.
-  const bank = new QuestionBank(db, allowsNewWrite, () => false);
+  const bank = new QuestionBank(db, allowsNewWrite, canReadOtherReceipt);
 
   /**
    * @brief Kiểm body theo lệnh và chuyển DTO đã lọc về dispatcher.
