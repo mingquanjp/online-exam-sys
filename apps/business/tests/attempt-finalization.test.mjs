@@ -60,12 +60,13 @@ test('chấm từ snapshot, 1/16 làm tròn 0.63 và nộp lại giữ nguyên k
   assert.equal(submit.submit('1', op(1), body).error.code, 'OPERATION_CONFLICT');
   db.exec("UPDATE questions SET correct_option = 'A', active = 0");
   const ack = { attempt_id: '1', state: 'FINALIZED', finalized_at: 1000, finalize_reason: 'EARLY_SUBMIT' };
-  assert.deepEqual(submit.submit('1', op(2), body), { ok: true, value: { body: ack, replayed: false } });
+  assert.deepEqual(submit.submit('1', op(2), body),
+    { ok: true, value: { body: ack, replayed: false, finalizedActivity: { kind: 'ROOM', id: '1' } } });
   assert.deepEqual(withTransaction(db, () => finalizer.finalizeAttempt('1', 'DEADLINE', 2000)).value,
     { ...ack, score: { correct_count: 1, total_count: 16, score_text: '0.63' } });
   setClock({ utc_ms: 61000, mono_ms: 60100n });
-  assert.deepEqual(submit.submit('1', op(2), body).value, { body: ack, replayed: true });
-  assert.deepEqual(submit.submit('1', op(3), body).value, { body: ack, replayed: false });
+  assert.deepEqual(submit.submit('1', op(2), body).value, { body: ack, replayed: true, finalizedActivity: null });
+  assert.deepEqual(submit.submit('1', op(3), body).value, { body: ack, replayed: false, finalizedActivity: null });
   assert.deepEqual(JSON.parse(db.prepare('SELECT receipt FROM operations WHERE operation_id = ?').get(op(3)).receipt), ack);
   assert.equal(db.prepare('SELECT count(*) AS n FROM user_activity WHERE room_id = 1').get().n, 2);
   assert.equal(submit.submit('2', op(4), { attempt_id: '2' }).error.code, 'FINALIZATION_PENDING');
@@ -106,7 +107,7 @@ test('receipt lỗi thì rollback kết quả và reservation của bài luyện
   assert.equal(db.prepare('SELECT practice_attempt_id FROM user_activity WHERE user_id = 3').get().practice_attempt_id, 3);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n, 0);
   db.exec('DROP TRIGGER fixture_fail_receipt');
-  assert.equal(submit.submit('3', op(1), { attempt_id: '3' }).ok, true);
+  assert.deepEqual(submit.submit('3', op(1), { attempt_id: '3' }).value.finalizedActivity, { kind: 'PRACTICE', id: '3' });
   assert.equal(db.prepare('SELECT 1 FROM user_activity WHERE user_id = 3').get(), undefined);
   assert.equal(db.prepare('SELECT count(*) AS n FROM user_activity WHERE room_id = 1').get().n, 2);
 });

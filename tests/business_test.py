@@ -541,8 +541,8 @@ class BusinessTests(unittest.TestCase):
         self.assertNotIn('private-fixture-value', log)
         self.assertNotIn(old_token, log)
 
-    def test_real_tcp_attempt_reads_and_answer_save(self):
-        """Đọc đề riêng, lưu đáp án và đối soát revision qua C/Auth/SQLite thật."""
+    def test_real_tcp_attempt_read_save_and_submit(self):
+        """Đọc, lưu và nộp bài chính chủ qua C/Auth/SQLite thật."""
         admin_password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
         seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
                                 input=f'{admin_password}\n{user_password}\n', text=True,
@@ -551,6 +551,7 @@ class BusinessTests(unittest.TestCase):
         server = subprocess.Popen([BINARY, '--config', str(self.path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.children.append(server)
         index = 0
+        finalized_events = []
 
         def call(sock, kind, body, operation=None):
             nonlocal index
@@ -561,7 +562,10 @@ class BusinessTests(unittest.TestCase):
             while True:
                 reply = receive(sock)
                 if reply['kind'] == 'event':
-                    self.assertEqual(reply['type'], 'room.changed')
+                    if reply['type'] == 'attempt.changed':
+                        finalized_events.append((sock, reply['body']))
+                    else:
+                        self.assertEqual(reply['type'], 'room.changed')
                     continue
                 self.assertEqual((reply['request_id'], reply['type'], reply['operation_id']),
                                  (request_id, kind, operation))
@@ -583,9 +587,11 @@ class BusinessTests(unittest.TestCase):
         owner, outsider = sockets
         metadata = {'attempt_id': '1'}
         page = {**metadata, 'after_position': 0}
-        choice = {**metadata, 'position': 1, 'selected_option': 'B', 'expected_revision': 0}
+        choice = {**metadata, 'position': 1, 'selected_option': 'A', 'expected_revision': 0}
         operation = secrets.token_hex(16)
-        commands = [('attempt.get', metadata, None), ('attempt.items', page, None), ('answer.save', choice, operation)]
+        submit_operation = secrets.token_hex(16)
+        commands = [('attempt.get', metadata, None), ('attempt.items', page, None),
+                    ('answer.save', choice, operation), ('attempt.submit', metadata, submit_operation)]
         for kind, body, op in commands:
             self.assertEqual(call(owner, kind, body, op)['error']['code'], 'AUTH_REQUIRED')
         for sock, username in [(owner, 'seed_user_01'), (outsider, 'seed_user_02')]:
@@ -638,6 +644,44 @@ class BusinessTests(unittest.TestCase):
                          ('NONE', 'REVISION_CONFLICT', {'current_revision': 1}))
         refreshed = call(owner, 'attempt.get', metadata)
         self.assertEqual(refreshed['body']['answers'], [{k: v for k, v in saved['body'].items() if k != 'attempt_id'}])
+        self.assertEqual(call(owner, 'attempt.submit', {'attempt_id': 'invalid'}, submit_operation)['error']['code'],
+                         'INVALID_ARGUMENT')
+        self.assertEqual(call(owner, 'attempt.submit', metadata, operation)['error']['code'], 'OPERATION_CONFLICT')
+        with sqlite3.connect(self.db) as db:
+            db.execute("""CREATE TRIGGER fail_submit_receipt BEFORE INSERT ON operations
+                WHEN NEW.operation_type = 'attempt.submit' BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END""")
+        failed = call(owner, 'attempt.submit', metadata, submit_operation)
+        self.assertEqual((failed['effect'], failed['error']['code']), ('NONE', 'DATABASE_ERROR'))
+        self.assertTrue(call(owner, 'attempt.get', metadata)['body']['attempt']['writable'])
+        self.assertEqual(call(owner, 'operation.get', {'operation_id': submit_operation})['body'],
+                         {'found': False, 'receipt': None})
+        self.assertEqual(finalized_events, [])
+        with sqlite3.connect(self.db) as db:
+            db.execute('DROP TRIGGER fail_submit_receipt')
+        submitted = call(owner, 'attempt.submit', metadata, submit_operation)
+        self.assertTrue(submitted['ok'], submitted['error'])
+        self.assertEqual((submitted['effect'], submitted['replayed']), ('APPLIED', False))
+        ack = submitted['body']
+        self.assertEqual(ack, {**metadata, 'state': 'FINALIZED', 'finalize_reason': 'EARLY_SUBMIT',
+                              'finalized_at': ack['finalized_at']})
+        # ACK chỉ đi ra sau commit; đúng một câu đã lưu, 11 câu bỏ trống không được tính đúng.
+        with sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True) as db:
+            self.assertEqual(db.execute('SELECT correct_count FROM attempts WHERE id=1').fetchone(), (1,))
+        receipt = call(owner, 'operation.get', {'operation_id': submit_operation})
+        self.assertEqual(receipt['body']['receipt'], {'type': 'attempt.submit', 'body': ack})
+        replay = call(owner, 'attempt.submit', metadata, submit_operation)
+        self.assertEqual((replay['effect'], replay['replayed'], replay['body']), ('APPLIED', True, ack))
+        duplicate = call(owner, 'attempt.submit', metadata, secrets.token_hex(16))
+        self.assertEqual((duplicate['effect'], duplicate['replayed'], duplicate['body']), ('APPLIED', False, ack))
+        final = call(owner, 'attempt.get', metadata)['body']['attempt']
+        self.assertFalse(final['writable'])
+        self.assertFalse(final['result_available'])
+        self.assertEqual(call(owner, 'result.get', metadata)['error']['code'], 'RESULTS_NOT_RELEASED')
+        self.assertEqual(call(owner, 'answer.save', {**choice, 'expected_revision': 1},
+                              secrets.token_hex(16))['error']['code'], 'ATTEMPT_FINALIZED')
+        self.assertEqual(call(outsider, 'operation.get', {'operation_id': submit_operation})['body'],
+                         {'found': False, 'receipt': None})
+        self.assertEqual(finalized_events, [(owner, {**metadata, 'reason': 'FINALIZED'})])
         server.send_signal(signal.SIGTERM)
         self.assert_exit(server, 0)
 
