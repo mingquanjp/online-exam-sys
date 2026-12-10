@@ -92,7 +92,7 @@ class Bot:
                     record['status'] = 'UNKNOWN'
                 raise RuntimeError('request rejected')
             return reply
-        except (asyncio.TimeoutError, OSError, asyncio.IncompleteReadError) as error:
+        except (asyncio.TimeoutError, asyncio.CancelledError, OSError, asyncio.IncompleteReadError) as error:
             record['code'] = type(error).__name__
             if record['sent']:
                 record['status'] = 'UNKNOWN'

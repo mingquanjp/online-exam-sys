@@ -106,6 +106,30 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report['status'], 'FAIL')
         self.assertEqual(report['summary']['outcomes'], {'ACK': 2, 'UNKNOWN': 1})
 
+    async def test_behavior_deadline_cancels_sent_request_as_unknown(self):
+        """Deadline behavior đến trước deadline request: chưa biết server đã lưu chưa."""
+        observed = []
+
+        async def behavior(bot, context):
+            # Dùng phần lớn budget 0.8s để timeout ngoài hủy lúc request đang chờ.
+            await asyncio.sleep(.7)
+            self.mode = 'timeout'
+            observed.append(bot)
+            await bot.request('answer.save', {'attempt_id': '1', 'position': 1,
+                              'selected_option': 'B', 'expected_revision': 0},
+                              operation_id='1' * 32)
+
+        report = await run('127.0.0.1', self.port, ['user1'], 'fixture',
+                           timeout=.2, behavior=behavior)
+        self.assertEqual(report['status'], 'FAIL')
+        self.assertEqual(report['bots'][0]['code'], 'TimeoutError')
+        self.assertEqual(report['summary']['outcomes'], {'ACK': 2, 'UNKNOWN': 1})
+        request = report['trace'][-1]
+        self.assertTrue(request['sent'])
+        self.assertEqual((request['type'], request['status'], request['code']),
+                         ('answer.save', 'UNKNOWN', 'CancelledError'))
+        self.assertTrue(observed[0].writer.is_closing())
+
     async def test_retry_keeps_one_logical_operation(self):
         trace = [dict(bot_id=1, type='answer.save', logical_id='op1', attempt=1,
                       status='UNKNOWN', code='TimeoutError', sent=True, start_mono=1, end_mono=2),
