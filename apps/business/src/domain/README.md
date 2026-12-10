@@ -77,7 +77,7 @@ Xem [bằng chứng SCRUM-22](../../../../docs/planning/scrum-22-timing-activity
 
 ## Room core — SCRUM-26 / EXAM-T18
 
-`RoomService.handle(type, userId, operationId, body)` xử lý `room.list/create/configure/get/join/leave/cancel`
+`RoomService.handle(type, userId, operationId, body)` xử lý `room.list/create/configure/get/join/leave/cancel/start`
 và tra `operation.get`. Runtime gọi sau `AuthService.resolveAuthority`; user/role
 không lấy từ body. Các lần ghi dùng lại repository, `ActivityReservations`,
 `withTransaction`, fingerprint và ledger. Mutation và receipt cùng commit; lỗi
@@ -86,7 +86,7 @@ rollback không phát event, replay không tạo lại phòng/thành viên hoặ
 - Chủ tự là member khi tạo; mỗi user một activity, tối đa 50 toàn server kể cả
   offline. Join lặp cùng phòng không thêm trùng; chỉ người thường rời WAITING.
 - Cấu hình thay toàn bộ, kiểm version và số câu active theo chủ đề/độ khó trong
-  transaction. Start phải kiểm lại kho ở ticket riêng, catalog không giữ chỗ câu.
+  transaction. Start kiểm lại kho bằng generator; catalog không giữ chỗ câu.
 - RoomSummary/RoomView whitelist trường công khai; chỉ member đọc RoomView và
   chỉ có `my_attempt_id` của người gọi. List giảm theo ID số, cursor đúng hàng
   thực trả; response kiểm byte budget NET, không cắt JSON.
@@ -114,7 +114,7 @@ handler attempt khác tiếp tục ở ticket consumer.
 
 Chạy `npm run test:room --workspace @exam/business` và `npm run test:business`.
 Test room dùng SQLite/timer thật, clock điều khiển; test entry có C/TCP/BP/auth/
-scrypt/SQLite thật trên loopback. UI, start/end, LAN phòng chờ hai máy và
+scrypt/SQLite thật trên loopback. UI phòng chờ, end, LAN phòng chờ hai máy và
 workload 50 thí sinh còn ở ticket consumer; cap 50 trong test thành phần không
 thay nghiệm thu ứng dụng 50 người.
 
@@ -141,4 +141,36 @@ cancel/expiry khi hạn chế nhận công việc mới; DB ghi thật vẫn ph�
 
 Test room/timing kiểm biên bằng clock điều khiển. Test entry kiểm hủy qua TCP/auth
 thật và startup/idle expiry bằng hạn UTC còn lại trong DB tạm. Các test này không
-thay LT-15 chờ đủ 30 phút thực, cancel/start qua handler thật hoặc tải 50 người.
+thay LT-15 chờ đủ 30 phút thực hoặc tải 50 người. SCRUM-29 bổ sung kiểm
+cancel/start qua handler thật trong test room.
+
+## Bắt đầu phòng — SCRUM-29 / EXAM-T21
+
+`room.start` nhận `room_id` và `expected_config_version`, chỉ chủ phòng được gọi.
+Luồng dùng auth/validator/fingerprint/ledger hiện có; tra replay trước kiểm state,
+deadline và C08. Op đã commit trả lại đúng receipt, không sinh bài/reset giờ hoặc
+phát lại STARTED. Op mới chỉ được start WAITING còn hạn, version cấu hình khớp.
+
+Trong một `withTransaction`, RoomService đọc roster bền (gồm chủ và người offline),
+gọi `AttemptGenerator.prepareRoomAttempts` để kiểm kho active và tạo snapshot riêng
+cho mọi người. Không tạo generator/random/transaction runner thứ hai. Sau khi sinh
+xong, kiểm lại hạn chờ và lấy cặp UTC/mono làm mốc bắt đầu. Prepared UPDATE thay mốc
+tạm của các bài bằng giờ chung; chuyển phòng RUNNING và lưu receipt trong cùng
+transaction. Lỗi giữa roster, cập nhật giờ, state hoặc receipt rollback toàn bộ;
+không còn bài dở và giữ nguyên lịch chờ. Activity vẫn thuộc phòng sau start/nộp sớm.
+
+Sau commit, thay entry ROOM chờ bằng deadline thi, rồi phát `room.changed(STARTED)`.
+Response chỉ chứa `my_attempt_id` của chủ. Mỗi member đọc `room.get`/`state.get`
+và `attempt.get/items` để lấy bài của chính mình; không gửi key hoặc cả đề qua event.
+Mất kết nối sau commit không rollback phòng hoặc gia hạn người nhận chậm.
+
+Deadline thi được đăng ký với `onDue=null`: **giữ hạn thật để read/save/submit kiểm
+thời gian, chưa tự chốt phòng**. Không có callback giả báo đã chốt. EXAM-T59 sẽ
+gắn callback finalizer và xử lý `room.end`, retry khi DB lỗi, sự kiện ENDED/công bố
+kết quả; chưa nghiệm thu AC tự hết giờ từ SCRUM-29. Registry dùng lại cùng một
+entry, không thêm timer/thí sinh và không đổi chính sách K07 sau server restart.
+
+Test room dùng SQLite thật/clock điều khiển cho rollback, roster 50, biên hạn và
+thứ tự join/leave/cancel/start; roster 50 trong fixture không thay workload tải.
+Test entry kiểm start → member offline resume → đọc đề riêng → save/submit qua
+C/TCP/BP/auth/SQLite thật. LAN/UI phòng và tải 50 chưa được nghiệm thu tại đây.

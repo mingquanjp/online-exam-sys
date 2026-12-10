@@ -112,7 +112,9 @@ Launcher C và dispatcher BP Node đã nối được. SCRUM-20 có auth/session
 `state.get` thật qua C/BP/SQLite; xem [auth README](apps/business/src/auth/README.md#authsession--scrum-20).
 Room core và roster đã nối qua auth/dispatcher (SCRUM-26); xem [room README](apps/business/src/domain/README.md#room-core--scrum-26--exam-t18).
 SCRUM-44 bổ sung hủy phòng chờ, timeout 30 phút và startup expiry trên cùng module.
-Start/end và UI nghiệp vụ tiếp tục tích hợp; chưa có luồng thi hoàn chỉnh
+SCRUM-29 nối `room.start`: tạo đề riêng nguyên tử cho roster, giữ deadline thi và
+phát STARTED sau commit. Tự kết thúc phòng theo deadline/`room.end` thuộc EXAM-T59;
+deadline hiện khóa write nhưng chưa tự chốt phòng. UI phòng tiếp tục tích hợp; chưa có luồng thi hoàn chỉnh
 hoặc nghiệm thu 50 người.
 
 ```sh

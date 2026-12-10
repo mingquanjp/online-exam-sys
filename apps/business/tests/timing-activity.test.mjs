@@ -555,3 +555,20 @@ test('retry chỉ dời lần đánh thức, không đổi deadline; vẫn qua d
   timers.stop();
   assert.throws(() => timers.retry(ROOM, 2010n, () => {}), /active deadline/);
 });
+
+test('giữ deadline start chưa nối callback chốt, vẫn xét hạn và thay được bằng callback thật', (t) => {
+  const f = fixture(t);
+  const clock = fakeClock(100n, 1000);
+  const timers = new DeadlineTimers(f.db, () => assert.fail('chưa gắn callback thì không đánh thức'), () => clock.now());
+  t.after(() => timers.stop());
+  timers.register(ROOM, 200n, null);
+  clock.mono = 200n;
+  assert.equal(timers.getDeadline(ROOM), 200n);
+  assert.equal(timers.runDue(), 0);
+  assert.equal(commit(f, (tx) => ({ ok: true, value: admitBeforeDeadline(tx, timers.getDeadline(ROOM), () => clock.now()) })), null);
+  let called = 0;
+  timers.register(ROOM, 200n, () => { called++; });
+  assert.equal(timers.runDue(), 1);
+  assert.equal(called, 1);
+  assert.equal(timers.getDeadline(ROOM), 200n);
+});
