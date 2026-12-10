@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { ClientConfig } from '../../../business/src/config/config.js';
 import { exactKeys, enumeration, integer, text, id } from '../../../business/src/validation/schema.js';
 import type { ClientStatus, PendingOperation, Reply } from '../shared/desktop-api.js';
-import { COMMANDS, AUTH_STATES, TRANSPORTS, commandBody, publicUser, publicReply, type Command } from './client-dto.js';
+import { COMMANDS, AUTH_STATES, TRANSPORTS, commandBody, isBankRead, publicUser, publicReply, type Command } from './client-dto.js';
 import { IpcInput, IpcOutput, encodeIpc, drainDiagnostics } from './client-stream.js';
 
 interface Pending {
@@ -122,7 +122,7 @@ export class ClientBridge {
       }
       return Promise.resolve(localFailure(ref, 'LOCAL_QUEUE_FULL'));
     }
-    if (type === 'answer.save' && this.state.auth !== 'AUTHENTICATED') {
+    if ((type === 'answer.save' || isBankRead(type)) && this.state.auth !== 'AUTHENTICATED') {
       return Promise.resolve(localFailure(ref, 'LOCAL_AUTH_REQUIRED'));
     }
     const buffer = encodeIpc({ v: 1, kind: 'request', ...ref, body });
@@ -229,6 +229,10 @@ export class ClientBridge {
         effect = 'NONE';
       }
       this.finish(p, localFailure(p.item, 'LOCAL_CONNECTION_LOST', effect));
+      return;
+    }
+    if (isBankRead(reply.type) && (p.epoch !== this.epoch || this.state.auth !== 'AUTHENTICATED')) {
+      this.finish(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
       return;
     }
     if (reply.ok && reply.type === 'local.connect') {

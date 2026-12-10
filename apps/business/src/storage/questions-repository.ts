@@ -1,6 +1,7 @@
 import { bindId, prepareWrite, requireTransaction, type DbId, type DbReadContext } from './storage-types.js';
+import { DIFFICULTIES, type adminQuestionListBody } from '../validation/question-reads.js';
 
-export const DIFFICULTIES = ['EASY', 'MEDIUM', 'HARD'] as const;
+export { DIFFICULTIES };
 export const OPTIONS = ['A', 'B', 'C', 'D'] as const;
 type Difficulty = (typeof DIFFICULTIES)[number];
 type Option = (typeof OPTIONS)[number];
@@ -16,13 +17,7 @@ export type QuestionDraft = {
 
 export type Question = QuestionDraft & { question_id: DbId; version: number };
 
-export interface QuestionFilters {
-  topic_id: DbId | null;
-  difficulty: Difficulty | null;
-  active: boolean | null;
-  after_id: DbId | null;
-  limit: number;
-}
+export type QuestionFilters = ReturnType<typeof adminQuestionListBody>;
 
 export class QuestionsRepository {
   private readonly selectPage;

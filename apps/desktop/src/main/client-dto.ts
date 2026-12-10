@@ -1,12 +1,19 @@
-import { exactKeys, text, id, hexId, integer, enumeration, boolean, invalid } from '../../../business/src/validation/schema.js';
+import { exactKeys, text, id, nullableId, hexId, integer, enumeration, boolean, invalid } from '../../../business/src/validation/schema.js';
 import { localBody } from '../../../business/src/validation/envelope.js';
-import type { User, ClientStatus, Reply } from '../shared/desktop-api.js';
+import { adminQuestionListBody, catalogListBody, DIFFICULTIES } from '../../../business/src/validation/question-reads.js';
+import type { User, ClientStatus, Reply, Page } from '../shared/desktop-api.js';
 
+const BANK_READS = ['catalog.list', 'admin.question.list'] as const;
 export const COMMANDS = ['local.connect', 'local.status', 'local.shutdown',
-  'auth.register', 'auth.login', 'auth.logout', 'answer.save'] as const;
+  'auth.register', 'auth.login', 'auth.logout', 'answer.save', ...BANK_READS] as const;
 export type Command = (typeof COMMANDS)[number];
 export const TRANSPORTS = ['DISCONNECTED', 'CONNECTING', 'HANDSHAKING', 'CONNECTED', 'RECONNECTING'] as const;
 export const AUTH_STATES = ['UNAUTHENTICATED', 'PENDING', 'AUTHENTICATED', 'REAUTH_REQUIRED'] as const;
+
+/** @brief Nhận hai lệnh đọc của S-013 để kiểm trạng thái phiên và effect. */
+export function isBankRead(type: string): boolean {
+  return type === 'catalog.list' || type === 'admin.question.list';
+}
 
 /** @brief Kiểm body các API đã xuất; consumer thêm schema khi tích hợp chức năng mới. */
 export function commandBody(type: Command, value: unknown): Record<string, unknown> {
@@ -15,6 +22,12 @@ export function commandBody(type: Command, value: unknown): Record<string, unkno
   }
   if (type === 'auth.logout') {
     return exactKeys(value, []);
+  }
+  if (type === 'catalog.list') {
+    return catalogListBody(value);
+  }
+  if (type === 'admin.question.list') {
+    return adminQuestionListBody(value);
   }
   if (type === 'answer.save') {
     const row = exactKeys(value, ['attempt_id', 'position', 'selected_option', 'expected_revision']);
@@ -36,6 +49,28 @@ export function commandBody(type: Command, value: unknown): Record<string, unkno
     body.display_name = text(row.display_name, 'display_name', 1, 100, { trim: true });
   }
   return body;
+}
+
+/**
+ * @brief Lọc trang trước khi trả renderer, giữ cursor của hàng cuối thực trả.
+ * @param row Body đã kiểm tập trường.
+ * @param project Hàm kiểm và chọn các trường cần cho màn danh sách.
+ * @param key Trường ID của hàng dùng làm cursor.
+ * @return Trang đã lọc, ném lỗi nếu cursor không hợp lệ.
+ */
+function listPage<K extends string, T extends Record<K, string>>(
+  row: Record<string, unknown>, project: (item: unknown) => T, key: K,
+): Page<T> {
+  if (!Array.isArray(row.items) || row.items.length > 20) {
+    invalid('items');
+  }
+  const items = row.items.map(project);
+  const has_more = boolean(row.has_more, 'has_more');
+  const next_after = nullableId(row.next_after, 'next_after');
+  if ((has_more && (next_after === null || next_after !== items.at(-1)?.[key])) || (!has_more && next_after !== null)) {
+    invalid('next_after');
+  }
+  return { items, has_more, next_after };
 }
 
 /** @brief Chỉ xuất bốn trường User; từ chối token/hash/khóa lạ. */
@@ -105,6 +140,26 @@ export function publicReply(row: Record<string, unknown>): Reply {
           saved_at: integer(data.saved_at, 0, Number.MAX_SAFE_INTEGER, 'saved_at') };
         break;
       }
+      case 'catalog.list': {
+        const page = exactKeys(row.body, ['items', 'has_more', 'next_after', 'all_available']);
+        body = { ...listPage(page, (value) => {
+          const item = exactKeys(value, ['topic_id', 'name', 'available']);
+          return { topic_id: id(item.topic_id, 'topic_id'), name: text(item.name, 'name', 1, 100) };
+        }, 'topic_id') };
+        break;
+      }
+      case 'admin.question.list': {
+        const page = exactKeys(row.body, ['items', 'has_more', 'next_after']);
+        body = { ...listPage(page, (value) => {
+          // S-013 cần nội dung danh sách. Đáp án và các phương án để lại cho API của màn biên tập.
+          const item = exactKeys(value, ['question_id', 'topic_id', 'difficulty', 'prompt', 'options',
+            'correct_option', 'active', 'version']);
+          return { question_id: id(item.question_id, 'question_id'), topic_id: id(item.topic_id, 'topic_id'),
+            difficulty: enumeration(item.difficulty, DIFFICULTIES, 'difficulty'),
+            prompt: text(item.prompt, 'prompt', 1, 4096, { allowLineTab: true }), active: boolean(item.active, 'active') };
+        }, 'question_id') };
+        break;
+      }
       default:
         invalid('type');
     }
@@ -122,7 +177,8 @@ export function publicReply(row: Record<string, unknown>): Reply {
     const safeDetails: Record<string, unknown> = {};
     if (Object.hasOwn(details, 'field')) {
       safeDetails.field = enumeration(details.field, ['username', 'password', 'display_name', 'body', 'type',
-        'attempt_id', 'position', 'selected_option', 'expected_revision', 'host', 'port'], 'field');
+        'attempt_id', 'position', 'selected_option', 'expected_revision', 'host', 'port',
+        'topic_id', 'difficulty', 'active', 'after_id', 'limit'], 'field');
     }
     for (const field of ['position', 'current_revision']) {
       if (Object.hasOwn(details, field)) {
@@ -138,9 +194,9 @@ export function publicReply(row: Record<string, unknown>): Reply {
   }
   const effect = enumeration(row.effect, ['NONE', 'APPLIED', 'UNKNOWN'], 'effect');
   const replayed = boolean(row.replayed, 'replayed');
+  const expectsNone = type.startsWith('local.') || isBankRead(type);
   if ((!row.ok && effect === 'APPLIED') || (replayed && row.type !== 'answer.save') ||
-      (typeof row.type === 'string' && row.type.startsWith('local.') && row.ok && effect !== 'NONE') ||
-      (row.ok && !type.startsWith('local.') && effect !== 'APPLIED')) {
+      (row.ok && expectsNone && effect !== 'NONE') || (row.ok && !expectsNone && effect !== 'APPLIED')) {
     invalid('effect');
   }
   let operation: string | null = null;
