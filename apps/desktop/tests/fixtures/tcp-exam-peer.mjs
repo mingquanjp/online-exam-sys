@@ -1,10 +1,10 @@
 import { createServer } from 'node:net';
 
 /** @brief Peer TCP loopback dùng chung cho Node/Electron test; không mô phỏng DB/quyền server thật. */
-export async function createExamPeer({ holdAnswers = false } = {}) {
+export async function createExamPeer({ holdAnswers = false, role = 'USER' } = {}) {
   const sockets = new Set();
   let connections = 0;
-  const user = { user_id: '9223372036854775807', username: 'student_a', display_name: 'Test', role: 'USER' };
+  const user = { user_id: '9223372036854775807', username: 'student_a', display_name: 'Test', role };
   const server = createServer((socket) => {
     connections++;
     sockets.add(socket);
@@ -32,6 +32,14 @@ export async function createExamPeer({ holdAnswers = false } = {}) {
           body = { attempt_id: r.body.attempt_id, position: r.body.position,
             selected_option: r.body.selected_option, revision: r.body.expected_revision + 1, saved_at: 10 };
           effect = 'APPLIED';
+        } else if (r.type === 'admin.question.list') {
+          body = { items: [{ question_id: '10', topic_id: '2', prompt: 'TCP truyền dữ liệu theo mô hình nào?',
+            difficulty: r.body.difficulty, active: r.body.active, options: { A: 'A', B: 'B', C: 'C', D: 'D' },
+            correct_option: 'A', version: 1 }], has_more: false, next_after: null };
+        } else if (r.type === 'catalog.list') {
+          const available = { easy: 0, medium: 1, hard: 0 };
+          body = { items: [{ topic_id: '2', name: 'Mạng máy tính', available }], all_available: available,
+            has_more: false, next_after: null };
         } else if (r.type === 'auth.logout') {
           body = { logged_out: true };
           effect = 'APPLIED';

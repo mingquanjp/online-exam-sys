@@ -3,12 +3,27 @@ import assert from 'node:assert/strict';
 import { assertIpcSource, validateIpcCall } from '../.test-output/apps/desktop/src/main/ipc-validation.js';
 import { decodeObject } from '../.test-output/apps/business/src/validation/strict-json.js';
 import { readFileSync } from 'node:fs';
+import { commandBody, publicReply } from '../.test-output/apps/desktop/src/main/client-dto.js';
 
 const url = 'http://127.0.0.1:5173/';
 const frame = { url };
 const contents = { mainFrame: frame };
 const event = { sender: contents, senderFrame: frame };
 const request = (type = 'local.status', body = {}) => ({ v: 1, kind: 'request', request_id: 'a'.repeat(32), type, operation_id: null, body });
+
+test('S-013 kiểm bộ lọc và chỉ đưa dữ liệu danh sách cần dùng qua preload', () => {
+  const filters = { topic_id: null, difficulty: 'EASY', active: false, after_id: null };
+  assert.deepEqual(commandBody('admin.question.list', filters), { ...filters, limit: 20 });
+  assert.deepEqual(commandBody('catalog.list', { after_id: null }), { after_id: null, limit: 20 });
+  assert.throws(() => commandBody('admin.question.list', { ...filters, role: 'ADMIN' }));
+  const row = { question_id: '9007199254740993', topic_id: '2', difficulty: 'EASY', prompt: 'Câu hỏi', active: true };
+  const response = { ...request('admin.question.list'), ok: true, effect: 'NONE', replayed: false, error: null,
+    body: { items: [{ ...row, options: { A: 'a', B: 'b', C: 'c', D: 'd' }, correct_option: 'A', version: 1 }],
+      has_more: true, next_after: row.question_id } };
+  assert.deepEqual(publicReply(response).body, { items: [row], has_more: true, next_after: row.question_id });
+  assert.throws(() => publicReply({ ...response, effect: 'APPLIED' }));
+  assert.throws(() => publicReply({ ...response, body: { ...response.body, next_after: null } }));
+});
 
 test('main dùng cùng bộ wire vectors, không copy validator', () => {
   const vectors = JSON.parse(readFileSync(new URL('../../../tests/fixtures/validation/wire-vectors.json', import.meta.url)));

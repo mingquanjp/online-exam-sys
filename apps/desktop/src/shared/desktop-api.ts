@@ -43,6 +43,33 @@ export interface SaveAnswer {
   expected_revision: number;
 }
 
+export type Difficulty = 'EASY' | 'MEDIUM' | 'HARD';
+
+export interface CatalogFilter {
+  after_id: string | null;
+  limit?: number;
+}
+
+export interface QuestionFilter extends CatalogFilter {
+  topic_id: string | null;
+  difficulty: Difficulty | null;
+  active: boolean | null;
+}
+
+export interface QuestionListItem {
+  question_id: string;
+  topic_id: string;
+  difficulty: Difficulty;
+  prompt: string;
+  active: boolean;
+}
+
+export interface CatalogTopic { topic_id: string; name: string }
+
+export interface Page<T> { items: T[]; has_more: boolean; next_after: string | null }
+
+type PageReply<T> = Omit<Reply, 'body'> & { body: Page<T> | null };
+
 export interface DesktopAPI {
   readonly stage: 'bridge';
   connect(): Promise<Reply>;
@@ -51,6 +78,8 @@ export interface DesktopAPI {
   login(input: { username: string; password: string }): Promise<Reply>;
   logout(): Promise<Reply>;
   saveAnswer(input: SaveAnswer): Promise<Reply>;
+  listCatalog(input: CatalogFilter): Promise<PageReply<CatalogTopic>>;
+  listAdminQuestions(input: QuestionFilter): Promise<PageReply<QuestionListItem>>;
   getPendingOperations(): Promise<{ items: PendingOperation[] }>;
   onPendingChanged(callback: () => void): () => void;
   onStatusChanged(callback: () => void): () => void;
@@ -61,6 +90,7 @@ export interface DesktopAPI {
 export const CHANNELS = {
   connect: 'exam:connect', status: 'exam:status', register: 'exam:register', login: 'exam:login',
   logout: 'exam:logout', saveAnswer: 'exam:save-answer', pending: 'exam:pending',
+  listCatalog: 'exam:catalog-list', listAdminQuestions: 'exam:admin-question-list',
   pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
   domainChanged: 'exam:domain-changed',
 } as const;

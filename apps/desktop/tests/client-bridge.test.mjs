@@ -264,9 +264,9 @@ test('ready quá 5 giây và child bỏ qua graceful/TERM đều có giới hạ
   assert.equal(hanging.exited, true);
 });
 
-test('tích hợp binary C thật: hello/auth đã lọc token/save int64/logout/dừng sạch', async (t) => {
+test('tích hợp binary C thật: hello/auth/save/đọc ngân hàng/logout/dừng sạch', async (t) => {
   const directory = await mkdtemp(resolve(tmpdir(), 'exam-desktop-'));
-  const peer = await createExamPeer();
+  const peer = await createExamPeer({ role: 'ADMIN' });
   t.after(async () => {
     await peer.close();
     await rm(directory, { recursive: true, force: true });
@@ -286,7 +286,14 @@ test('tích hợp binary C thật: hello/auth đã lọc token/save int64/logout
   assert.equal(saved.body.revision, 1);
   assert.equal(saved.body.attempt_id, answer.attempt_id);
   assert.doesNotMatch(JSON.stringify(saved) + JSON.stringify(bridge.status), /resume_token|cccccccc/);
+  const filter = { topic_id: '2', difficulty: 'MEDIUM', active: false, after_id: null };
+  assert.deepEqual((await bridge.request('catalog.list', { after_id: null })).body.items,
+    [{ topic_id: '2', name: 'Mạng máy tính' }]);
+  assert.deepEqual((await bridge.request('admin.question.list', filter)).body.items,
+    [{ question_id: '10', topic_id: '2', prompt: 'TCP truyền dữ liệu theo mô hình nào?',
+      difficulty: 'MEDIUM', active: false }]);
   assert.equal((await bridge.request('auth.logout', {})).body.logged_out, true);
   await waitFor(() => bridge.status.user === null);
+  assert.equal((await bridge.request('admin.question.list', filter)).error.code, 'LOCAL_AUTH_REQUIRED');
   assert.equal(await bridge.shutdown(), true);
 });

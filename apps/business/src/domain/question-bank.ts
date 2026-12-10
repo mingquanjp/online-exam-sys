@@ -3,8 +3,9 @@ import { OperationsRepository, type OperationReceipt } from '../storage/operatio
 import { DIFFICULTIES, OPTIONS, QuestionsRepository, type Question, type QuestionDraft, type QuestionFilters } from '../storage/questions-repository.js';
 import type { DbId, DbReadContext } from '../storage/storage-types.js';
 import {
-  boolean, enumeration, exactKeys, id, integer, nullableId, optionalInteger, text, ValidationError,
+  boolean, enumeration, exactKeys, id, integer, text, ValidationError,
 } from '../validation/schema.js';
+import { adminQuestionListBody } from '../validation/question-reads.js';
 import { channelLimits } from '../validation/strict-json.js';
 import { canonicalOperation } from './operation-fingerprint.js';
 
@@ -22,25 +23,6 @@ const LIST_BODY_BYTES = channelLimits('NET').bytes - (Buffer.byteLength(JSON.str
   v: 1, kind: 'response', request_id: '0'.repeat(32), type: 'admin.question.list',
   operation_id: null, ok: true, effect: 'NONE', replayed: false, body: null, error: null,
 })) - 4);
-
-/**
- * @brief Đọc và kiểm các bộ lọc nullable theo schema trang admin.
- * @param body Object từ request đã giải mã.
- * @returns Bộ lọc có limit mặc định 20.
- */
-function parseFilters(body: unknown): QuestionFilters {
-  const row = exactKeys(body, ['topic_id', 'difficulty', 'active', 'after_id'], ['limit']);
-  let difficulty: QuestionFilters['difficulty'] = null;
-  if (row.difficulty !== null) {
-    difficulty = enumeration(row.difficulty, DIFFICULTIES, 'difficulty');
-  }
-  let active: boolean | null = null;
-  if (row.active !== null) {
-    active = boolean(row.active, 'active');
-  }
-  return { topic_id: nullableId(row.topic_id, 'topic_id'), difficulty, active,
-    after_id: nullableId(row.after_id, 'after_id'), limit: optionalInteger(row, 'limit', 20, 1, 20) };
-}
 
 /**
  * @brief Kiểm toàn bộ nội dung câu, gồm số byte UTF-8 của prompt và bốn phương án.
@@ -120,7 +102,7 @@ export class QuestionBank {
     }
     let filters: QuestionFilters;
     try {
-      filters = parseFilters(body);
+      filters = adminQuestionListBody(body);
     } catch (error) {
       return invalidBody(error);
     }

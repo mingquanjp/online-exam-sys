@@ -6,7 +6,7 @@ import type { TransactionError } from '../storage/database.js';
 import type { OperationReceipt } from '../storage/operations-repository.js';
 import type { DbReadContext } from '../storage/storage-types.js';
 import type { RequestDto } from '../validation/envelope.js';
-import { exactKeys, nullableId, optionalInteger } from '../validation/schema.js';
+import { catalogListBody } from '../validation/question-reads.js';
 import { requestError, type RequestReply } from './dispatcher.js';
 
 /**
@@ -44,10 +44,8 @@ export function questionBankRequests(db: DbReadContext, allowsNewWrite: (type: s
   return (request: RequestDto, user: Extract<Authority, { ok: true }>['user']): RequestReply | undefined => {
     const { type, body, operation_id } = request;
     if (type === 'catalog.list') {
-      const filters = exactKeys(body, ['after_id'], ['limit']);
-      const cursor = nullableId(filters.after_id, 'after_id');
-      const limit = optionalInteger(filters, 'limit', 20, 1, 20);
-      return { ok: true, effect: 'NONE', replayed: false, body: { ...catalog.list(cursor, limit) }, error: null };
+      const { after_id, limit } = catalogListBody(body);
+      return { ok: true, effect: 'NONE', replayed: false, body: { ...catalog.list(after_id, limit) }, error: null };
     }
     if (type === 'admin.question.list') {
       const result = bank.list(user, body);
