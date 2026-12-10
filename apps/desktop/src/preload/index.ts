@@ -20,6 +20,8 @@ const desktopAPI: DesktopAPI = Object.freeze({
   login: (input: Parameters<DesktopAPI['login']>[0]) => ipcRenderer.invoke(CHANNELS.login, input),
   logout: () => ipcRenderer.invoke(CHANNELS.logout),
   saveAnswer: (input: Parameters<DesktopAPI['saveAnswer']>[0]) => ipcRenderer.invoke(CHANNELS.saveAnswer, input),
+  getAttempt: (input: Parameters<DesktopAPI['getAttempt']>[0]) => ipcRenderer.invoke(CHANNELS.getAttempt, input),
+  listAttemptItems: (input: Parameters<DesktopAPI['listAttemptItems']>[0]) => ipcRenderer.invoke(CHANNELS.listAttemptItems, input),
   getPendingOperations: () => ipcRenderer.invoke(CHANNELS.pending),
   onPendingChanged: (callback: () => void) => onChanged(CHANNELS.pendingChanged, callback),
   onStatusChanged: (callback: () => void) => onChanged(CHANNELS.statusChanged, callback),

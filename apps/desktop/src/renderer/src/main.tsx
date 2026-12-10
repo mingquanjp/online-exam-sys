@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ClientStatus, CurrentState } from '../../shared/desktop-api';
 import { AuthForm, authError } from './auth-form';
+import { Exam } from './exam';
 import authArt from './assets/auth-art.svg';
 import './styles.css';
 
@@ -51,6 +52,7 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [confirm, setConfirm] = useState(false);
+  const [examOpen, setExamOpen] = useState(false);
   const connected = status.transport === 'CONNECTED';
   useEffect(() => {
     let disposed = false;
@@ -80,6 +82,11 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
     };
   }, [connected, revision, status.user?.user_id]);
 
+  const attemptId = snapshot?.activity.attempt_id;
+  if (connected && examOpen && attemptId) {
+    return <Exam key={attemptId} attemptId={attemptId} onBack={() => setExamOpen(false)} />;
+  }
+
   let activity = 'Bạn chưa tham gia phòng thi hoặc lượt luyện tập nào.';
   if (snapshot?.activity.kind === 'ROOM') {
     activity = `Bạn đang tham gia phòng thi #${snapshot.activity.room_id}.`;
@@ -96,7 +103,9 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
       <p className="connection" role="status">{connectionText(status)}</p>
       {loading && <p role="status">Đang đồng bộ hoạt động từ máy chủ…</p>}
       {error && <div className="notice error" role="alert">{error}</div>}
-      {snapshot && <div className="activity" data-testid="activity"><h2>Hoạt động hiện tại</h2><p>{activity}</p></div>}
+      {snapshot && <div className="activity" data-testid="activity"><h2>Hoạt động hiện tại</h2><p>{activity}</p>
+        {connected && attemptId && <button className="primary" onClick={() => setExamOpen(true)}>Mở bài làm</button>}
+      </div>}
       {!loading && connected && <button className="secondary" onClick={() => setRevision(revision + 1)}>Đồng bộ lại</button>}
       <p className="muted">Hoạt động và bài đã lưu được giữ trên máy chủ khi bạn đăng xuất.</p>
     </section>
