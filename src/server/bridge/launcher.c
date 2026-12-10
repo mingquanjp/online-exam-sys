@@ -182,36 +182,42 @@ static int lock_database(const char *database) {
     return fd;
 }
 
-/** @brief Chạy Node seed offline bằng cùng config và khóa dữ liệu như server.
- * @param[in] config_path File config trỏ tới DB test mới.
- * @param[in] profile Bộ dữ liệu F, S hoặc E do CLI chọn.
+/** @brief Chạy lệnh Node offline bằng cùng config và khóa dữ liệu như server.
+ * @param[in] config_path File config do operator chọn.
+ * @param[in] seed_profile Bộ F/S/E khi seed, NULL khi tạo admin.
  * @return EXIT_FAILURE khi không lấy được khóa hoặc không exec được Node.
  * @note Khi exec thành công, Node sở hữu fd 3 cho đến sau khi đóng DB.
  */
-int launcher_seed(const char *config_path, char *profile) {
+int launcher_offline(const char *config_path, char *seed_profile) {
     ServerConfig config;
     char absolute[CONFIG_PATH_BYTES + 1];
     ConfigError error = {0};
     if (!file_location(config_path, absolute) || !config_server_load(absolute, &config, &error)) {
-        fprintf(stderr, "Seed error: server config\n");
+        fprintf(stderr, "Offline error: server config\n");
         return EXIT_FAILURE;
     }
     int fd = lock_database(config.database_path);
     if (fd < 0) {
-        fprintf(stderr, "Seed error: database lock\n");
+        fprintf(stderr, "Offline error: database lock\n");
         return EXIT_FAILURE;
     }
     if (dup2(fd, 3) < 0) {
         close(fd);
-        fprintf(stderr, "Seed error: database lock descriptor\n");
+        fprintf(stderr, "Offline error: database lock descriptor\n");
         return EXIT_FAILURE;
     }
     close(fd);
-    char *argv[] = {config.node_executable, config.business_entry_path, "--seed", profile,
-                    "--config", absolute, NULL};
+    char *argv[] = {config.node_executable, config.business_entry_path,
+                    "--create-admin", "--config", absolute, NULL, NULL};
+    if (seed_profile != NULL) {
+        argv[2] = "--seed";
+        argv[3] = seed_profile;
+        argv[4] = "--config";
+        argv[5] = absolute;
+    }
     execvp(argv[0], argv);
     close(3);
-    fprintf(stderr, "Seed error: business entry\n");
+    fprintf(stderr, "Offline error: business entry\n");
     return EXIT_FAILURE;
 }
 
