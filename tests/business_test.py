@@ -824,6 +824,108 @@ class BusinessTests(unittest.TestCase):
         server.send_signal(signal.SIGTERM)
         self.assert_exit(server, 0)
 
+    def test_real_tcp_room_start_offline_roster_and_owned_attempts(self):
+        """Start nguyên tử qua C/BP/auth thật; member offline resume lấy đúng bài đã gán."""
+        admin_password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+        seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
+                                input=f'{admin_password}\n{user_password}\n', text=True,
+                                capture_output=True, timeout=30)
+        self.assertEqual(seeded.returncode, 0, 'temporary seed F failed')
+        server = subprocess.Popen([BINARY, '--config', str(self.path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.children.append(server)
+        index = 0
+        events = []
+
+        def call(sock, kind, body, operation=None):
+            nonlocal index
+            index += 1
+            request_id = f'{index:032x}'
+            sock.sendall(frame({'v': 1, 'kind': 'request', 'request_id': request_id,
+                                'type': kind, 'operation_id': operation, 'body': body}))
+            while True:
+                reply = receive(sock)
+                if reply['kind'] == 'event':
+                    events.append(reply)
+                    continue
+                self.assertEqual((reply['request_id'], reply['type'], reply['operation_id']),
+                                 (request_id, kind, operation))
+                return reply
+
+        def connect():
+            try:
+                return socket.create_connection(('127.0.0.1', self.port), timeout=0.2)
+            except OSError:
+                return None
+
+        def hello():
+            sock = wait_for(connect)
+            sock.settimeout(5)
+            self.sockets.append(sock)
+            self.assertTrue(call(sock, 'sys.hello', {'client_name': 'start-test', 'client_version': '1'})['ok'])
+            return sock
+
+        host, user, outsider = hello(), hello(), hello()
+        self.assertTrue(call(host, 'auth.login', {'username': 'seed_user_01', 'password': user_password})['ok'])
+        logged = call(user, 'auth.login', {'username': 'seed_user_02', 'password': user_password})
+        self.assertTrue(logged['ok'])
+        self.assertTrue(call(outsider, 'auth.login', {'username': 'seed_admin', 'password': admin_password})['ok'])
+        config = dict(topic_id=None, easy_count=2, medium_count=2, hard_count=2, duration_seconds=900)
+        created = call(host, 'room.create', {'name': 'Thi TCP thật', 'config': config}, secrets.token_hex(16))
+        self.assertTrue(created['ok'], created['error'])
+        room = {'room_id': created['body']['room_id']}
+        self.assertTrue(call(user, 'room.join', room, secrets.token_hex(16))['ok'])
+        user.close()
+        wait_for(lambda: not call(host, 'room.get', room)['body']['members'][1]['connected'])
+        start = {**room, 'expected_config_version': 1}
+        operation = secrets.token_hex(16)
+        self.assertEqual(call(outsider, 'room.start', start, operation)['error']['code'], 'FORBIDDEN')
+        self.assertEqual(call(host, 'room.start', {**start, 'expected_config_version': 0}, operation)['error']['code'],
+                         'VERSION_CONFLICT')
+        started = call(host, 'room.start', start, operation)
+        self.assertTrue(started['ok'], started['error'])
+        self.assertEqual(started['effect'], 'APPLIED')
+        self.assertEqual(set(started['body']), {'room_id', 'state', 'started_at', 'deadline_at', 'my_attempt_id'})
+        self.assertEqual(started['body']['deadline_at'] - started['body']['started_at'], 900000)
+        self.assertTrue(call(host, 'room.start', start, operation)['replayed'])
+        self.assertEqual(call(host, 'operation.get', {'operation_id': operation})['body']['receipt'],
+                         {'type': 'room.start', 'body': started['body']})
+        self.assertEqual(call(host, 'room.start', start, secrets.token_hex(16))['error']['code'], 'ROOM_NOT_WAITING')
+        self.assertEqual(call(host, 'room.cancel', room, secrets.token_hex(16))['error']['code'], 'ROOM_NOT_WAITING')
+        self.assertEqual(call(outsider, 'room.join', room, secrets.token_hex(16))['error']['code'], 'ROOM_NOT_WAITING')
+        self.assertTrue(any(event['type'] == 'room.changed' and event['body']['reason'] == 'STARTED' for event in events))
+
+        resumed = hello()
+        self.assertTrue(call(resumed, 'auth.resume', {'resume_token': logged['body']['resume_token']})['ok'])
+        activity = call(resumed, 'state.get', {})['body']['activity']
+        own_id = call(resumed, 'room.get', room)['body']['my_attempt_id']
+        self.assertEqual(activity['attempt_id'], own_id)
+        self.assertNotEqual(own_id, started['body']['my_attempt_id'])
+        metadata = call(resumed, 'attempt.get', {'attempt_id': own_id})['body']['attempt']
+        self.assertEqual(metadata['started_at'], started['body']['started_at'])
+        self.assertEqual(metadata['deadline_at'], started['body']['deadline_at'])
+        self.assertTrue(0 < metadata['remaining_ms'] <= 900000)
+        self.assertEqual(call(host, 'attempt.get', {'attempt_id': own_id})['error']['code'], 'NOT_FOUND')
+        page = call(resumed, 'attempt.items', {'attempt_id': own_id, 'after_position': 0, 'limit': 2})['body']
+        self.assertEqual(len(page['items']), 2)
+        self.assertTrue(page['has_more'])
+        self.assertNotIn('correct_option', json.dumps([started, metadata, page, events]))
+        saved = call(resumed, 'answer.save', dict(attempt_id=own_id, position=1,
+                     selected_option='A', expected_revision=0), secrets.token_hex(16))
+        self.assertTrue(saved['ok'], saved['error'])
+        submitted = call(resumed, 'attempt.submit', {'attempt_id': own_id}, secrets.token_hex(16))
+        self.assertTrue(submitted['ok'], submitted['error'])
+        self.assertEqual(call(host, 'room.get', room)['body']['room']['state'], 'RUNNING')
+        self.assertEqual(call(resumed, 'result.get', {'attempt_id': own_id})['error']['code'], 'RESULTS_NOT_RELEASED')
+        self.assertEqual(call(resumed, 'state.get', {})['body']['activity']['kind'], 'ROOM')
+        with sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM attempts').fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT count(*) FROM attempt_items').fetchone()[0], 12)
+            self.assertEqual(db.execute('SELECT count(*) FROM user_activity').fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT count(DISTINCT started_at), count(DISTINCT deadline_at) FROM attempts')
+                             .fetchone(), (1, 1))
+        server.send_signal(signal.SIGTERM)
+        self.assert_exit(server, 0)
+
     def test_waiting_startup_expiry_and_idle_timer_with_real_entry(self):
         """Hạn UTC đã lưu: phòng cũ hủy trước ready, phòng còn hạn tự hủy khi không có client."""
         first = self.spawn_node()

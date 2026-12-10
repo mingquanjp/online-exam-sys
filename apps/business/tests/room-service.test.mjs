@@ -8,9 +8,14 @@ import { DeadlineTimers } from '../dist/domain/deadline-timers.js';
 import { openDatabase, withTransaction } from '../dist/storage/database.js';
 import { CatalogRepository } from '../dist/storage/catalog-repository.js';
 import { AttemptGenerator } from '../dist/storage/attempt-generator.js';
+import { AttemptRead } from '../dist/domain/attempt-read.js';
+import { AnswerSave } from '../dist/domain/answer-save.js';
+import { AttemptSubmit } from '../dist/domain/attempt-submit.js';
+import { AttemptFinalizer } from '../dist/domain/attempt-finalizer.js';
 
 const config = { topic_id: '1', easy_count: 1, medium_count: 1, hard_count: 1, duration_seconds: 900 };
 const operation = (n) => n.toString(16).padStart(32, '0');
+const startBody = { room_id: '1', expected_config_version: 1 };
 
 /** @brief DB/timer thật, clock điều khiển; mỗi test dùng dataset tạm độc lập. */
 function fixture(t) {
@@ -575,4 +580,212 @@ test('CANCELLED/ENDED chỉ đọc snapshot, không nhận join/configure/leave 
   assert.equal(f.write('room.configure', '1', { room_id: '1', expected_config_version: 1, name: 'x', config }).error.code,
     'ROOM_NOT_WAITING');
   assert.equal(f.view().value.body.remaining_ms, 0);
+});
+
+test('start tạo đề riêng cả roster offline, giờ chung sau sinh đề và event sau commit', (t) => {
+  const f = fixture(t);
+  f.create();
+  f.write('room.join', '2', { room_id: '1' });
+  f.write('room.join', '3', { room_id: '1' });
+  f.write('room.leave', '3', { room_id: '1' });
+  // Trigger chỉ điều khiển clock test, dùng generator và SQLite thật để mô phỏng thời gian chuẩn bị.
+  f.db.function('fixture_prepared', () => {
+    f.setTime({ utc_ms: 5000, mono_ms: 4100n });
+    return 0;
+  });
+  f.db.exec(`CREATE TRIGGER fixture_prepared AFTER INSERT ON attempt_items
+    BEGIN SELECT fixture_prepared(); END`);
+  const started = f.write('room.start', '1', startBody, operation(100));
+  assert.deepEqual(started, { ok: true, value: { replayed: false, body: {
+    room_id: '1', state: 'RUNNING', started_at: 5000, deadline_at: 905000, my_attempt_id: '1',
+  } } });
+  const rows = f.db.prepare(`SELECT user_id, started_at, deadline_at, state, total_count
+    FROM attempts ORDER BY user_id`).all();
+  assert.deepEqual(rows.map((row) => ({ ...row })), [1, 2].map((user_id) => ({
+    user_id, started_at: 5000, deadline_at: 905000, state: 'OPEN', total_count: 3,
+  })));
+  assert.equal(f.count('attempt_items'), 6);
+  assert.equal(f.count('user_activity'), 2, 'start không nhả activity');
+  for (const row of f.db.prepare(`SELECT attempt_id, count(*) AS n, count(DISTINCT source_question_id) AS unique_n,
+    count(*) FILTER (WHERE difficulty = 'EASY') AS easy,
+    count(*) FILTER (WHERE difficulty = 'MEDIUM') AS medium,
+    count(*) FILTER (WHERE difficulty = 'HARD') AS hard
+    FROM attempt_items GROUP BY attempt_id`).all()) {
+    assert.deepEqual([row.n, row.unique_n, row.easy, row.medium, row.hard], [3, 3, 1, 1, 1]);
+  }
+  assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '1' }), 904100n);
+  assert.equal(f.timers.size, 1, 'thay entry chờ, không thêm timer mỗi thí sinh');
+  const view = f.view('1', '2').value.body;
+  assert.equal(view.my_attempt_id, '2');
+  assert.equal(view.members[1].connected, false);
+  assert.equal(view.remaining_ms, 900000);
+  assert.equal(view.waiting_remaining_ms, null);
+  assert.equal(view.accepts_members, false);
+  assert.deepEqual(f.events.at(-1), { roomId: '1', members: ['1', '2'], reason: 'STARTED' });
+  assert.doesNotMatch(JSON.stringify([started, view, f.events]), /correct_option|snapshot|password|hash/);
+  const read = new AttemptRead(f.db, f.timers, () => ({ utc_ms: 5000, mono_ms: 4100n }));
+  assert.equal(read.get('2', { attempt_id: '2' }).value.attempt.writable, true);
+  assert.equal(read.get('1', { attempt_id: '2' }).error.code, 'NOT_FOUND');
+  assert.doesNotMatch(JSON.stringify(read.items('2', { attempt_id: '2', after_position: 0 })), /correct_option|snapshot/);
+});
+
+test('start kiểm auth/owner/schema/version, C08 và kho hiện tại trước khi tạo bài', (t) => {
+  const f = fixture(t);
+  f.create();
+  f.write('room.join', '2', { room_id: '1' });
+  f.db.exec("UPDATE users SET role = 'ADMIN' WHERE id = 2");
+  assert.equal(f.write('room.start', null, startBody).error.code, 'AUTH_REQUIRED');
+  assert.equal(f.write('room.start', '2', startBody).error.code, 'FORBIDDEN');
+  assert.equal(f.write('room.start', '3', startBody).error.code, 'FORBIDDEN');
+  for (const body of [
+    { room_id: '1' }, { ...startBody, room_id: 1 }, { ...startBody, unknown: true },
+    { ...startBody, expected_config_version: null }, { ...startBody, expected_config_version: 1.5 },
+    { ...startBody, expected_config_version: 2147483648 },
+  ]) {
+    assert.equal(f.write('room.start', '1', body).error.code, 'INVALID_ARGUMENT');
+  }
+  assert.equal(f.write('room.start', '1', { ...startBody, room_id: '999' }).error.code, 'NOT_FOUND');
+  assert.equal(f.write('room.start', '1', { ...startBody, expected_config_version: 0 }).error.code, 'VERSION_CONFLICT');
+  f.write('room.configure', '1', { ...startBody, name: 'Đổi cấu hình', config });
+  assert.deepEqual(f.write('room.start', '1', startBody).error.details, { current_version: 2 });
+  const current = { ...startBody, expected_config_version: 2 };
+  f.setAdmission(false);
+  assert.equal(f.write('room.start', '1', current).error.code, 'RESOURCE_LIMIT');
+  f.setAdmission(true);
+  f.db.exec("UPDATE questions SET active = 0 WHERE difficulty = 'HARD'");
+  const missing = f.write('room.start', '1', current);
+  assert.equal(missing.error.code, 'INSUFFICIENT_QUESTIONS');
+  assert.deepEqual(missing.error.details.available, { easy: 1, medium: 1, hard: 0 });
+  assert.equal(f.count('attempts'), 0);
+  assert.equal(f.count('attempt_items'), 0);
+  assert.equal(f.events.filter((event) => event.reason === 'STARTED').length, 0);
+  assert.equal(f.view().value.body.room.state, 'WAITING');
+  f.db.exec('UPDATE topics SET active = 0 WHERE id = 1');
+  assert.deepEqual(f.write('room.start', '1', current).error.details.available, { easy: 0, medium: 0, hard: 0 });
+});
+
+test('start replay/operation.get sau deadline, op mới không sinh lại bài hoặc reset giờ', (t) => {
+  const f = fixture(t);
+  f.create();
+  const started = f.write('room.start', '1', startBody, operation(100));
+  const deadline = f.timers.getDeadline({ kind: 'ROOM', id: '1' });
+  const eventCount = f.events.length;
+  f.setTime({ utc_ms: 9999999, mono_ms: deadline });
+  f.setAdmission(false);
+  assert.deepEqual(f.write('room.start', '1', startBody, operation(100)), {
+    ok: true, value: { body: started.value.body, replayed: true },
+  });
+  assert.deepEqual(f.read('operation.get', '1', { operation_id: operation(100) }).value.body.receipt,
+    { type: 'room.start', body: started.value.body });
+  assert.equal(f.write('room.start', '1', { ...startBody, expected_config_version: 2 }, operation(100)).error.code,
+    'OPERATION_CONFLICT');
+  f.setAdmission(true);
+  assert.equal(f.write('room.start', '1', startBody).error.code, 'ROOM_NOT_WAITING');
+  assert.equal(f.count('attempts'), 1);
+  assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '1' }), deadline);
+  assert.equal(f.events.length, eventCount);
+  const read = new AttemptRead(f.db, f.timers, () => ({ utc_ms: 9999999, mono_ms: deadline }));
+  assert.equal(read.get('1', { attempt_id: started.value.body.my_attempt_id }).value.attempt.writable, false);
+});
+
+for (const [name, sql] of [
+  ['generator giữa roster', `BEFORE INSERT ON attempt_items
+    WHEN (SELECT user_id FROM attempts WHERE id = NEW.attempt_id) = 2`],
+  ['cập nhật giờ chung', `BEFORE UPDATE OF started_at ON attempts WHEN NEW.user_id = 2`],
+  ['chuyển RUNNING', `BEFORE UPDATE OF state ON rooms WHEN NEW.state = 'RUNNING'`],
+  ['ghi receipt', `BEFORE INSERT ON operations WHEN NEW.operation_type = 'room.start'`],
+]) {
+  test(`start rollback toàn bộ khi lỗi ${name}, giữ timer chờ và cho thử lại cùng op`, (t) => {
+    const f = fixture(t);
+    f.create();
+    f.write('room.join', '2', { room_id: '1' });
+    const deadline = f.timers.getDeadline({ kind: 'ROOM', id: '1' });
+    const eventCount = f.events.length;
+    const operationCount = f.count('operations');
+    f.db.exec(`CREATE TRIGGER fixture_start ${sql} BEGIN SELECT RAISE(ABORT, 'fixture'); END`);
+    assert.equal(f.write('room.start', '1', startBody, operation(100)).error.code, 'DATABASE_ERROR');
+    assert.equal(f.count('attempts'), 0);
+    assert.equal(f.count('attempt_items'), 0);
+    assert.equal(f.count('operations'), operationCount);
+    assert.equal(f.count('user_activity'), 2);
+    assert.equal(f.view().value.body.room.state, 'WAITING');
+    assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '1' }), deadline);
+    assert.equal(f.events.length, eventCount);
+    f.db.exec('DROP TRIGGER fixture_start');
+    assert.equal(f.write('room.start', '1', startBody, operation(100)).ok, true);
+    assert.equal(f.count('attempts'), 2);
+  });
+}
+
+test('hết hạn chờ trước BEGIN hoặc trong sinh đề không được start/để lại bài dở', (t) => {
+  const f = fixture(t);
+  f.create();
+  const deadline = f.timers.getDeadline({ kind: 'ROOM', id: '1' });
+  f.setTime({ utc_ms: 1801000, mono_ms: deadline });
+  assert.equal(f.write('room.start', '1', startBody).error.code, 'ROOM_WAIT_EXPIRED');
+  f.setTime({ utc_ms: 1800999, mono_ms: deadline - 1n });
+  f.db.function('fixture_expired', () => {
+    f.setTime({ utc_ms: 1801000, mono_ms: deadline });
+    return 0;
+  });
+  f.db.exec(`CREATE TRIGGER fixture_expired AFTER INSERT ON attempt_items
+    BEGIN SELECT fixture_expired(); END`);
+  assert.equal(f.write('room.start', '1', startBody).error.code, 'ROOM_WAIT_EXPIRED');
+  assert.equal(f.count('attempts'), 0);
+  assert.equal(f.count('attempt_items'), 0);
+  assert.equal(f.view().value.body.room.state, 'WAITING');
+  assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '1' }), deadline);
+  assert.equal(f.timers.runDue(), 1);
+  assert.equal(f.view().value.body.room.cancel_reason, 'WAIT_TIMEOUT');
+  assert.equal(f.write('room.start', '1', startBody).error.code, 'ROOM_CANCELLED');
+});
+
+test('join/leave/start/cancel theo thứ tự commit và timer chờ cũ không hủy RUNNING', (t) => {
+  const f = fixture(t);
+  f.create();
+  f.create('4');
+  f.write('room.cancel', '4', { room_id: '2' });
+  assert.equal(f.write('room.start', '4', { room_id: '2', expected_config_version: 1 }).error.code, 'ROOM_CANCELLED');
+  f.write('room.join', '2', { room_id: '1' });
+  f.write('room.join', '3', { room_id: '1' });
+  f.write('room.leave', '3', { room_id: '1' });
+  f.write('room.start', '1', startBody);
+  assert.equal(f.count('attempts'), 2);
+  assert.equal(f.write('room.join', '3', { room_id: '1' }).error.code, 'ROOM_NOT_WAITING');
+  assert.equal(f.write('room.leave', '2', { room_id: '1' }).error.code, 'ROOM_NOT_WAITING');
+  assert.equal(f.write('room.cancel', '1', { room_id: '1' }).error.code, 'ROOM_NOT_WAITING');
+  // Callback đã được xếp trước start vẫn phải đọc lại state; không xóa deadline mới.
+  const deadline = f.timers.getDeadline({ kind: 'ROOM', id: '1' });
+  f.service.expireWaitingRoom('1');
+  assert.equal(f.view().value.body.room.state, 'RUNNING');
+  assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '1' }), deadline);
+  assert.equal(f.count('user_activity'), 2);
+});
+
+test('start roster 50 dùng chung một deadline, lưu/nộp thật và khóa write tại hạn', (t) => {
+  const f = fixture(t);
+  f.create();
+  for (let n = 2; n <= 50; n++) {
+    assert.equal(f.write('room.join', String(n), { room_id: '1' }).ok, true);
+  }
+  const started = f.write('room.start', '1', startBody);
+  assert.equal(started.ok, true);
+  assert.equal(f.count('attempts'), 50);
+  assert.equal(f.count('attempt_items'), 150);
+  assert.equal(f.timers.size, 1);
+  const attemptId = started.value.body.my_attempt_id;
+  const now = () => ({ utc_ms: 1000, mono_ms: 100n });
+  const answers = new AnswerSave(f.db, f.timers, () => false, now);
+  const submits = new AttemptSubmit(f.db, new AttemptFinalizer(f.db), f.timers, () => false, now);
+  assert.equal(answers.save('1', operation(1000), {
+    attempt_id: attemptId, position: 1, selected_option: 'A', expected_revision: 0,
+  }).ok, true);
+  assert.equal(submits.submit('1', operation(1001), { attempt_id: attemptId }).ok, true);
+  assert.equal(f.view().value.body.room.state, 'RUNNING', 'nộp sớm không tự kết thúc phòng');
+  assert.equal(f.count('user_activity'), 50);
+  const deadline = f.timers.getDeadline({ kind: 'ROOM', id: '1' });
+  const late = new AnswerSave(f.db, f.timers, () => false, () => ({ utc_ms: 901000, mono_ms: deadline }));
+  assert.equal(late.save('2', operation(1002), {
+    attempt_id: '2', position: 1, selected_option: 'B', expected_revision: 0,
+  }).error.code, 'FINALIZATION_PENDING');
 });
