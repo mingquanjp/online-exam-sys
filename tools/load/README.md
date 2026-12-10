@@ -1,11 +1,100 @@
-# Load harness
+# Driver tải nhỏ — SCRUM-31 / EXAM-T23
 
-Chưa có bot giao thức sản phẩm. Các probe ở tools/ là nghiên cứu thành phần,
-giữ nguyên. Harness tương lai phải theo tài liệu 04, dùng TCP thật/50 tài khoản,
-kiểm tra dữ liệu bằng oracle và không coi echo loopback là nghiệm thu LAN.
+Python **3.11+**, chỉ dùng thư viện chuẩn (`asyncio.Barrier` có từ 3.11).
+Đây là công cụ kiểm thử NET đã cho phép ở 04 §6, không thay client C sản phẩm.
+Mặc định mỗi bot mở một TCP, hello → login → state.get → ping. Mọi bot đã
+login xong mới chạy behavior, cùng giữ stream tới khi nhóm hoàn tất.
 
-C11/C12 đã chốt: Minh Quân chủ trì driver/scheduler/barrier, thu số đo và mẫu
-report; Hoàng Quân behavior đề/save/submit/practice, seed bank và oracle DB/scorer.
-Một harness dùng chung, cùng review/chạy; chưa có bot sản phẩm được triển khai.
-Lịch/đếm mẫu, warmup/drain và latency theo [tài liệu 04](../../docs/04-capacity-and-validation.md)
-§3.1/§8; retry không tính như logical save mới.
+## Chạy
+
+Build server và business theo hướng dẫn setup. Dùng **DB test riêng**, seed
+S bằng CLI hiện có khi server dừng (không seed lên DB đang sử dụng):
+
+```sh
+npm run build:business
+npm run configure:native
+npm run build:native
+build/dev/bin/exam-server --seed S --config /absolute/test/server.json
+build/dev/bin/exam-server --config /absolute/test/server.json
+```
+
+Config server theo `config/README.md`; chọn DB/log/port riêng cho test.
+Seed S tạo `seed_user_01`..`seed_user_50`, dùng mật khẩu USER nhập lúc seed.
+Tạo file `/tmp/exam-accounts.json` chỉ chứa tên tài khoản:
+
+```json
+["seed_user_01", "seed_user_02", "seed_user_03", "seed_user_04", "seed_user_05"]
+```
+
+Từ terminal khác:
+
+```sh
+python3.11 tools/load/driver.py --host 127.0.0.1 --port 9000 \
+  --accounts /tmp/exam-accounts.json --timeout 5 --seed 1 \
+  --output test-results/load-small/report.json
+```
+
+Thay port bằng port test đã cấu hình. Nhập mật khẩu USER tại prompt; không
+đặt mật khẩu trong argv/file tài khoản/Git. CLI không đọc `.env`.
+Exit 0 = probe PASS; 1 = run FAIL (có report); 2 = input/output không hợp lệ.
+Không coi process exit 0 là nghiệm thu ca thi hoặc tải 50 người.
+
+## Interface cho EXAM-T24/T32
+
+Import `run`, truyền coroutine `behavior(bot, context)`. Runner lo hello/login
+và cleanup, behavior gọi `await bot.request(type, body, operation_id=None,
+logical_id=None)`; nhận response đầy đủ **chỉ trong RAM**. Một bot chỉ gửi một
+request đang chờ tại một thời điểm; không gọi request song song trên cùng bot.
+
+Context có `seed`, `random` (Random riêng từng bot, tái lập từ seed + bot ID),
+`barrier` (`await context['barrier'].wait()`, chỉ gồm bot auth thành công).
+Có thể dùng `asyncio.sleep` với deadline monotonic cho lịch tiếp theo; chưa có
+scheduler steady/burst trong ticket này. Behavior hiện giới hạn `4 * timeout`
+giây; T32 bổ sung cửa sổ workload dài, heartbeat và thống kê lịch tương ứng.
+Barrier bị thiếu peer được timeout behavior giải phóng, không treo runner.
+
+Request ghi request ID mới mỗi lần gửi. Nếu behavior chủ động retry một thao
+tác đã bị server từ chối, truyền cùng `logical_id`, operation ID và body; runner
+không tự retry hoặc tự replay lệnh ghi. Sau timeout/EOF/sai correlation, stream
+bị đóng: không gửi retry lên stream có thể còn response cũ. Reconnect/recovery
+nghiệp vụ tiếp tục ở consumer, không được coi UNKNOWN là thành công.
+
+Trace chỉ ghi bot ID số, type, logical/request/operation ID, attempt, sent,
+start/end monotonic, RTT, status và mã lỗi. Không ghi tên tài khoản, password,
+resume token, body/đáp án/key hay raw exception. Behavior tiếp theo cần bổ sung
+ACK/revision an toàn cho oracle theo T24/T61; không dump toàn response.
+
+## Report và kiểm chứng
+
+- `bots`: trạng thái kết nối/hello, auth và behavior từng bot.
+- `summary`: logical operations, network attempts/retries, outcomes và lỗi.
+- `by_type`: thống kê từng loại lệnh, tránh gộp login/ping thành save latency.
+- `trace`: metadata từng lần gửi. Logical latency từ lần bắt đầu đầu tiên đến
+  ACK cuối, gồm retry; RTT từng attempt riêng. Percentile nearest rank trên
+  ACK thành công, không có mẫu thì `null`; lỗi không biến thành latency 0.
+- PASS chỉ khi mọi bot hoàn thành và mỗi logical operation cuối cùng ACK.
+  Connection/auth/protocol failure luôn FAIL; timeout/EOF sau gửi là UNKNOWN.
+- Các AC-15/16, thi đầy đủ và DB oracle giữ NOT_RUN. AC-18 chỉ kiểm trace của
+  driver ở phạm vi này; không suy toàn hệ thống logging đã nghiệm thu.
+
+Ví dụ cấu trúc summary cho 5 bot thành công (minh họa số đếm, không là benchmark):
+
+```json
+{"status":"PASS","summary":{"logical_operations":20,"network_attempts":20,
+"retries":0,"outcomes":{"ACK":20},"errors":{}}}
+```
+
+Chạy regression và tích hợp thật trên DB tạm:
+
+```sh
+npm run build:business
+python3.11 -m unittest discover -s tools/load -p 'test_*.py' -v
+```
+
+Test tái sử dụng CLI `--seed S`, launcher thật và waiter test hiện có; không
+chèn user trực tiếp SQLite. Fixture TCP kiểm split frame/event/correlation,
+connection/auth failure, timeout/EOF, đếm logical/retry và không lộ secret.
+Run thực cần ghi commit/build, config test, Python/Node/SQLite, máy/topology
+cùng report. Kết quả loopback 5 bot không thay LAN hai máy, oracle hay 50
+thí sinh; các profile/lịch 9000 save và phép đo tài nguyên đầy đủ thuộc T24/T32/T61.
+Các probe echo cũ ở tools/ giữ nguyên, không dùng làm nghiệm thu sản phẩm.

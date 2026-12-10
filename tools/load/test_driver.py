@@ -1,0 +1,195 @@
+"""Kiểm driver trên TCP fixture và launcher sản phẩm, chỉ dùng DB tạm."""
+import asyncio
+import json
+from pathlib import Path
+import secrets
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from driver import run, summarize
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class DriverTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.mode = 'ok'
+        self.active = 0
+        self.peak = 0
+        self.server = await asyncio.start_server(self.peer, '127.0.0.1', 0)
+        self.addAsyncCleanup(self.cleanup)
+        self.port = self.server.sockets[0].getsockname()[1]
+
+    async def cleanup(self):
+        """Ngừng listener fixture sau mỗi ca."""
+        self.server.close()
+        await self.server.wait_closed()
+
+    async def peer(self, reader, writer):
+        """Event xen response và split header để kiểm framing/correlation."""
+        self.active += 1
+        self.peak = max(self.peak, self.active)
+        try:
+            while True:
+                size = struct.unpack('!I', await reader.readexactly(4))[0]
+                request = json.loads(await reader.readexactly(size))
+                if self.mode == 'timeout':
+                    await reader.read()
+                    return
+                if self.mode == 'close':
+                    return
+                if self.mode == 'oversize':
+                    writer.write(struct.pack('!I', 65537))
+                    await writer.drain()
+                    return
+                reply = dict(request, kind='response', ok=True, effect='NONE', error=None,
+                             body={'resume_token': 'private-token-fixture'})
+                if self.mode == 'wrong-id':
+                    reply['request_id'] = '0' * 32
+                if self.mode == 'auth-error' and request['type'] == 'auth.login':
+                    reply.update(ok=False, error={'code': 'INVALID_CREDENTIALS'})
+                event = {'v': 1, 'kind': 'event', 'type': 'room.changed'}
+                for value in [event, reply]:
+                    payload = json.dumps(value).encode()
+                    frame = struct.pack('!I', len(payload)) + payload
+                    writer.write(frame[:1])
+                    await writer.drain()
+                    writer.write(frame[1:])
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            self.active -= 1
+            writer.close()
+            await writer.wait_closed()
+
+    async def test_five_bots_events_and_safe_trace(self):
+        report = await run('127.0.0.1', self.port, [f'user{i}' for i in range(5)], 'secret-fixture')
+        self.assertEqual(report['status'], 'PASS')
+        self.assertEqual(self.peak, 5)
+        self.assertEqual(report['summary']['network_attempts'], 20)
+        self.assertEqual(report['summary']['outcomes'], {'ACK': 20})
+        self.assertNotIn('secret-fixture', json.dumps(report))
+        self.assertNotIn('private-token-fixture', json.dumps(report))
+
+    async def test_rejections_timeout_eof_and_correlation(self):
+        for mode in ['auth-error', 'timeout', 'close', 'wrong-id', 'oversize']:
+            self.mode = mode
+            report = await run('127.0.0.1', self.port, ['user1'], 'fixture', timeout=.1)
+            self.assertEqual(report['status'], 'FAIL', mode)
+            self.assertNotEqual(report['summary']['outcomes'], {'ACK': 4}, mode)
+            if mode in ['timeout', 'close']:
+                self.assertEqual(report['summary']['outcomes'], {'UNKNOWN': 1})
+
+    async def test_connection_failure_is_not_pass(self):
+        self.server.close()
+        await self.server.wait_closed()
+        report = await run('127.0.0.1', self.port, ['user1'], 'fixture', timeout=.1)
+        self.assertEqual(report['status'], 'FAIL')
+        self.assertEqual(report['summary']['network_attempts'], 0)
+
+
+    async def test_caught_request_failure_still_fails_run(self):
+        async def behavior(bot, context):
+            self.mode = 'wrong-id'
+            try:
+                await bot.request('state.get', {})
+            except ValueError:
+                pass
+        report = await run('127.0.0.1', self.port, ['user1'], 'fixture', behavior=behavior)
+        self.assertEqual(report['status'], 'FAIL')
+        self.assertEqual(report['summary']['outcomes'], {'ACK': 2, 'UNKNOWN': 1})
+
+    async def test_retry_keeps_one_logical_operation(self):
+        trace = [dict(bot_id=1, type='answer.save', logical_id='op1', attempt=1,
+                      status='UNKNOWN', code='TimeoutError', sent=True, start_mono=1, end_mono=2),
+                 dict(bot_id=1, type='answer.save', logical_id='op1', attempt=2,
+                      status='ACK', code=None, sent=True, start_mono=3, end_mono=4)]
+        report = summarize(trace)
+        self.assertEqual(report['logical_operations'], 1)
+        self.assertEqual(report['network_attempts'], 2)
+        self.assertEqual(report['retries'], 1)
+        self.assertEqual(report['logical_latency_ms']['p95'], 3000)
+        self.assertIsNone(summarize([])['logical_latency_ms']['p95'])
+
+
+class ProductTests(unittest.TestCase):
+    def test_five_logins_real_launcher_and_cli_failure(self):
+        """Seed S offline bằng CLI sẵn có; runner không ghi DB bypass."""
+        binary = ROOT / 'build/dev/bin/exam-server'
+        self.assertTrue(binary.exists(), 'build native first')
+        with tempfile.TemporaryDirectory(prefix='exam-load-') as temp:
+            directory = Path(temp)
+            with socket.socket() as probe:
+                probe.bind(('127.0.0.1', 0))
+                port = probe.getsockname()[1]
+            config = directory / 'server.json'
+            config.write_text(json.dumps({
+                'bind_host': '127.0.0.1', 'port': port,
+                'database_path': str(directory / 'exam.sqlite3'),
+                'log_directory': str(directory / 'log'), 'node_executable': shutil.which('node'),
+                'business_entry_path': str(ROOT / 'apps/business/dist/main.js')}))
+            password = secrets.token_urlsafe(16)
+            seeded = subprocess.run([str(binary), '--seed', 'S', '--config', str(config)],
+                                    input=f'{secrets.token_urlsafe(16)}\n{password}\n', text=True,
+                                    capture_output=True, timeout=45)
+            self.assertEqual(seeded.returncode, 0, 'temporary seed failed')
+            child = subprocess.Popen([str(binary), '--config', str(config)],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                # Tái dùng waiter đồng bộ đã có; không dùng nó làm transport async.
+                sys.path.insert(0, str(ROOT / 'tests'))
+                from launcher_test import wait_for
+                def ready():
+                    """Chỉ probe listener; không tạo dữ liệu nghiệp vụ."""
+                    try:
+                        with socket.create_connection(('127.0.0.1', port), timeout=.1):
+                            return True
+                    except OSError:
+                        return False
+                wait_for(ready)
+                accounts = [f'seed_user_{i:02d}' for i in range(1, 6)]
+                report = asyncio.run(run('127.0.0.1', port, accounts, password))
+                self.assertEqual(report['status'], 'PASS', report)
+                self.assertEqual(sum(row['authenticated'] for row in report['bots']), 5)
+                self.assertEqual(report['summary']['network_attempts'], 20)
+                self.assertNotIn(password, json.dumps(report))
+                account_path = directory / 'accounts.json'
+                account_path.write_text(json.dumps(accounts))
+                output = directory / 'report.json'
+                command = [sys.executable, str(ROOT / 'tools/load/driver.py'),
+                           '--host', '127.0.0.1', '--port', str(port),
+                           '--accounts', str(account_path), '--output', str(output)]
+                success = subprocess.run(command, input=password + '\n', text=True,
+                                         capture_output=True, timeout=30)
+                self.assertEqual(success.returncode, 0)
+                accepted = json.loads(output.read_text())
+                self.assertEqual(accepted['summary']['outcomes'], {'ACK': 20})
+                self.assertEqual(accepted['by_type']['auth.login']['outcomes'], {'ACK': 5})
+                self.assertNotIn(password, output.read_text() + success.stdout + success.stderr)
+                result = subprocess.run([sys.executable, str(ROOT / 'tools/load/driver.py'),
+                                         '--host', '127.0.0.1', '--port', str(port),
+                                         '--accounts', str(account_path), '--output', str(output)],
+                                        input='wrong-test-password\n', text=True,
+                                        capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 1)
+                rejected = json.loads(output.read_text())
+                self.assertEqual(rejected['status'], 'FAIL')
+                self.assertEqual(rejected['summary']['errors']['INVALID_CREDENTIALS'], 5)
+            finally:
+                child.send_signal(signal.SIGTERM)
+                try:
+                    child.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+
+
+if __name__ == '__main__':
+    unittest.main()
