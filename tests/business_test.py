@@ -709,6 +709,113 @@ class BusinessTests(unittest.TestCase):
         server.send_signal(signal.SIGTERM)
         self.assert_exit(server, 0)
 
+    def test_real_tcp_operation_lookup_after_lost_ack(self):
+        """Tra receipt thật sau reconnect và kiểm quyền theo role hiện hành."""
+        admin_password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+        seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
+                                input=f'{admin_password}\n{user_password}\n', text=True,
+                                capture_output=True, timeout=15)
+        self.assertEqual(seeded.returncode, 0, 'temporary seed F failed')
+        index = 0
+
+        def start():
+            child = subprocess.Popen([BINARY, '--config', str(self.path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.children.append(child)
+            return child
+
+        def stop(child):
+            child.send_signal(signal.SIGTERM)
+            child.communicate(timeout=5)
+            self.assertEqual(child.returncode, 0)
+
+        def send(sock, kind, body, operation_id=None):
+            nonlocal index
+            index += 1
+            request_id = f'{index:032x}'
+            sock.sendall(frame(dict(v=1, kind='request', request_id=request_id, type=kind,
+                                    operation_id=operation_id, body=body)))
+            return request_id
+
+        def call(sock, kind, body):
+            request_id = send(sock, kind, body)
+            reply = receive(sock)
+            self.assertEqual((reply['request_id'], reply['type'], reply['operation_id']), (request_id, kind, None))
+            return reply
+
+        def connect():
+            try:
+                return socket.create_connection(('127.0.0.1', self.port), timeout=0.2)
+            except OSError:
+                return None
+
+        def hello():
+            sock = wait_for(connect)
+            self.sockets.append(sock)
+            sock.settimeout(5)
+            self.assertTrue(call(sock, 'sys.hello', {'client_name': 'operation-test', 'client_version': '1'})['ok'])
+            return sock
+
+        operation = secrets.token_hex(16)
+        lookup = {'operation_id': operation}
+        child = start()
+        admin = hello()
+        self.assertEqual(call(admin, 'operation.get', lookup)['error']['code'], 'AUTH_REQUIRED')
+        credentials = {'username': 'seed_admin', 'password': admin_password}
+        logged_in = call(admin, 'auth.login', credentials)
+        self.assertTrue(logged_in['ok'])
+        token = logged_in['body']['resume_token']
+        # Bỏ ACK và đóng TCP sau khi một kết nối SQLite chỉ đọc thấy receipt đã commit.
+        send(admin, 'admin.question.create', dict(topic_id='1', difficulty='EASY', prompt='Câu hỏi test',
+             options=dict(A='a', B='b', C='c', D='d'), correct_option='D', active=True), operation)
+        with sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True) as db:
+            receipt = wait_for(lambda: db.execute('SELECT receipt FROM operations WHERE operation_id = ?', (operation,)).fetchone())
+        self.assertIsNotNone(receipt)
+        admin.close()
+
+        owner = hello()
+        self.assertTrue(call(owner, 'auth.resume', {'resume_token': token})['ok'])
+        found = call(owner, 'operation.get', lookup)
+        self.assertTrue(found['ok'], found['error'])
+        self.assertEqual((found['effect'], found['replayed']), ('NONE', False))
+        self.assertEqual(found['body'], {'found': True, 'receipt': {'type': 'admin.question.create',
+                                                                  'body': {'question_id': '13', 'version': 1}}})
+        missing = {'found': False, 'receipt': None}
+        self.assertEqual(call(owner, 'operation.get', {'operation_id': '0' * 32})['body'], missing)
+        self.assertEqual(call(owner, 'operation.get', {'operation_id': 'wrong'})['error']['code'], 'INVALID_ARGUMENT')
+        other = hello()
+        self.assertTrue(call(other, 'auth.login', {'username': 'seed_user_01', 'password': user_password})['ok'])
+        self.assertEqual(call(other, 'operation.get', lookup)['body'], missing)
+        stop(child)
+
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE users SET role='USER', auth_version=auth_version + 1 WHERE username_key='seed_admin'")
+            db.execute('''INSERT INTO rooms (id, owner_id, name, topic_id, easy_count, medium_count, hard_count,
+                       duration_seconds, created_at, waiting_expires_at)
+                       VALUES (1, 2, 'Phòng test', 1, 4, 5, 3, 60, 1, 1800001)''')
+            db.execute('''INSERT INTO attempts (id, user_id, kind, state, topic_id, easy_count, medium_count, hard_count,
+                       duration_seconds, total_count, started_at, deadline_at, finalized_at, finalize_reason, correct_count)
+                       VALUES (1, 1, 'PRACTICE', 'FINALIZED', 1, 1, 0, 0, 60, 1, 1, 60001, 10, 'EARLY_SUBMIT', 0)''')
+            # Các receipt fixture chỉ kiểm quyền đọc. Luồng ghi bài và phòng chưa nối ở PR này.
+            saved_ids = {}
+            for kind, body in [('room.leave', {'room_id': '1'}), ('room.join', {'room_id': '1'}),
+                               ('room.create', {'room_id': '1'}), ('answer.save', {'attempt_id': '1', 'revision': 1})]:
+                saved_ids[kind] = secrets.token_hex(16)
+                db.execute('INSERT INTO operations VALUES (1, ?, ?, 1, ?, ?, 11)',
+                           (saved_ids[kind], kind, '0' * 64, json.dumps(body)))
+        child = start()
+        owner = hello()
+        self.assertTrue(call(owner, 'auth.login', credentials)['ok'])
+        denied = call(owner, 'operation.get', lookup)
+        self.assertEqual(denied['error']['code'], 'FORBIDDEN')
+        self.assertIsNone(denied['body'])
+        for kind in ('room.leave', 'answer.save'):
+            allowed = call(owner, 'operation.get', {'operation_id': saved_ids[kind]})
+            self.assertEqual(allowed['body']['receipt']['type'], kind)
+        for kind in ('room.join', 'room.create'):
+            blocked = call(owner, 'operation.get', {'operation_id': saved_ids[kind]})
+            self.assertEqual(blocked['error']['code'], 'FORBIDDEN')
+        stop(child)
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
