@@ -541,6 +541,106 @@ class BusinessTests(unittest.TestCase):
         self.assertNotIn('private-fixture-value', log)
         self.assertNotIn(old_token, log)
 
+    def test_real_tcp_attempt_reads_and_answer_save(self):
+        """Đọc đề riêng, lưu đáp án và đối soát revision qua C/Auth/SQLite thật."""
+        admin_password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+        seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
+                                input=f'{admin_password}\n{user_password}\n', text=True,
+                                capture_output=True, timeout=30)
+        self.assertEqual(seeded.returncode, 0, 'temporary seed F failed')
+        server = subprocess.Popen([BINARY, '--config', str(self.path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.children.append(server)
+        index = 0
+
+        def call(sock, kind, body, operation=None):
+            nonlocal index
+            index += 1
+            request_id = f'{index:032x}'
+            sock.sendall(frame({'v': 1, 'kind': 'request', 'request_id': request_id,
+                                'type': kind, 'operation_id': operation, 'body': body}))
+            while True:
+                reply = receive(sock)
+                if reply['kind'] == 'event':
+                    self.assertEqual(reply['type'], 'room.changed')
+                    continue
+                self.assertEqual((reply['request_id'], reply['type'], reply['operation_id']),
+                                 (request_id, kind, operation))
+                return reply
+
+        def connect():
+            try:
+                return socket.create_connection(('127.0.0.1', self.port), timeout=0.2)
+            except OSError:
+                return None
+
+        sockets = []
+        for _ in range(2):
+            sock = wait_for(connect)
+            sock.settimeout(5)
+            self.sockets.append(sock)
+            sockets.append(sock)
+            self.assertTrue(call(sock, 'sys.hello', {'client_name': 'attempt-test', 'client_version': '1'})['ok'])
+        owner, outsider = sockets
+        metadata = {'attempt_id': '1'}
+        page = {**metadata, 'after_position': 0}
+        choice = {**metadata, 'position': 1, 'selected_option': 'B', 'expected_revision': 0}
+        operation = secrets.token_hex(16)
+        commands = [('attempt.get', metadata, None), ('attempt.items', page, None), ('answer.save', choice, operation)]
+        for kind, body, op in commands:
+            self.assertEqual(call(owner, kind, body, op)['error']['code'], 'AUTH_REQUIRED')
+        for sock, username in [(owner, 'seed_user_01'), (outsider, 'seed_user_02')]:
+            self.assertTrue(call(sock, 'auth.login', {'username': username, 'password': user_password})['ok'])
+        config = {'topic_id': None, 'easy_count': 4, 'medium_count': 5, 'hard_count': 3, 'duration_seconds': 1800}
+        created = call(owner, 'room.create', {'name': 'Phòng kiểm tra dispatcher', 'config': config}, secrets.token_hex(16))
+        self.assertTrue(created['ok'], created['error'])
+        room_id = created['body']['room_id']
+
+        # Chỉ DB tạm của test: room.create đã đăng ký hạn monotonic. Gán snapshot trực tiếp vì room.start thuộc SCRUM-29.
+        with sqlite3.connect(self.db) as db:
+            db.execute('PRAGMA foreign_keys = ON')
+            db.execute("""UPDATE rooms SET state = 'RUNNING', started_at = created_at,
+                deadline_at = waiting_expires_at WHERE id = ?""", (room_id,))
+            db.execute("""INSERT INTO attempts (id, user_id, room_id, kind, state, topic_id, easy_count, medium_count,
+                hard_count, duration_seconds, total_count, started_at, deadline_at)
+                SELECT 1, owner_id, id, 'EXAM', 'OPEN', topic_id, easy_count, medium_count, hard_count,
+                    duration_seconds, easy_count + medium_count + hard_count, started_at, deadline_at
+                FROM rooms WHERE id = ?""", (room_id,))
+            db.execute("""INSERT INTO attempt_items
+                SELECT 1, row_number() OVER (ORDER BY q.id), q.id, q.version, q.topic_id,
+                    t.name, q.difficulty, q.prompt, q.option_a, q.option_b, q.option_c, q.option_d, q.correct_option
+                FROM questions q JOIN topics t ON t.id = q.topic_id""")
+        for kind, body, op in commands:
+            self.assertEqual(call(outsider, kind, body, op)['error']['code'], 'NOT_FOUND')
+        current = call(owner, 'attempt.get', metadata)
+        self.assertTrue(current['ok'], current['error'])
+        self.assertEqual(current['effect'], 'NONE')
+        self.assertEqual(current['body']['answers'], [])
+        self.assertTrue(current['body']['attempt']['writable'])
+        self.assertFalse(current['body']['attempt']['result_available'])
+        first = call(owner, 'attempt.items', page)
+        self.assertTrue(first['ok'], first['error'])
+        self.assertEqual(first['effect'], 'NONE')
+        self.assertEqual(first['body']['next_after_position'], 5)
+        self.assertEqual(set(first['body']['items'][0]), {'position', 'topic_name', 'difficulty', 'prompt', 'options'})
+        following = call(owner, 'attempt.items', {**page, 'after_position': first['body']['next_after_position']})
+        self.assertEqual([item['position'] for item in following['body']['items']], list(range(6, 11)))
+        self.assertEqual(call(owner, 'attempt.items', {**page, 'limit': 6})['error']['code'], 'INVALID_ARGUMENT')
+
+        saved = call(owner, 'answer.save', choice, operation)
+        self.assertTrue(saved['ok'], saved['error'])
+        self.assertEqual((saved['effect'], saved['replayed'], saved['body']['revision']), ('APPLIED', False, 1))
+        receipt = call(owner, 'operation.get', {'operation_id': operation})
+        self.assertEqual(receipt['body']['receipt'], {'type': 'answer.save', 'body': saved['body']})
+        replay = call(owner, 'answer.save', choice, operation)
+        self.assertEqual((replay['effect'], replay['replayed'], replay['body']), ('APPLIED', True, saved['body']))
+        rejected = call(owner, 'answer.save', {**choice, 'selected_option': 'C'}, secrets.token_hex(16))
+        self.assertEqual((rejected['effect'], rejected['error']['code'], rejected['error']['details']),
+                         ('NONE', 'REVISION_CONFLICT', {'current_revision': 1}))
+        refreshed = call(owner, 'attempt.get', metadata)
+        self.assertEqual(refreshed['body']['answers'], [{k: v for k, v in saved['body'].items() if k != 'attempt_id'}])
+        server.send_signal(signal.SIGTERM)
+        self.assert_exit(server, 0)
+
     def test_real_tcp_room_core_receipt_and_presence(self):
         """Room qua auth/C/BP/SQLite thật; dữ liệu F được seed offline trước khi listen."""
         seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
