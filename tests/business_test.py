@@ -923,6 +923,119 @@ class BusinessTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM user_activity').fetchone()[0], 2)
             self.assertEqual(db.execute('SELECT count(DISTINCT started_at), count(DISTINCT deadline_at) FROM attempts')
                              .fetchone(), (1, 1))
+        self.assertEqual(call(resumed, 'room.end', room, secrets.token_hex(16))['error']['code'], 'FORBIDDEN')
+        end_operation = secrets.token_hex(16)
+        ended = call(host, 'room.end', room, end_operation)
+        self.assertTrue(ended['ok'], ended['error'])
+        self.assertEqual(set(ended['body']), {'room_id', 'state', 'ended_at'})
+        self.assertEqual(ended['body']['state'], 'ENDED')
+        self.assertTrue(call(host, 'room.end', room, end_operation)['replayed'])
+        self.assertEqual(call(host, 'room.end', room, secrets.token_hex(16))['body'], ended['body'])
+        self.assertEqual(call(host, 'operation.get', {'operation_id': end_operation})['body']['receipt'],
+                         {'type': 'room.end', 'body': ended['body']})
+        self.assertEqual(call(host, 'state.get', {})['body']['activity']['kind'], 'NONE')
+        self.assertEqual(call(resumed, 'state.get', {})['body']['activity']['kind'], 'NONE')
+        result = call(resumed, 'result.get', {'attempt_id': own_id})
+        self.assertTrue(result['ok'], result['error'])
+        self.assertEqual(result['body']['result']['finalize_reason'], 'EARLY_SUBMIT')
+        self.assertEqual(result['body']['result']['finalized_at'], submitted['body']['finalized_at'])
+        self.assertEqual(len(call(host, 'room.results', room)['body']['items']), 2)
+        self.assertEqual(call(resumed, 'room.results', room)['error']['code'], 'FORBIDDEN')
+        self.assertTrue(any(event['type'] == 'room.changed' and event['body']['reason'] == 'ENDED' for event in events))
+        self.assertNotIn('correct_option', json.dumps([ended, result, events]))
+        with sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM user_activity').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT finalize_reason FROM attempts ORDER BY user_id').fetchall(),
+                             [('HOST_END',), ('EARLY_SUBMIT',)])
+        server.send_signal(signal.SIGTERM)
+        self.assert_exit(server, 0)
+
+    def test_real_tcp_exam_deadline_with_every_client_offline(self):
+        """Thi 60 giây thật, mọi client đóng; idle dispatcher tự chốt trước khi có resume/query."""
+        admin_password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+        seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
+                                input=f'{admin_password}\n{user_password}\n', text=True,
+                                capture_output=True, timeout=30)
+        self.assertEqual(seeded.returncode, 0, 'temporary seed F failed')
+        server = subprocess.Popen([BINARY, '--config', str(self.path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.children.append(server)
+        index = 0
+
+        def call(sock, kind, body, operation=None):
+            nonlocal index
+            index += 1
+            request_id = f'{index:032x}'
+            sock.sendall(frame({'v': 1, 'kind': 'request', 'request_id': request_id,
+                                'type': kind, 'operation_id': operation, 'body': body}))
+            while True:
+                reply = receive(sock)
+                if reply['kind'] == 'event':
+                    continue
+                self.assertEqual(reply['request_id'], request_id)
+                return reply
+
+        def connect():
+            try:
+                return socket.create_connection(('127.0.0.1', self.port), timeout=0.2)
+            except OSError:
+                return None
+
+        def login(username, token=None):
+            sock = wait_for(connect)
+            sock.settimeout(5)
+            self.sockets.append(sock)
+            self.assertTrue(call(sock, 'sys.hello', {'client_name': 'deadline-test', 'client_version': '1'})['ok'])
+            if token is None:
+                logged = call(sock, 'auth.login', {'username': username, 'password': user_password})
+            else:
+                logged = call(sock, 'auth.resume', {'resume_token': token})
+            self.assertTrue(logged['ok'])
+            return sock, logged['body']
+
+        host, _ = login('seed_user_01')
+        user, logged = login('seed_user_02')
+        created = call(host, 'room.create', {'name': 'Idle deadline', 'config': dict(
+            topic_id=None, easy_count=1, medium_count=1, hard_count=1, duration_seconds=60)}, secrets.token_hex(16))
+        self.assertTrue(created['ok'], created['error'])
+        room = {'room_id': created['body']['room_id']}
+        self.assertTrue(call(user, 'room.join', room, secrets.token_hex(16))['ok'])
+        started = call(host, 'room.start', {**room, 'expected_config_version': 1}, secrets.token_hex(16))
+        self.assertTrue(started['ok'], started['error'])
+        own_id = call(user, 'room.get', room)['body']['my_attempt_id']
+        answer = dict(attempt_id=own_id, position=1, selected_option='A', expected_revision=0)
+        answer_operation = secrets.token_hex(16)
+        self.assertTrue(call(user, 'answer.save', answer, answer_operation)['ok'])
+        host.close()
+        user.close()
+
+        def ended_offline():
+            self.assertIsNone(server.poll(), 'server must stay alive while all users are offline')
+            with sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True) as db:
+                state = db.execute('SELECT state FROM rooms WHERE id = ?', (room['room_id'],)).fetchone()[0]
+                if state == 'ENDED':
+                    self.assertEqual(db.execute('SELECT count(*) FROM user_activity').fetchone()[0], 0)
+                    self.assertEqual(db.execute('SELECT state, finalize_reason FROM attempts').fetchall(),
+                                     [('FINALIZED', 'TIME_EXPIRED'), ('FINALIZED', 'TIME_EXPIRED')])
+                    return True
+            time.sleep(0.1)
+            return False
+
+        wait_for(ended_offline, timeout=70)
+        resumed, _ = login('seed_user_02', logged['resume_token'])
+        self.assertEqual(call(resumed, 'state.get', {})['body']['activity']['kind'], 'NONE')
+        metadata = call(resumed, 'attempt.get', {'attempt_id': own_id})['body']['attempt']
+        self.assertFalse(metadata['writable'])
+        self.assertTrue(metadata['result_available'])
+        self.assertEqual(metadata['remaining_ms'], 0)
+        self.assertTrue(call(resumed, 'answer.save', answer, answer_operation)['replayed'])
+        self.assertEqual(call(resumed, 'answer.save', {**answer, 'expected_revision': 1}, secrets.token_hex(16))
+                         ['error']['code'], 'DEADLINE_EXCEEDED')
+        self.assertEqual(call(resumed, 'attempt.submit', {'attempt_id': own_id}, secrets.token_hex(16))
+                         ['error']['code'], 'DEADLINE_EXCEEDED')
+        result = call(resumed, 'result.get', {'attempt_id': own_id})
+        self.assertTrue(result['ok'], result['error'])
+        self.assertEqual(result['body']['result']['finalize_reason'], 'TIME_EXPIRED')
+        self.assertNotIn('correct_option', json.dumps(result))
         server.send_signal(signal.SIGTERM)
         self.assert_exit(server, 0)
 

@@ -12,6 +12,7 @@ import { AttemptRead } from '../dist/domain/attempt-read.js';
 import { AnswerSave } from '../dist/domain/answer-save.js';
 import { AttemptSubmit } from '../dist/domain/attempt-submit.js';
 import { AttemptFinalizer } from '../dist/domain/attempt-finalizer.js';
+import { PublishedResults } from '../dist/domain/published-results.js';
 
 const config = { topic_id: '1', easy_count: 1, medium_count: 1, hard_count: 1, duration_seconds: 900 };
 const operation = (n) => n.toString(16).padStart(32, '0');
@@ -25,6 +26,7 @@ function fixture(t) {
   let admission = true;
   let index = 0;
   const events = [];
+  const finalizationFailures = [];
   const online = new Set(['1']);
   const timers = new DeadlineTimers(db, () => {}, () => time);
   const insert = db.prepare(`INSERT INTO users (id, username_key, display_name, password_hash, created_at)
@@ -44,8 +46,9 @@ function fixture(t) {
   }
   const service = new RoomService(db, timers, {
     now: () => time, connected: (userId) => online.has(userId),
-    allowsNewWrite: (type, alreadyInRoom) => admission || type === 'room.leave' || type === 'room.cancel' ||
+    allowsNewWrite: (type, alreadyInRoom) => admission || type === 'room.leave' || type === 'room.cancel' || type === 'room.end' ||
       (type === 'room.join' && alreadyInRoom),
+    finalizationFailed: () => finalizationFailures.push('DATABASE_ERROR'),
     changed: (roomId, members, reason) => {
       assert.equal(db.isTransaction, false, 'event chỉ được phát sau commit');
       events.push({ roomId, members, reason });
@@ -56,7 +59,7 @@ function fixture(t) {
     db.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  return { db, timers, service, events, online,
+  return { db, timers, service, events, online, finalizationFailures, now: () => time,
     setTime(value) { time = value; },
     setAdmission(value) { admission = value; },
     write(type, user, body, op = operation(++index)) { return service.handle(type, user, op, body); },
@@ -788,4 +791,304 @@ test('start roster 50 dùng chung một deadline, lưu/nộp thật và khóa wr
   assert.equal(late.save('2', operation(1002), {
     attempt_id: '2', position: 1, selected_option: 'B', expected_revision: 0,
   }).error.code, 'FINALIZATION_PENDING');
+  f.setTime({ utc_ms: 901000, mono_ms: deadline });
+  assert.equal(f.timers.runDue(), 1);
+  assert.equal(f.view().value.body.room.state, 'ENDED');
+  assert.equal(f.count('user_activity'), 0);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM attempts WHERE state = 'FINALIZED'").get().n, 50);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM attempts WHERE finalize_reason = 'EARLY_SUBMIT'").get().n, 1);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM attempts WHERE finalize_reason = 'TIME_EXPIRED'").get().n, 49);
 });
+
+/** @brief Tạo phòng hai người qua use case thật; clock và DB chỉ thuộc fixture của test. */
+function startPair(f) {
+  assert.equal(f.create().ok, true);
+  assert.equal(f.write('room.join', '2', { room_id: '1' }).ok, true);
+  assert.equal(f.write('room.start', '1', startBody).ok, true);
+  return { room_id: '1' };
+}
+
+test('end kiểm auth/owner/schema/state; ADMIN không được kết thúc phòng người khác', (t) => {
+  const f = fixture(t);
+  const room = { room_id: '1' };
+  f.create();
+  f.db.exec("UPDATE users SET role = 'ADMIN' WHERE id = 2");
+  assert.equal(f.write('room.end', null, room).error.code, 'AUTH_REQUIRED');
+  assert.equal(f.write('room.end', '2', room).error.code, 'FORBIDDEN');
+  assert.equal(f.write('room.end', '3', room).error.code, 'FORBIDDEN');
+  for (const body of [{}, { room_id: 1 }, { room_id: null }, { ...room, reason: 'HOST_END' }]) {
+    assert.equal(f.write('room.end', '1', body).error.code, 'INVALID_ARGUMENT');
+  }
+  assert.equal(f.write('room.end', '1', { room_id: '999' }).error.code, 'NOT_FOUND');
+  assert.equal(f.write('room.end', '1', room).error.code, 'ROOM_NOT_RUNNING');
+  f.write('room.cancel', '1', room);
+  assert.equal(f.write('room.end', '1', room).error.code, 'ROOM_NOT_RUNNING');
+  assert.equal(f.count('attempts'), 0);
+  assert.equal(f.events.filter((event) => event.reason === 'ENDED').length, 0);
+});
+
+test('end chốt OPEN, giữ bài nộp sớm, release đúng phòng và chỉ công bố sau commit', (t) => {
+  const f = fixture(t);
+  const room = startPair(f);
+  f.create('3'); // Phòng khác phải giữ reservation và timer của nó.
+  const answers = new AnswerSave(f.db, f.timers, () => false, f.now);
+  const submits = new AttemptSubmit(f.db, new AttemptFinalizer(f.db), f.timers, () => false, f.now);
+  const published = new PublishedResults(f.db);
+  const choice = { attempt_id: '1', position: 1, selected_option: 'D', expected_revision: 0 };
+  assert.equal(answers.save('1', operation(100), choice).ok, true);
+  assert.equal(submits.submit('1', operation(101), { attempt_id: '1' }).ok, true);
+  const early = { ...f.db.prepare('SELECT * FROM attempts WHERE id = 1').get() };
+  assert.equal(published.get('1', { attempt_id: '1' }).error.code, 'RESULTS_NOT_RELEASED');
+  assert.equal(f.count('user_activity'), 3);
+  f.online.clear();
+  f.setTime({ utc_ms: 2000, mono_ms: 1100n });
+  f.setAdmission(false); // C08 cho phép end ca đang chạy kể cả khi không nhận hoạt động mới.
+  const ended = f.write('room.end', '1', room, operation(102));
+  assert.deepEqual(ended, { ok: true, value: { replayed: false,
+    body: { room_id: '1', state: 'ENDED', ended_at: 2000 } } });
+  assert.deepEqual({ ...f.db.prepare('SELECT * FROM attempts WHERE id = 1').get() }, early);
+  assert.deepEqual({ ...f.db.prepare('SELECT state, finalized_at, finalize_reason, correct_count FROM attempts WHERE id = 2').get() },
+    { state: 'FINALIZED', finalized_at: 2000, finalize_reason: 'HOST_END', correct_count: 0 });
+  assert.deepEqual(f.db.prepare('SELECT user_id, room_id FROM user_activity').all().map((row) => ({ ...row })),
+    [{ user_id: 3, room_id: 2 }]);
+  assert.equal(f.count('room_members'), 3, 'giữ roster lịch sử');
+  assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '1' }), null);
+  assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '2' }), 1800100n);
+  assert.deepEqual(f.events.at(-1), { roomId: '1', members: ['1', '2'], reason: 'ENDED' });
+  assert.equal(published.get('1', { attempt_id: '1' }).value.result.score.correct_count, 1);
+  assert.equal(published.get('2', { attempt_id: '2' }).value.result.score.correct_count, 0);
+  assert.equal(published.get('1', { attempt_id: '2' }).error.code, 'NOT_FOUND');
+  assert.equal(published.roomResults('2', room).error.code, 'FORBIDDEN');
+  assert.equal(published.roomResults('1', room).value.items.length, 2);
+  assert.doesNotMatch(JSON.stringify([ended, f.events, published.roomResults('1', room)]), /correct_option|snapshot|password|hash/);
+  assert.equal(answers.save('2', operation(103), { ...choice, attempt_id: '2' }).error.code, 'ATTEMPT_FINALIZED');
+  assert.equal(submits.submit('2', operation(104), { attempt_id: '2' }).error.code, 'ATTEMPT_FINALIZED');
+  assert.equal(answers.save('1', operation(100), choice).value.replayed, true);
+  assert.equal(submits.submit('1', operation(101), { attempt_id: '1' }).value.replayed, true);
+});
+
+test('end replay và no-op sau ENDED không đổi kết quả/ended_at, không phát lại sự kiện', (t) => {
+  const f = fixture(t);
+  const room = startPair(f);
+  f.create('3');
+  const ended = f.write('room.end', '1', room, operation(100));
+  const snapshot = f.db.prepare('SELECT * FROM attempts ORDER BY id').all();
+  const events = f.events.length;
+  f.setTime({ utc_ms: 10000000, mono_ms: 9999999n });
+  f.setAdmission(false);
+  assert.deepEqual(f.write('room.end', '1', room, operation(100)),
+    { ok: true, value: { body: ended.value.body, replayed: true } });
+  assert.deepEqual(f.write('room.end', '1', room, operation(101)).value.body, ended.value.body);
+  assert.deepEqual(f.read('operation.get', '1', { operation_id: operation(100) }).value.body.receipt,
+    { type: 'room.end', body: ended.value.body });
+  assert.equal(f.write('room.end', '1', { room_id: '2' }, operation(100)).error.code, 'FORBIDDEN');
+  assert.equal(f.write('room.end', '1', room, operation(1)).error.code, 'OPERATION_CONFLICT');
+  assert.deepEqual(f.db.prepare('SELECT * FROM attempts ORDER BY id').all(), snapshot);
+  f.service.expireRunningRoom('1'); // Callback cũ sau host end không được làm lại hoặc ảnh hưởng phòng 2.
+  assert.equal(f.events.length, events);
+  assert.notEqual(f.timers.getDeadline({ kind: 'ROOM', id: '2' }), null);
+});
+
+for (const [name, setup, trigger] of [
+  ['bài thứ hai', '', "BEFORE UPDATE OF state ON attempts WHEN NEW.id = 2"],
+  ['room ENDED', '', "BEFORE UPDATE OF state ON rooms WHEN NEW.state = 'ENDED'"],
+  ['release activity', '', 'BEFORE DELETE ON user_activity WHEN OLD.user_id = 2'],
+  ['receipt', '', "BEFORE INSERT ON operations WHEN NEW.operation_type = 'room.end'"],
+  ['COMMIT', 'CREATE TABLE fixture_deferred (room_id INTEGER REFERENCES rooms(id) DEFERRABLE INITIALLY DEFERRED)',
+    "AFTER UPDATE OF state ON rooms WHEN NEW.state = 'ENDED'"],
+]) {
+  test(`end rollback khi lỗi ${name}: không điểm một phần, giữ activity/timer và cho host retry`, (t) => {
+    const f = fixture(t);
+    const room = startPair(f);
+    const events = f.events.length;
+    const operations = f.count('operations');
+    const deadline = f.timers.getDeadline({ kind: 'ROOM', id: '1' });
+    if (setup) {
+      f.db.exec(setup);
+    }
+    let action = "SELECT RAISE(ABORT, 'fixture')";
+    if (name === 'COMMIT') {
+      action = 'INSERT INTO fixture_deferred VALUES (999)';
+    }
+    f.db.exec(`CREATE TRIGGER fixture_end ${trigger} BEGIN ${action}; END`);
+    const failed = f.write('room.end', '1', room, operation(100));
+    assert.equal(failed.error.code, 'DATABASE_ERROR');
+    assert.equal(failed.error.effect, 'NONE');
+    assert.equal(f.db.isTransaction, false);
+    assert.equal(f.view().value.body.room.state, 'RUNNING');
+    assert.equal(f.db.prepare("SELECT count(*) AS n FROM attempts WHERE state = 'OPEN' AND correct_count IS NULL").get().n, 2);
+    assert.equal(f.count('user_activity'), 2);
+    assert.equal(f.count('operations'), operations);
+    assert.equal(f.events.length, events);
+    assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '1' }), deadline);
+    assert.equal(new PublishedResults(f.db).get('1', { attempt_id: '1' }).error.code, 'RESULTS_NOT_RELEASED');
+    assert.equal(new AnswerSave(f.db, f.timers, () => false, f.now).save('1', operation(101), {
+      attempt_id: '1', position: 1, selected_option: 'D', expected_revision: 0,
+    }).ok, true, 'host end rollback trước hạn không khóa bài đang làm');
+    f.db.exec('DROP TRIGGER fixture_end');
+    assert.equal(f.write('room.end', '1', room, operation(100)).ok, true);
+    assert.equal(f.count('user_activity'), 0);
+    assert.equal(f.db.prepare('SELECT correct_count FROM attempts WHERE id = 1').get().correct_count, 1);
+  });
+}
+
+test('deadline chốt cả roster offline theo monotonic; UTC thay đổi không làm kết thúc sớm', (t) => {
+  const f = fixture(t);
+  const room = startPair(f);
+  const deadline = f.timers.getDeadline({ kind: 'ROOM', id: '1' });
+  f.online.clear();
+  f.setTime({ utc_ms: 10000000, mono_ms: deadline - 1n });
+  assert.equal(f.timers.runDue(), 0);
+  assert.equal(f.view().value.body.room.state, 'RUNNING');
+  f.setTime({ utc_ms: 901000, mono_ms: deadline });
+  assert.equal(f.timers.runDue(), 1);
+  assert.equal(f.view().value.body.room.state, 'ENDED');
+  assert.equal(f.count('user_activity'), 0);
+  assert.equal(f.timers.size, 0);
+  assert.deepEqual(f.db.prepare('SELECT finalize_reason, finalized_at FROM attempts').all().map((row) => ({ ...row })),
+    Array.from({ length: 2 }, () => ({ finalize_reason: 'TIME_EXPIRED', finalized_at: 901000 })));
+  const answers = new AnswerSave(f.db, f.timers, () => false, f.now);
+  const submits = new AttemptSubmit(f.db, new AttemptFinalizer(f.db), f.timers, () => false, f.now);
+  assert.equal(answers.save('2', operation(100), {
+    attempt_id: '2', position: 1, selected_option: 'D', expected_revision: 0,
+  }).error.code, 'DEADLINE_EXCEEDED');
+  assert.equal(submits.submit('2', operation(101), { attempt_id: '2' }).error.code, 'DEADLINE_EXCEEDED');
+  const events = f.events.length;
+  assert.equal(f.timers.runDue(), 0);
+  assert.deepEqual(f.write('room.end', '1', room).value.body, { ...room, state: 'ENDED', ended_at: 901000 });
+  assert.equal(f.events.length, events);
+});
+
+test('host end xử lý đúng bằng hạn dùng TIME_EXPIRED; receipt save/submit cũ vẫn replay sau chốt', (t) => {
+  const f = fixture(t);
+  const room = startPair(f);
+  const answers = new AnswerSave(f.db, f.timers, () => false, f.now);
+  const submits = new AttemptSubmit(f.db, new AttemptFinalizer(f.db), f.timers, () => false, f.now);
+  const body = { attempt_id: '2', position: 1, selected_option: 'D', expected_revision: 0 };
+  assert.equal(answers.save('2', operation(100), body).ok, true);
+  assert.equal(submits.submit('1', operation(101), { attempt_id: '1' }).ok, true);
+  const deadline = f.timers.getDeadline({ kind: 'ROOM', id: '1' });
+  f.setTime({ utc_ms: 901000, mono_ms: deadline });
+  assert.equal(f.write('room.end', '1', room).ok, true);
+  assert.equal(f.db.prepare('SELECT finalize_reason FROM attempts WHERE id = 2').get().finalize_reason, 'TIME_EXPIRED');
+  assert.equal(f.db.prepare('SELECT finalize_reason FROM attempts WHERE id = 1').get().finalize_reason, 'EARLY_SUBMIT');
+  assert.equal(answers.save('2', operation(100), body).value.replayed, true);
+  assert.equal(submits.submit('1', operation(101), { attempt_id: '1' }).value.replayed, true);
+});
+
+for (const finish of ['host', 'deadline']) {
+  test(`mọi người nộp sớm vẫn giữ RUNNING/reservation cho tới ${finish}`, (t) => {
+    const f = fixture(t);
+    const room = startPair(f);
+    const submits = new AttemptSubmit(f.db, new AttemptFinalizer(f.db), f.timers, () => false, f.now);
+    for (const user of ['1', '2']) {
+      assert.equal(submits.submit(user, operation(100), { attempt_id: user }).ok, true);
+    }
+    const early = f.db.prepare('SELECT * FROM attempts ORDER BY id').all();
+    assert.equal(f.view().value.body.room.state, 'RUNNING');
+    assert.equal(f.count('user_activity'), 2);
+    assert.equal(f.timers.runDue(), 0);
+    if (finish === 'host') {
+      assert.equal(f.write('room.end', '1', room).ok, true);
+    } else {
+      f.setTime({ utc_ms: 901000, mono_ms: f.timers.getDeadline({ kind: 'ROOM', id: '1' }) });
+      assert.equal(f.timers.runDue(), 1);
+    }
+    assert.equal(f.view().value.body.room.state, 'ENDED');
+    assert.equal(f.count('user_activity'), 0);
+    assert.deepEqual(f.db.prepare('SELECT * FROM attempts ORDER BY id').all(), early);
+  });
+}
+
+test('deadline rollback giữ khóa write và lịch cũ; retry sau 1 giây công bố đúng một lần', (t) => {
+  const f = fixture(t);
+  startPair(f);
+  const deadline = f.timers.getDeadline({ kind: 'ROOM', id: '1' });
+  const events = f.events.length;
+  f.db.exec(`CREATE TRIGGER fixture_timer BEFORE UPDATE OF state ON attempts WHEN NEW.id = 2
+    BEGIN SELECT RAISE(ABORT, 'fixture'); END`);
+  f.setTime({ utc_ms: 901000, mono_ms: deadline });
+  assert.equal(f.timers.runDue(), 1);
+  assert.equal(f.view().value.body.room.state, 'RUNNING');
+  assert.equal(f.view().value.body.remaining_ms, 0);
+  assert.equal(f.count('user_activity'), 2);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM attempts WHERE state = 'OPEN'").get().n, 2);
+  assert.equal(f.timers.getDeadline({ kind: 'ROOM', id: '1' }), deadline);
+  assert.equal(f.events.length, events);
+  assert.equal(new PublishedResults(f.db).get('1', { attempt_id: '1' }).error.code, 'RESULTS_NOT_RELEASED');
+  const body = { attempt_id: '1', position: 1, selected_option: 'D', expected_revision: 0 };
+  assert.equal(new AnswerSave(f.db, f.timers, () => false, f.now).save('1', operation(100), body)
+    .error.code, 'FINALIZATION_PENDING');
+  assert.equal(new AttemptSubmit(f.db, new AttemptFinalizer(f.db), f.timers, () => false, f.now)
+    .submit('1', operation(101), { attempt_id: '1' }).error.code, 'FINALIZATION_PENDING');
+  f.db.exec('DROP TRIGGER fixture_timer');
+  f.setTime({ utc_ms: 901999, mono_ms: deadline + 999n });
+  assert.equal(f.timers.runDue(), 0);
+  f.setTime({ utc_ms: 902000, mono_ms: deadline + 1000n });
+  assert.equal(f.timers.runDue(), 1);
+  assert.equal(f.view().value.body.room.state, 'ENDED');
+  assert.equal(f.count('user_activity'), 0);
+  assert.equal(f.events.filter((event) => event.reason === 'ENDED').length, 1);
+  assert.equal(f.finalizationFailures.length, 0);
+});
+
+test('deadline retry hữu hạn, giữ khóa khi DB vẫn lỗi; host có thể thử lại sau khi DB phục hồi', (t) => {
+  const f = fixture(t);
+  const room = startPair(f);
+  const deadline = f.timers.getDeadline({ kind: 'ROOM', id: '1' });
+  f.db.exec(`CREATE TRIGGER fixture_timer BEFORE UPDATE OF state ON rooms WHEN NEW.state = 'ENDED'
+    BEGIN SELECT RAISE(ABORT, 'fixture'); END`);
+  for (let n = 0; n <= 3; n++) {
+    f.setTime({ utc_ms: 901000 + n * 1000, mono_ms: deadline + BigInt(n * 1000) });
+    assert.equal(f.timers.runDue(), 1);
+  }
+  f.setTime({ utc_ms: 910000, mono_ms: deadline + 9000n });
+  assert.equal(f.timers.runDue(), 0, 'không retry vô hạn');
+  assert.equal(f.finalizationFailures.length, 1);
+  assert.equal(f.view().value.body.remaining_ms, 0);
+  assert.equal(f.view().value.body.room.state, 'RUNNING');
+  assert.equal(f.count('user_activity'), 2);
+  f.db.exec('DROP TRIGGER fixture_timer');
+  assert.equal(f.write('room.end', '1', room).ok, true);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM attempts WHERE finalize_reason = 'TIME_EXPIRED'").get().n, 2);
+  assert.equal(f.timers.size, 0);
+});
+
+for (const kind of ['answer.save', 'attempt.submit']) {
+  test(`${kind} nhận trước hạn nhưng commit qua hạn vẫn được giữ khi timer chốt phòng`, (t) => {
+    const f = fixture(t);
+    startPair(f);
+    const deadline = f.timers.getDeadline({ kind: 'ROOM', id: '1' });
+    f.setTime({ utc_ms: 900999, mono_ms: deadline - 1n });
+    // Dời clock sau mutation đã được admission, trong khi transaction vẫn chưa commit.
+    f.db.function('fixture_after_admission', () => {
+      f.setTime({ utc_ms: 901001, mono_ms: deadline + 1n });
+      return 0;
+    });
+    let trigger = 'AFTER INSERT ON answers';
+    if (kind === 'attempt.submit') {
+      trigger = 'AFTER UPDATE OF state ON attempts WHEN NEW.id = 1';
+    }
+    f.db.exec(`CREATE TRIGGER fixture_cross_deadline ${trigger} BEGIN SELECT fixture_after_admission(); END`);
+    let result;
+    if (kind === 'answer.save') {
+      result = new AnswerSave(f.db, f.timers, () => false, f.now).save('1', operation(100), {
+        attempt_id: '1', position: 1, selected_option: 'D', expected_revision: 0,
+      });
+    } else {
+      result = new AttemptSubmit(f.db, new AttemptFinalizer(f.db), f.timers, () => false, f.now)
+        .submit('1', operation(100), { attempt_id: '1' });
+    }
+    assert.equal(result.ok, true);
+    assert.equal(f.db.isTransaction, false);
+    assert.equal(f.timers.runDue(), 1);
+    assert.equal(f.view().value.body.room.state, 'ENDED');
+    const stored = f.db.prepare('SELECT correct_count, finalize_reason FROM attempts WHERE id = 1').get();
+    if (kind === 'answer.save') {
+      assert.equal(stored.correct_count, 1, 'timer phải tính lựa chọn đã ACK, dù commit qua hạn');
+      assert.equal(stored.finalize_reason, 'TIME_EXPIRED');
+    } else {
+      assert.equal(stored.finalize_reason, 'EARLY_SUBMIT', 'không đổi lý do nộp hợp lệ trước hạn');
+    }
+  });
+}

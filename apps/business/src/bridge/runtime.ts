@@ -259,6 +259,9 @@ export function serveBusiness(configPath: string): void {
         });
         rooms = new RoomService(db, dispatcher.timers, { allowsNewWrite,
           connected: (userId) => auth!.sessions.currentContext(userId) !== null,
+          finalizationFailed: () => {
+            log?.emit('ERROR', 'business_error');
+          },
           changed: (roomId, members, reason) => {
             for (const userId of members) {
               const context = auth!.sessions.currentContext(userId);
