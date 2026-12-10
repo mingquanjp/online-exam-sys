@@ -17,6 +17,7 @@ interface AuthOptions {
   passwords?: PasswordQueue;
   now?: ClockNow;
   jobNow?: () => number;
+  presenceChanged?: (userId: string) => void;
 }
 type AuthJob = Extract<PasswordAdmission, { status: 'accepted' }>;
 
@@ -56,7 +57,7 @@ export class AuthService {
     this.jobNow = options.jobNow ?? (() => performance.now());
     this.sessions = new Sessions(dispatcher.db, dispatcher.timers, this.now,
       (context) => dispatcher.publishBinding(context),
-      (context, reason) => dispatcher.closeConnection(context, reason));
+      (context, reason) => dispatcher.closeConnection(context, reason), options.presenceChanged);
   }
 
   /** @brief Runtime đợi workspace crypto thật kết thúc khi shutdown, không chỉ đợi BP response. */
