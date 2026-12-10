@@ -12,6 +12,7 @@ import { LogQueue } from './log.js';
 import { AuthService } from '../auth/auth-service.js';
 import { readAdmissionCapacity, rejectsNewOperation } from '../domain/admission.js';
 import { OperationsRepository } from '../storage/operations-repository.js';
+import { questionBankRequests } from './question-bank-requests.js';
 
 /**
  * @brief Chạy Node child của launcher: init → DB ready → FIFO → drain/close.
@@ -148,7 +149,12 @@ export function serveBusiness(configPath: string): void {
             finishShutdown();
           },
         });
-        auth = new AuthService(dispatcher, { admitRegistration: () => {
+        /**
+         * @brief Dùng chung mẫu filesystem C08 cho đăng ký và thao tác mới trong ngân hàng.
+         * @param type Lệnh đã validate ở tầng nghiệp vụ.
+         * @return true nếu C08 cho phép thao tác mới.
+         */
+        const allowsNewWork = (type: string): boolean => {
           // Policy C08 dùng mẫu filesystem tối đa một lần/giây, không đọc file trong transaction.
           if (performance.now() - sampledAt >= 1000) {
             sampledAt = performance.now();
@@ -158,8 +164,12 @@ export function serveBusiness(configPath: string): void {
               capacity = null;
             }
           }
-          return !rejectsNewOperation('auth.register', capacity, operations.count());
-        } });
+          return !rejectsNewOperation(type, capacity, operations.count());
+        };
+        auth = new AuthService(dispatcher, {
+          admitRegistration: () => allowsNewWork('auth.register'),
+          handleBusiness: questionBankRequests(db, allowsNewWork),
+        });
         // DB đồng bộ có thể làm callback timeout trễ: xét lại trước khi phát ready.
         if (performance.now() >= startupDeadline) {
           throw new Error('Startup deadline');
