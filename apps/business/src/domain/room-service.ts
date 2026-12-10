@@ -190,8 +190,11 @@ export class RoomService {
     return null;
   }
 
-  /** @brief Quyền receipt theo tài nguyên gốc, không theo reservation/state của W mới. */
-  private canReadReceipt(userId: string, type: OperationReceipt['type'], resourceId: string): boolean {
+  /**
+   * @brief Quyền receipt theo tài nguyên gốc, dùng chung cho room và adapter ngân hàng.
+   * @note Chỉ gọi trong lookup đã giới hạn user+operation; không theo reservation/state của W mới.
+   */
+  canReadReceipt(userId: string, type: OperationReceipt['type'], resourceId: string): boolean {
     if (type.startsWith('room.')) {
       const room = this.rooms.findById(resourceId);
       if (room === null) {

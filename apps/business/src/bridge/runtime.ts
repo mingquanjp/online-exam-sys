@@ -13,6 +13,7 @@ import { AuthService } from '../auth/auth-service.js';
 import { readAdmissionCapacity, rejectsNewOperation } from '../domain/admission.js';
 import { OperationsRepository } from '../storage/operations-repository.js';
 import { RoomService, ROOM_READ_TYPES, ROOM_WRITE_TYPES } from '../domain/room-service.js';
+import { questionBankRequests } from './question-bank-requests.js';
 
 /**
  * @brief Chạy Node child của launcher: init → DB ready → FIFO → drain/close.
@@ -150,7 +151,12 @@ export function serveBusiness(configPath: string): void {
             finishShutdown();
           },
         });
-        /** @brief Dùng một mẫu filesystem chung cho auth/room; luôn đo ngoài transaction. */
+        /**
+         * @brief Dùng chung mẫu filesystem C08 cho auth, phòng và ngân hàng, ngoài transaction.
+         * @param type Lệnh đã validate ở tầng nghiệp vụ.
+         * @param alreadyInRoom Thành viên đang join lại đúng phòng, được giữ ngoại lệ C08.
+         * @return true nếu C08 cho phép thao tác mới.
+         */
         function allowsNewWrite(type: string, alreadyInRoom = false): boolean {
           // Policy C08 dùng mẫu filesystem tối đa một lần/giây, không đọc file trong transaction.
           if (performance.now() - sampledAt >= 1000) {
@@ -163,33 +169,31 @@ export function serveBusiness(configPath: string): void {
           }
           return !rejectsNewOperation(type, capacity, operations.count(), { alreadyInRoom });
         }
+        const bankRequests = questionBankRequests(db, allowsNewWrite,
+          (user, type, resourceId) => rooms!.canReadReceipt(user.user_id, type, resourceId));
         auth = new AuthService(dispatcher, {
           admitRegistration: () => allowsNewWrite('auth.register'),
           presenceChanged: (userId) => rooms!.presenceChanged(userId),
-          business: (pending, user) => {
-            const type = pending.request.type;
+          handleBusiness: (request, user) => {
+            const type = request.type;
             const read = ROOM_READ_TYPES.includes(type as (typeof ROOM_READ_TYPES)[number]);
             const write = ROOM_WRITE_TYPES.includes(type as (typeof ROOM_WRITE_TYPES)[number]);
             if (!read && !write) {
-              return false;
+              return bankRequests(request, user);
             }
-            const result = rooms!.handle(type, user.user_id, pending.request.operation_id, pending.request.body);
+            const result = rooms!.handle(type, user.user_id, request.operation_id, request.body);
             if (result.ok) {
-              auth!.sessions.renew(pending.context);
               let effect: 'APPLIED' | 'NONE' = 'NONE';
               if (write) {
                 effect = 'APPLIED';
               }
-              dispatcher!.complete(pending, { ok: true, effect, replayed: result.value.replayed,
-                body: result.value.body, error: null });
-            } else {
-              const reply = requestError(result.error.code);
-              reply.effect = result.error.effect;
-              reply.error!.details = result.error.details ?? {};
-              reply.error!.retry_after_ms = result.error.retry_after_ms ?? null;
-              dispatcher!.complete(pending, reply);
+              return { ok: true, effect, replayed: result.value.replayed, body: result.value.body, error: null };
             }
-            return true;
+            const reply = requestError(result.error.code);
+            reply.effect = result.error.effect;
+            reply.error!.details = result.error.details ?? {};
+            reply.error!.retry_after_ms = result.error.retry_after_ms ?? null;
+            return reply;
           },
         });
         rooms = new RoomService(db, dispatcher.timers, { allowsNewWrite,

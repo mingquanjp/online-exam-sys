@@ -108,7 +108,9 @@ listen. Room còn WAITING nhưng hết hạn trả `ROOM_WAIT_EXPIRED`, RoomView
 `operation.get` dùng ledger và quyền tài nguyên gốc, cùng user đã auth. Receipt
 leave vẫn đọc được sau rời; create/configure/start/end cần chủ, join cần membership,
 admin cần ADMIN hiện hành, receipt bài cần chính chủ. Đây là điểm nối ledger cho
-room; không tự nối mọi handler bank/attempt vào dispatcher.
+room và adapter ngân hàng. Runtime dùng chung callback sau auth để phân phối room,
+catalog và admin.question; giữ một policy C08 cùng ngoại lệ join lại phòng. Các
+handler attempt khác tiếp tục ở ticket consumer.
 
 Chạy `npm run test:room --workspace @exam/business` và `npm run test:business`.
 Test room dùng SQLite/timer thật, clock điều khiển; test entry có C/TCP/BP/auth/

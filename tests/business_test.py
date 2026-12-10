@@ -6,9 +6,11 @@ import json
 import os
 from pathlib import Path
 import select
+import secrets
 import shutil
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -288,6 +290,89 @@ class BusinessTests(unittest.TestCase):
         self.assertNotIn('private-fixture-value', log)
         self.assertTrue(self.db.exists())
 
+    def test_real_tcp_question_bank_authority_catalog_and_receipts(self):
+        """SCRUM-45 qua C/BP/Auth/SQLite thật trên seed F tạm."""
+        admin_password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+        seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
+                                input=f'{admin_password}\n{user_password}\n', text=True,
+                                capture_output=True, timeout=15)
+        self.assertEqual(seeded.returncode, 0, 'temporary seed F failed')
+        child = subprocess.Popen([BINARY, '--config', str(self.path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.children.append(child)
+        index = 0
+
+        def call(sock, kind, body, op=None):
+            nonlocal index
+            index += 1
+            request_id = f'{index:032x}'
+            sock.sendall(frame({'v': 1, 'kind': 'request', 'request_id': request_id,
+                                'type': kind, 'operation_id': op, 'body': body}))
+            reply = receive(sock)
+            self.assertEqual((reply['request_id'], reply['type'], reply['operation_id']), (request_id, kind, op))
+            return reply
+
+        def connect():
+            try:
+                return socket.create_connection(('127.0.0.1', self.port), timeout=0.2)
+            except OSError:
+                return None
+
+        def hello():
+            sock = wait_for(connect)
+            self.sockets.append(sock)
+            sock.settimeout(5)
+            self.assertTrue(call(sock, 'sys.hello', {'client_name': 'bank-test', 'client_version': '1'})['ok'])
+            return sock
+
+        admin, user = hello(), hello()
+        filters = dict(topic_id='1', difficulty='EASY', active=True, after_id=None, limit=1)
+        question = dict(topic_id='1', difficulty='EASY', prompt='Câu hỏi test',
+                        options=dict(A='a', B='b', C='c', D='d'), correct_option='D', active=True)
+        catalog = dict(after_id=None, limit=1)
+        create_op, update_op, conflict_op = (secrets.token_hex(16) for _ in range(3))
+        self.assertEqual(call(user, 'catalog.list', catalog)['error']['code'], 'AUTH_REQUIRED')
+        self.assertEqual(call(admin, 'admin.question.list', filters)['error']['code'], 'AUTH_REQUIRED')
+        for sock, username, password in [(admin, 'seed_admin', admin_password), (user, 'seed_user_01', user_password)]:
+            self.assertTrue(call(sock, 'auth.login', dict(username=username, password=password))['ok'])
+
+        self.assertEqual(call(user, 'admin.question.list', filters)['error']['code'], 'FORBIDDEN')
+        self.assertEqual(call(user, 'admin.question.create', question, create_op)['error']['code'], 'FORBIDDEN')
+        self.assertEqual(call(user, 'admin.question.update', dict(question, question_id='1', expected_version=1),
+                              update_op)['error']['code'], 'FORBIDDEN')
+        self.assertEqual(call(user, 'catalog.list', dict(after_id=None, limit=21))['error']['code'], 'INVALID_ARGUMENT')
+        baseline = call(user, 'catalog.list', catalog)['body']
+        self.assertEqual(baseline['all_available'], dict(easy=4, medium=5, hard=3))
+        self.assertEqual(set(baseline['items'][0]), {'topic_id', 'name', 'available'})
+        page = call(admin, 'admin.question.list', filters)['body']
+        self.assertTrue(page['has_more'])
+        self.assertIn('correct_option', page['items'][0])
+
+        created = call(admin, 'admin.question.create', question, create_op)
+        self.assertTrue(created['ok'], created['error'])
+        self.assertEqual((created['effect'], created['replayed'], created['body']['version']), ('APPLIED', False, 1))
+        question_id = created['body']['question_id']
+        self.assertEqual(call(user, 'catalog.list', catalog)['body']['all_available']['easy'], 5)
+        updated_body = dict(question, question_id=question_id, expected_version=1, active=False)
+        updated = call(admin, 'admin.question.update', updated_body, update_op)
+        self.assertEqual(updated['body'], dict(question_id=question_id, version=2))
+        replayed = call(admin, 'admin.question.update', updated_body, update_op)
+        self.assertEqual((replayed['effect'], replayed['replayed'], replayed['body']), ('APPLIED', True, updated['body']))
+        conflict = call(admin, 'admin.question.update', updated_body, conflict_op)
+        self.assertEqual((conflict['error']['code'], conflict['error']['details']),
+                         ('VERSION_CONFLICT', {'current_version': 2}))
+        self.assertEqual(call(user, 'catalog.list', catalog)['body'], baseline)
+        self.assertEqual(call(admin, 'admin.question.update', dict(updated_body, active=True), update_op)['error']['code'],
+                         'OPERATION_CONFLICT')
+
+        child.send_signal(signal.SIGTERM)
+        child.communicate(timeout=5)
+        self.assertEqual(child.returncode, 0)
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT active, version FROM questions WHERE id = ?', (question_id,)).fetchone(), (0, 2))
+            receipts = db.execute('SELECT receipt FROM operations WHERE resource_id = ? ORDER BY committed_at, operation_type',
+                                  (question_id,)).fetchall()
+            self.assertEqual([json.loads(row[0]) for row in receipts], [created['body'], updated['body']])
+
     def test_real_tcp_auth_register_resume_replace_logout_and_restart(self):
         """Auth thật qua C/BP/Node/scrypt/SQLite; mọi dữ liệu nằm trong dataset tạm."""
         def start():
@@ -422,6 +507,27 @@ class BusinessTests(unittest.TestCase):
         self.assertEqual(created['effect'], 'APPLIED')
         room = {'room_id': created['body']['room_id']}
         self.assertTrue(call(host, 'room.create', create_body, f'{101:032x}')['replayed'])
+        # Cùng server/phiên phải giữ cả bank và room sau khi ghép hai dispatcher.
+        catalog = {'after_id': None}
+        self.assertEqual(call(user, 'catalog.list', catalog)['body']['all_available']['easy'], 4)
+        question = {'topic_id': '1', 'difficulty': 'EASY', 'prompt': 'Câu kiểm tích hợp',
+                    'options': {'A': 'a', 'B': 'b', 'C': 'c', 'D': 'd'}, 'correct_option': 'A', 'active': True}
+        self.assertEqual(call(user, 'admin.question.create', question, f'{201:032x}')['error']['code'], 'FORBIDDEN')
+        bank_created = call(host, 'admin.question.create', question, f'{201:032x}')
+        self.assertTrue(bank_created['ok'], bank_created['error'])
+        self.assertEqual(call(user, 'catalog.list', catalog)['body']['all_available']['easy'], 5)
+        self.assertTrue(call(host, 'admin.question.create', question, f'{201:032x}')['replayed'])
+        bank_receipt = call(host, 'operation.get', {'operation_id': f'{201:032x}'})['body']['receipt']
+        self.assertEqual(bank_receipt, {'type': 'admin.question.create', 'body': bank_created['body']})
+        self.assertEqual(call(user, 'operation.get', {'operation_id': f'{201:032x}'})['body'],
+                         {'found': False, 'receipt': None})
+        # Ledger chung: kiểm quyền tài nguyên gốc rồi báo conflict, không ghi W thứ hai.
+        self.assertEqual(call(host, 'admin.question.create', question, f'{101:032x}')['error']['code'],
+                         'OPERATION_CONFLICT')
+        self.assertEqual(call(host, 'room.create', create_body, f'{201:032x}')['error']['code'],
+                         'OPERATION_CONFLICT')
+        self.assertEqual(call(host, 'operation.get', {'operation_id': f'{101:032x}'})['body']['receipt']['type'],
+                         'room.create')
         self.assertTrue(call(user, 'room.join', room, f'{102:032x}')['ok'])
         view = call(host, 'room.get', room)['body']
         self.assertEqual(len(view['members']), 2)
@@ -457,6 +563,11 @@ class BusinessTests(unittest.TestCase):
         self.assertTrue(any(event['body']['reason'] == 'PRESENCE' for event in events))
         self.assertNotIn('password_hash', json.dumps(view))
         self.assertNotIn('correct_option', json.dumps(view))
+        # Sau reconnect/leave/configure, ngân hàng vẫn phục vụ trên đúng server đó.
+        question_update = dict(question, question_id=bank_created['body']['question_id'], expected_version=1, active=False)
+        self.assertTrue(call(host, 'admin.question.update', question_update, f'{202:032x}')['ok'])
+        self.assertEqual(call(resumed, 'catalog.list', catalog)['body']['all_available']['easy'], 4)
+        self.assertTrue(call(host, 'room.create', create_body, f'{101:032x}')['replayed'])
         server.send_signal(signal.SIGTERM)
         self.assert_exit(server, 0)
 

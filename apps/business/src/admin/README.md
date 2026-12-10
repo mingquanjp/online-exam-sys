@@ -1,5 +1,24 @@
-# admin
+# Tạo admin offline
 
-B chủ trì CLI admin offline và migration. A cung cấp hash/validation. Công cụ sử dụng khóa dữ liệu độc quyền qua launcher C trước khi INSERT admin.
+Chạy từ terminal WSL sau khi dừng server. Dùng config server hiện có và bảo đảm
+thư mục cha của `database_path` đã tồn tại. Nếu DB chưa có, launcher giữ khóa
+trước khi Node chạy migration.
 
-Thư mục đã chuẩn bị cho bước triển khai.
+```sh
+npm run build:business
+cmake --build --preset dev
+build/dev/bin/exam-server --create-admin --config /duong-dan/toi/server.json
+```
+
+Nhập username theo dấu nhắc, rồi nhập mật khẩu sau khi hiện `Password:`. Username
+dài 3–32 ký tự ASCII gồm chữ, số hoặc `_`. Tên đăng nhập được đưa về chữ thường,
+còn tên hiển thị giữ cách viết ban đầu. Mật khẩu dài 8–128 byte UTF-8 theo quy tắc
+chung của server. Terminal ẩn mật khẩu khi nhập và khôi phục trạng thái khi hủy.
+
+Chỉ khi DB đã commit, lệnh mới in `Created admin: <username>`. Nếu trùng tên,
+tài khoản cũ giữ nguyên. Nếu server đang giữ khóa, lệnh dừng trước khi mở DB.
+Mật khẩu được nhập qua terminal, không qua đối số, biến môi trường hay file.
+
+Sau khi build native, chạy `npm run test:admin-cli` để kiểm launcher, khóa DB,
+terminal và SQLite trên dữ liệu tạm. Sau khi có Auth, dùng tên và mật khẩu vừa
+tạo để kiểm đăng nhập qua client.

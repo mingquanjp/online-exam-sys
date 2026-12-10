@@ -1,12 +1,11 @@
-import { closeSync, existsSync, fstatSync, openSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { closeSync, existsSync, openSync } from 'node:fs';
 import { hashPassword, passwordBuffer } from '../auth/password.js';
-import { loadServerConfig } from '../config/config.js';
 import { openDatabase, withTransaction } from '../storage/database.js';
 import { DIFFICULTIES, OPTIONS, QuestionsRepository } from '../storage/questions-repository.js';
 import { prepareWrite } from '../storage/storage-types.js';
 import { UsersRepository, type NewUser } from '../storage/users-repository.js';
 import { enumeration } from '../validation/schema.js';
+import { offlineDatabasePath, OFFLINE_LOCK_FD } from './offline-database.js';
 
 const PROFILES = ['F', 'S', 'E'] as const;
 type Profile = (typeof PROFILES)[number];
@@ -144,23 +143,14 @@ function writeFixture(databasePath: string, profile: Profile, users: NewUser[]):
 export async function runSeed(configPath: string, requestedProfile: string): Promise<void> {
   let ownsLock = false;
   try {
-    if (!isAbsolute(configPath)) {
-      throw new Error('Launcher required');
-    }
     const profile = enumeration(requestedProfile, PROFILES, 'profile');
-    const { database_path: databasePath } = loadServerConfig(configPath);
+    const databasePath = offlineDatabasePath(configPath);
+    ownsLock = true;
     if (existsSync(databasePath)) {
       process.stderr.write('Seed error: choose a new test database path\n');
       process.exitCode = 1;
       return;
     }
-    const expectedLock = join(realpathSync(dirname(databasePath)), `${basename(databasePath)}.lock`);
-    const inherited = fstatSync(3, { bigint: true });
-    const lock = statSync(expectedLock, { bigint: true });
-    if (!inherited.isFile() || inherited.dev !== lock.dev || inherited.ino !== lock.ino) {
-      throw new Error('Launcher lock required');
-    }
-    ownsLock = true;
     const passwords = await readPasswords();
     let users: NewUser[];
     try {
@@ -175,7 +165,7 @@ export async function runSeed(configPath: string, requestedProfile: string): Pro
     process.exitCode = 1;
   } finally {
     if (ownsLock) {
-      closeSync(3);
+      closeSync(OFFLINE_LOCK_FD);
     }
   }
 }
