@@ -99,10 +99,11 @@ SQLite và kiểm K07 trước ready; dispatcher xử lý BP tuần tự. Kiểm
 qua `npm run test:business`; `npm run test:launcher` vẫn dùng child fixture để
 kiểm lỗi lifecycle. Cần build native trước hai lệnh này. Xem
 [hợp đồng launcher](src/server/bridge/README.md#launcher--scrum-17).
-Electron đã spawn client C qua pipe riêng (SCRUM-41), hiển thị trạng thái kết nối
-và giữ pending trong main qua renderer reload. Xem
-[cầu nối desktop](apps/desktop/src/main/README.md). Các màn hình nghiệp vụ và
-phục hồi reconnect đầy đủ tiếp tục ở ticket consumer.
+Electron đã spawn client C qua pipe riêng (SCRUM-41), giữ pending trong main qua
+renderer reload. Màn tài khoản (SCRUM-21) đã nối đăng ký/đăng nhập/đăng xuất và đọc
+hoạt động hiện tại qua bridge thật, theo giao diện V7.1. Xem
+[cầu nối desktop](apps/desktop/src/main/README.md). Màn phòng/bài thi và phục hồi
+reconnect đầy đủ tiếp tục ở ticket consumer; LAN hai máy vẫn chờ kiểm chứng.
 
 Stack M01 ngày 15/11/2026 gồm React/TypeScript/Electron, client C và server C TCP,
 Node TypeScript nghiệp vụ/SQLite. Electron–client C và server C–Node đều dùng pipe

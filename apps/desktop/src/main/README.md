@@ -10,7 +10,7 @@ renderer reload hoặc đóng/mở lại cửa sổ macOS không tạo child m�
    bộ cài). `parseClientConfig` tái sử dụng V03, child chỉ nhận `--config <path>`.
 2. `ClientBridge` spawn không shell, nhận `local.ready` đúng version trong 5s
    rồi tự gửi `local.connect` bằng endpoint config. Chỉ client C mở TCP/hello/ping.
-3. Preload có `connect/getStatus/register/login/logout/saveAnswer`,
+3. Preload có `connect/getStatus/getCurrentState/register/login/logout/saveAnswer`,
    `getPendingOperations`, `onPendingChanged/onStatusChanged/onDomainChanged`.
    Không có API gửi type/envelope/token/binary path tùy ý. Các hàm room/bank/
    attempt khác và schema tương ứng được bổ sung theo ticket consumer.
@@ -24,8 +24,35 @@ renderer reload hoặc đóng/mở lại cửa sổ macOS không tạo child m�
    giữ hoặc chuyển nguyên ra UI. Diagnostic công khai chỉ dùng mã cố định.
 
 API `saveAnswer` chỉ nối schema/frame/metadata ACK của chức năng save, không chứa
-handler/chấm bài hoặc UI thi. Các success auth/save trong fixture không chứng minh
-auth server/DB đã có; baseline main còn chờ dispatcher/auth tương ứng.
+handler/chấm bài hoặc UI thi. Auth server thật đã có ở SCRUM-20; fixture bridge
+vẫn chỉ kiểm boundary, không thay bằng chứng auth/SQLite thật.
+
+## Màn tài khoản — SCRUM-21
+
+React dùng bố cục/màu và SVG minh họa từ UI V7.1 do nhóm cung cấp, không nhúng
+iframe, mock account, `window.demo`, ngân hàng/đáp án hoặc launcher của prototype.
+Không thêm dependency, router hay thư viện form. Đăng ký thành công trở về login,
+điền username và xóa mật khẩu; không tự đăng nhập. UI kiểm nhẹ username/byte nhập,
+main và server giữ validation có thẩm quyền. Password không trim/normalize.
+
+`getStatus()` đọc transport/auth cục bộ; `getCurrentState()` không nhận tham số,
+gửi `state.get {}` (effect NONE), chỉ trả User/Activity/server_time_ms đã validate.
+Sau login hoặc reload, UI đọc hoạt động từ server; lỗi đọc cho thử đồng bộ lại,
+không gửi lại password. Khung sau login hiện thông tin tài khoản/hoạt động;
+danh sách phòng, phòng chờ, bài thi/luyện tập thuộc consumer UI tiếp theo.
+Main từ chối snapshot state.get của epoch cũ; renderer cleanup subscription và
+lượt đọc khi đổi user/instance/logout. Token vẫn ở C, không localStorage.
+
+Logout dùng dialog native và intent/cleanup sẵn có. UI chỉ xác nhận thu hồi server
+khi nhận logged_out:true; UNKNOWN/offline không giả thành ACK. Kết nối lại dùng
+endpoint config đã chọn; chưa có form thay IP/port hoặc auto-reconnect/resume.
+
+Kiểm bằng `npm run test:auth-ui --workspace @exam/desktop` sau build native và
+business. Test mở Electron ẩn/profile tạm, kiểm form/loading/đọc state lỗi/ROOM/
+logout UNKNOWN bằng fixture, rồi register/login sai-đúng/reload/logout/đổi user
+qua client C → server C → Node/SQLite thật trên loopback. CLI seed F chỉ chạy vào
+DB tạm trước khi server listen. Ảnh chụp login/register/account lưu trong thư mục
+tmp của hệ điều hành. Đây chưa là nghiệm thu LAN hai máy hoặc tải 50 người.
 
 ## Queue và ownership
 

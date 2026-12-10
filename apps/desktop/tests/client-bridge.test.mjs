@@ -290,3 +290,63 @@ test('tích hợp binary C thật: hello/auth đã lọc token/save int64/logout
   await waitFor(() => bridge.status.user === null);
   assert.equal(await bridge.shutdown(), true);
 });
+
+test('state.get chỉ qua API có tên, cần auth và giữ effect NONE/ID int64', async (t) => {
+  const bridge = fixture(t);
+  await waitFor(() => bridge.status.transport === 'CONNECTED');
+  assert.equal((await bridge.request('state.get', {})).error.code, 'LOCAL_AUTH_REQUIRED');
+  await login(bridge);
+  const handlers = new Map();
+  const contents = { mainFrame: { url: 'file:///exam/index.html' } };
+  bindDesktopIpc({ handle: (name, handler) => handlers.set(name, handler), removeHandler() {} }, bridge,
+    () => ({ contents, url: contents.mainFrame.url }));
+  const event = { sender: contents, senderFrame: contents.mainFrame };
+  assert.throws(() => handlers.get(CHANNELS.currentState)(event, { user_id: '2' }));
+  const state = await handlers.get(CHANNELS.currentState)(event);
+  assert.equal(state.effect, 'NONE');
+  assert.equal(state.operation_id, null);
+  assert.equal(state.body.user.user_id, '9223372036854775807');
+  assert.deepEqual(state.body.activity, { kind: 'NONE', room_id: null, attempt_id: null });
+  assert.equal(bridge.getPendingOperations().items.length, 0);
+});
+
+test('state.get đang bay trước logout không lộ snapshot user cũ', async (t) => {
+  const bridge = fixture(t, 'hold-state');
+  await login(bridge);
+  const state = bridge.request('state.get', {});
+  await delay(20);
+  assert.equal((await bridge.request('auth.logout', {})).ok, true);
+  const stale = await state;
+  assert.equal(stale.ok, false);
+  assert.equal(stale.body, null);
+  assert.equal(stale.effect, 'NONE');
+});
+
+test('DTO state.get chặn khóa lạ/token, activity sai và effect sai', async () => {
+  const { publicReply } = await import('../.test-output/apps/desktop/src/main/client-dto.js');
+  const base = { kind: 'response', request_id: 'a'.repeat(32), operation_id: null, type: 'state.get',
+    ok: true, effect: 'NONE', replayed: false, error: null, body: {
+      user: { user_id: '9223372036854775807', username: 'student_a', display_name: 'Quân', role: 'USER' },
+      activity: { kind: 'NONE', room_id: null, attempt_id: null }, server_time_ms: 10,
+    } };
+  assert.equal(publicReply(base).effect, 'NONE');
+  for (const activity of [
+    { kind: 'ROOM', room_id: '9223372036854775807', attempt_id: null },
+    { kind: 'ROOM', room_id: '1', attempt_id: '2' },
+    { kind: 'PRACTICE', room_id: null, attempt_id: '2' },
+  ]) {
+    assert.deepEqual(publicReply({ ...base, body: { ...base.body, activity } }).body.activity, activity);
+  }
+  for (const activity of [
+    { kind: 'NONE', room_id: '1', attempt_id: null },
+    { kind: 'ROOM', room_id: null, attempt_id: null },
+    { kind: 'PRACTICE', room_id: '1', attempt_id: '2' },
+    { kind: 'PRACTICE', room_id: null, attempt_id: null },
+  ]) {
+    assert.throws(() => publicReply({ ...base, body: { ...base.body, activity } }));
+  }
+  assert.throws(() => publicReply({ ...base, effect: 'APPLIED' }));
+  assert.throws(() => publicReply({ ...base, body: { ...base.body, resume_token: 'secret' } }));
+  assert.throws(() => publicReply({ ...base, body: { ...base.body, user: { ...base.body.user, password: 'secret' } } }));
+  assert.throws(() => publicReply({ ...base, body: { ...base.body, server_time_ms: -1 } }));
+});

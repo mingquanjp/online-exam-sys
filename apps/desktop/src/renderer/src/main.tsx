@@ -1,19 +1,130 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { ClientStatus } from '../../shared/desktop-api';
+import type { ClientStatus, CurrentState } from '../../shared/desktop-api';
+import { AuthForm, authError } from './auth-form';
+import authArt from './assets/auth-art.svg';
 import './styles.css';
 
-/** @brief Shell đọc snapshot sau subscribe; không tự mở socket hoặc spawn child khi React remount. */
+/** @brief Cùng một cách mô tả transport tại màn tài khoản và màn đã xác thực. */
+function connectionText(status: ClientStatus | null): string {
+  if (!window.desktop) {
+    return 'Hãy mở bằng Electron để sử dụng ứng dụng desktop.';
+  }
+  if (status?.bridge === 'CLOSED') {
+    return 'Kết nối ứng dụng đã dừng. Hãy mở lại ứng dụng.';
+  }
+  if (status?.transport === 'CONNECTED') {
+    return 'Đã kết nối máy chủ';
+  }
+  if (status?.transport === 'DISCONNECTED') {
+    return 'Chưa kết nối máy chủ. Kiểm tra máy chủ và cấu hình mạng.';
+  }
+  return 'Đang kết nối máy chủ…';
+}
+
+/** @brief Dùng dialog native để có focus/Tab/Escape đúng, không tự viết cơ chế modal. */
+function LogoutDialog({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+    return () => {
+      dialog.current?.close();
+    };
+  }, []);
+  return <dialog ref={dialog} onCancel={onCancel} aria-labelledby="logout-title" aria-describedby="logout-description">
+    <h2 id="logout-title">Đăng xuất?</h2>
+    <p id="logout-description">Bài đã lưu vẫn được giữ trên máy chủ. Đăng xuất không tự nộp bài hoặc rời phòng.</p>
+    <div className="dialog-actions">
+      <button className="secondary" autoFocus onClick={onCancel}>Ở lại</button>
+      <button className="primary" onClick={onConfirm}>Xác nhận đăng xuất</button>
+    </div>
+  </dialog>;
+}
+
+/**
+ * @brief Đọc hoạt động từ server sau login/reload; lỗi đọc không biến thành một lần login mới.
+ * @note Component được gắn key theo user/instance; cleanup loại snapshot của context cũ.
+ */
+function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => void }) {
+  const [snapshot, setSnapshot] = useState<CurrentState | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const [confirm, setConfirm] = useState(false);
+  const connected = status.transport === 'CONNECTED';
+  useEffect(() => {
+    let disposed = false;
+    setSnapshot(null);
+    setError('');
+    setLoading(connected);
+    if (connected) {
+      void window.desktop.getCurrentState().then((reply) => {
+        if (disposed) {
+          return;
+        }
+        if (reply.ok && reply.body?.user.user_id === status.user?.user_id) {
+          setSnapshot(reply.body);
+        } else {
+          setError(authError(reply));
+        }
+        setLoading(false);
+      }).catch(() => {
+        if (!disposed) {
+          setError('Chưa đọc được hoạt động hiện tại. Hãy thử đồng bộ lại.');
+          setLoading(false);
+        }
+      });
+    }
+    return () => {
+      disposed = true;
+    };
+  }, [connected, revision, status.user?.user_id]);
+
+  let activity = 'Bạn chưa tham gia phòng thi hoặc lượt luyện tập nào.';
+  if (snapshot?.activity.kind === 'ROOM') {
+    activity = `Bạn đang tham gia phòng thi #${snapshot.activity.room_id}.`;
+  } else if (snapshot?.activity.kind === 'PRACTICE') {
+    activity = `Bạn đang có lượt luyện tập #${snapshot.activity.attempt_id}.`;
+  }
+  return <main className="account-page">
+    <header className="account-header"><a className="brand" href="#main">◈ <span>Online Exam</span></a>
+      <button className="secondary" onClick={() => setConfirm(true)}>Đăng xuất</button></header>
+    <section className="account-card" id="main" aria-labelledby="account-title">
+      <span className="eyebrow">TÀI KHOẢN CỦA BẠN</span>
+      <h1 id="account-title">Xin chào, {status.user?.display_name}</h1>
+      <p>@{status.user?.username}</p>
+      <p className="connection" role="status">{connectionText(status)}</p>
+      {loading && <p role="status">Đang đồng bộ hoạt động từ máy chủ…</p>}
+      {error && <div className="notice error" role="alert">{error}</div>}
+      {snapshot && <div className="activity" data-testid="activity"><h2>Hoạt động hiện tại</h2><p>{activity}</p></div>}
+      {!loading && connected && <button className="secondary" onClick={() => setRevision(revision + 1)}>Đồng bộ lại</button>}
+      <p className="muted">Hoạt động và bài đã lưu được giữ trên máy chủ khi bạn đăng xuất.</p>
+    </section>
+    {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
+  </main>;
+}
+
+/** @brief Điều phối màn tài khoản trên bridge hiện có; React không mở socket hoặc tự lưu phiên. */
 function App() {
   const [status, setStatus] = useState<ClientStatus | null>(null);
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [username, setUsername] = useState('');
+  const [notice, setNotice] = useState('');
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const mounted = useRef(false);
+  const logoutInFlight = useRef(false);
   useEffect(() => {
+    mounted.current = true;
     const api = window.desktop;
     if (!api) {
-      return;
+      return () => {
+        mounted.current = false;
+      };
     }
     let disposed = false;
     let sequence = 0;
-    /** @brief Bỏ snapshot cũ nếu một lượt đọc mới hơn đã bắt đầu. */
+    /** @brief Subscribe trước snapshot; kết quả đọc cũ không ghi đè lượt đọc mới hơn. */
     const refresh = (): void => {
       const version = ++sequence;
       void api.getStatus().then((value) => {
@@ -21,7 +132,7 @@ function App() {
           setStatus(value);
         }
       }).catch(() => {
-        if (!disposed) {
+        if (!disposed && version === sequence) {
           setStatus(null);
         }
       });
@@ -30,33 +141,111 @@ function App() {
     refresh();
     return () => {
       disposed = true;
+      mounted.current = false;
       unsubscribe();
     };
   }, []);
-  let connection = 'Đang khởi động kết nối…';
-  if (!window.desktop) {
-    connection = 'Hãy mở bằng Electron để sử dụng ứng dụng desktop.';
-  } else if (status?.bridge === 'CLOSED') {
-    connection = 'Kết nối ứng dụng đã dừng. Hãy mở lại ứng dụng để kết nối lại.';
-  } else if (status?.transport === 'CONNECTED') {
-    connection = 'Đã kết nối máy chủ. Các chức năng tài khoản và bài thi đang được tích hợp.';
-  } else if (status?.transport === 'DISCONNECTED') {
-    connection = 'Chưa kết nối máy chủ. Kiểm tra máy chủ và cấu hình mạng.';
+
+  /** @brief Logout intent làm unmount dữ liệu cá nhân ngay; chỉ ACK thật mới xác nhận thu hồi server. */
+  async function logout(): Promise<void> {
+    if (logoutInFlight.current) {
+      return;
+    }
+    logoutInFlight.current = true;
+    setLoggingOut(true);
+    setUsername('');
+    setMode('login');
+    setNotice('');
+    let message = 'Đã đăng xuất trên máy này. Chưa xác nhận thu hồi phiên trên máy chủ.';
+    try {
+      const reply = await window.desktop.logout();
+      if (reply.ok && reply.body?.logged_out === true) {
+        message = 'Đã đăng xuất. Máy chủ đã xác nhận thu hồi phiên.';
+      }
+    } catch {
+      message = 'Chưa xác nhận đăng xuất. Hãy đóng ứng dụng để kết thúc phiên cục bộ.';
+    } finally {
+      if (mounted.current) {
+        setNotice(message);
+        setLoggingOut(false);
+      }
+      logoutInFlight.current = false;
+    }
   }
-  return (
-    <main>
-      <p className="eyebrow">THỰC HÀNH LẬP TRÌNH MẠNG · NHÓM 4</p>
-      <h1>Online Exam</h1>
-      <p className="intro">Thi trắc nghiệm và luyện tập qua mạng LAN.</p>
-      <section aria-label="Trạng thái dự án">
-        <span className="badge">Kết nối ứng dụng</span>
-        <h2>Online Exam — Nhóm 4</h2>
-        <p>Chức năng tài khoản, phòng thi và làm bài sẽ được triển khai ở các mốc tiếp theo.</p>
-        <p className="status" role="status">{connection}</p>
+
+  /** @brief Chỉ retry endpoint config đã được main chọn; không cho UI gửi host/path tùy ý. */
+  async function connect(): Promise<void> {
+    if (connecting) {
+      return;
+    }
+    setConnecting(true);
+    try {
+      const reply = await window.desktop.connect();
+      if (mounted.current && !reply.ok) {
+        setNotice(authError(reply));
+      }
+    } catch {
+      if (mounted.current) {
+        setNotice('Không kết nối được. Kiểm tra cấu hình hoặc mở lại ứng dụng.');
+      }
+    } finally {
+      if (mounted.current) {
+        setConnecting(false);
+      }
+    }
+  }
+
+  if (loggingOut) {
+    return <main className="account-page"><section className="account-card" role="status">Đang đăng xuất…</section></main>;
+  }
+  if (status?.auth === 'AUTHENTICATED' && status.user !== null) {
+    const context = `${status.server_instance_id}:${status.user.user_id}`;
+    return <Account key={context} status={status} onLogout={() => void logout()} />;
+  }
+  let connected = false;
+  let canConnect = false;
+  if (status?.bridge === 'READY') {
+    connected = status.transport === 'CONNECTED' && status.auth !== 'PENDING';
+    canConnect = status.transport === 'DISCONNECTED' && !connecting;
+  }
+  let connectionButton = 'Kết nối lại';
+  if (connecting) {
+    connectionButton = 'Đang kết nối…';
+  }
+  return <div className="auth-page">
+    <header className="auth-header"><a className="brand" href="#main">◈ <span>Online Exam</span></a><span>THI TRẮC NGHIỆM · NHÓM 4</span></header>
+    <main className="auth-layout" id="main" data-register={mode === 'register'}>
+      <section className="auth-art" aria-label="Giới thiệu Online Exam">
+        <span className="art-tag">Online Exam · Học tập cùng nhau</span>
+        <img src={authArt} alt="" />
+        <h2>Thi và luyện tập<br />theo cách của bạn.</h2>
+        <p>Tham gia phòng thi cùng lớp hoặc tự luyện tập với ngân hàng câu hỏi trên mạng nội bộ.</p>
       </section>
-      <footer>Nguyễn Minh Quân · Đặng Hoàng Quân</footer>
+      <section className="auth-panel" aria-label="Tài khoản"><div className="auth-inner">
+        {notice && <div className="notice" role="status">{notice}</div>}
+        {status?.auth === 'REAUTH_REQUIRED' && <div className="notice" role="status">Phiên cần xác thực lại. Hãy đăng nhập để tiếp tục.</div>}
+        <AuthForm key={mode} mode={mode} initialUsername={username} connected={connected}
+          onSwitch={() => {
+            setNotice('');
+            if (mode === 'login') {
+              setMode('register');
+            } else {
+              setMode('login');
+            }
+          }}
+          onRegistered={(value) => {
+            setUsername(value);
+            setMode('login');
+            setNotice('Tài khoản đã được tạo. Hãy đăng nhập để tiếp tục.');
+          }} />
+        <div className="server-status"><span className="status-dot" data-connected={connected} />
+          <p role="status">{connectionText(status)}</p>
+          {!connected && <button className="link" disabled={!canConnect} onClick={() => void connect()}>{connectionButton}</button>}
+        </div>
+      </div></section>
     </main>
-  );
+    <footer>Thực hành lập trình mạng · Nguyễn Minh Quân &amp; Đặng Hoàng Quân</footer>
+  </div>;
 }
 
 const root = document.getElementById('root');

@@ -122,7 +122,7 @@ export class ClientBridge {
       }
       return Promise.resolve(localFailure(ref, 'LOCAL_QUEUE_FULL'));
     }
-    if (type === 'answer.save' && this.state.auth !== 'AUTHENTICATED') {
+    if ((type === 'answer.save' || type === 'state.get') && this.state.auth !== 'AUTHENTICATED') {
       return Promise.resolve(localFailure(ref, 'LOCAL_AUTH_REQUIRED'));
     }
     const buffer = encodeIpc({ v: 1, kind: 'request', ...ref, body });
@@ -218,6 +218,11 @@ export class ClientBridge {
     }
     const reply = publicReply(row);
     const before = JSON.stringify(this.state);
+    if (reply.type === 'state.get' && (p.epoch !== this.epoch || this.logoutRequested)) {
+      // Snapshot cũ không được đưa hoạt động cá nhân trở lại sau logout/đổi phiên.
+      this.finish(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
+      return;
+    }
     if (reply.type === 'local.status' && (this.logoutRequested || p.epoch !== this.epoch)) {
       // Snapshot đọc trước logout/user switch không được mở lại auth hoặc đưa user cũ vào main.
       this.finish(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));

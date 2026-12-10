@@ -7,6 +7,8 @@ let user = null;
 let oldSave;
 let oldStatus;
 let oldLogin;
+let oldState;
+let stateReads = 0;
 const heldSaves = [];
 let connected = false;
 const instance = 'a'.repeat(32);
@@ -87,13 +89,39 @@ process.stdin.on('data', (chunk) => {
         if (mode === 'login-logout-race') {
           oldLogin = r;
         } else {
-          reply(r, { user: userA }, 'APPLIED');
-          changeUser(userA);
+          if (mode === 'state-once-error') {
+            setTimeout(() => {
+              reply(r, { user: userA }, 'APPLIED');
+              changeUser(userA);
+            }, 150);
+          } else {
+            reply(r, { user: userA }, 'APPLIED');
+            changeUser(userA);
+          }
         }
         break;
       case 'auth.register':
         reply(r, { user: userA }, 'APPLIED');
         break;
+      case 'state.get': {
+        stateReads++;
+        if (mode === 'state-once-error' && stateReads === 1) {
+          send({ v: 1, kind: 'response', request_id: r.request_id, operation_id: null, type: r.type,
+            ok: false, effect: 'NONE', replayed: false, body: null, error: { code: 'BUSY', message: 'busy', details: {}, retry_after_ms: null } });
+          break;
+        }
+        let activity = { kind: 'NONE', room_id: null, attempt_id: null };
+        if (mode === 'state-once-error') {
+          activity = { kind: 'ROOM', room_id: '9223372036854775807', attempt_id: null };
+        }
+        const state = { user, activity, server_time_ms: 10 };
+        if (mode === 'hold-state') {
+          oldState = { request: r, body: state };
+        } else {
+          reply(r, state);
+        }
+        break;
+      }
       case 'answer.save':
         if (mode === 'shutdown-burst') {
           heldSaves.push(r);
@@ -114,6 +142,13 @@ process.stdin.on('data', (chunk) => {
         }
         break;
       case 'auth.logout':
+        if (mode === 'state-once-error') {
+          send({ v: 1, kind: 'response', request_id: r.request_id, operation_id: null, type: r.type,
+            ok: false, effect: 'UNKNOWN', replayed: false, body: null,
+            error: { code: 'LOCAL_TIMEOUT', message: 'timeout', details: {}, retry_after_ms: null } });
+          changeUser(null);
+          break;
+        }
         if (mode === 'logout-race' || mode === 'login-logout-race') {
           if (mode === 'logout-race') {
             reply(oldStatus.request, oldStatus.body);
@@ -130,6 +165,10 @@ process.stdin.on('data', (chunk) => {
         }
         reply(r, { logged_out: true }, 'APPLIED');
         changeUser(null);
+        if (oldState) {
+          reply(oldState.request, oldState.body);
+          oldState = null;
+        }
         if (mode === 'switch-user') {
           changeUser(userB);
           reply(oldSave, saveBody(oldSave), 'APPLIED');
