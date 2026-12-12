@@ -2,6 +2,7 @@
 import asyncio
 import json
 from pathlib import Path
+import random
 import secrets
 import shutil
 import signal
@@ -219,11 +220,20 @@ class ProductTests(unittest.TestCase):
                 self.assertEqual(evidence['by_type']['answer.save']['retries'], 1)
                 self.assertEqual(evidence['by_type']['attempt.submit']['outcomes'], {'ACK': 5})
                 for bot in evidence['bots']:
+                    sent = [row['start_mono'] for row in evidence['trace']
+                            if row['bot_id'] == bot['bot_id'] and row['type'] == 'answer.save']
+                    self.assertTrue(all(second - first >= .059 for first, second in zip(sent, sent[1:])),
+                                    'save/replay pacing below 60 ms')
                     acks = bot['exam']['latest_save_acks']
                     self.assertEqual(len(acks), 30)
                     self.assertEqual([ack['revision'] for ack in acks], [2] + [1] * 29)
+                    rng = random.Random(evidence['seed'] + bot['bot_id'])
+                    expected = [rng.choice('ABCD') for _ in acks]
+                    expected[0] = rng.choice('ABCD'.replace(expected[0], ''))
+                    self.assertEqual([ack['selected_option'] for ack in acks], expected)
                 public_report = output.read_text()
-                for forbidden in (password, 'selected_option', 'correct_option', 'resume_token', 'seed_user_01'):
+                self.assertNotIn('selected_option', json.dumps(evidence['trace']))
+                for forbidden in (password, 'correct_option', 'resume_token', 'seed_user_01'):
                     self.assertNotIn(forbidden, public_report)
             finally:
                 child.send_signal(signal.SIGTERM)

@@ -46,7 +46,9 @@ năm tài khoản USER khác nhau, chưa tham gia hoạt động nào. Bot đầ
 phòng, bốn bot còn lại tham gia. Chủ phòng bắt đầu sau khi cả nhóm đã vào.
 
 Mỗi bot lấy đề riêng theo trang, lưu 30 lựa chọn theo seed của driver, đổi
-câu đầu một lần và đọc lại trạng thái để so với ACK mới nhất. Bot chủ gửi lại
+câu đầu một lần và đọc lại trạng thái để so với ACK mới nhất. Mỗi bot chờ
+60 ms trước từng lượt lưu và replay để giữ nhịp dưới quota 20 lệnh/giây.
+Bot chủ gửi lại
 yêu cầu đổi câu đầu với cùng operation ID và body để kiểm replay thật. Cả năm
 bot nộp bài trước khi chủ đóng phòng. Khi mạng lỗi, báo ERROR hoặc UNKNOWN
 theo trace và dừng ca; chế độ này chỉ kiểm replay có chủ đích, chưa tự nối lại
@@ -54,7 +56,9 @@ sau mất ACK.
 
 Report vẫn có `summary`, `by_type` và `trace`. Mỗi bot thành công có
 `exam` với room ID, attempt ID, 30 `latest_save_acks` và `submit_ack`.
-ACK lưu chỉ xuất request ID, operation ID, vị trí, revision và thời điểm lưu.
+ACK lưu chỉ xuất request ID, operation ID, vị trí, lựa chọn đã lưu
+(`selected_option`), revision và thời điểm lưu, phục vụ đối soát DB test.
+Report không chứa đáp án đúng, token hay mật khẩu.
 `full_exam` ghi kết quả của ca năm bot này. DB oracle và nghiệm thu tải/LAN
 vẫn thực hiện riêng.
 

@@ -15,6 +15,7 @@ import time
 
 MAX_PAYLOAD = 65536
 EXAM_BOTS = 5
+SAVE_INTERVAL_SECONDS = .06
 EXAM_CONFIG = {'topic_id': None, 'easy_count': 10, 'medium_count': 10,
                'hard_count': 10, 'duration_seconds': 1200}
 
@@ -199,6 +200,8 @@ def exam_behavior():
             choice = context['random'].choice(options)
             body = {**attempt, 'position': position, 'selected_option': choice, 'expected_revision': revision}
             operation = secrets.token_hex(16)
+            # Chừa hơn 50 ms để reactor hồi một token mỗi lượt, kể cả khi ACK về ngay.
+            await asyncio.sleep(SAVE_INTERVAL_SECONDS)
             ack = await bot.request('answer.save', body, operation_id=operation, logical_id=operation)
             if (ack['effect'] != 'APPLIED' or ack['replayed'] or ack['body']['revision'] != revision + 1
                     or any(ack['body'][key] != body[key] for key in ('attempt_id', 'position', 'selected_option'))):
@@ -206,6 +209,7 @@ def exam_behavior():
             latest[position] = ack
             if host and revision == 1:
                 # Chủ động gửi lại cùng op/body để kiểm replay thật; không biến một lần ghi thành hai.
+                await asyncio.sleep(SAVE_INTERVAL_SECONDS)
                 replay = await bot.request('answer.save', body, operation_id=operation, logical_id=operation)
                 if not replay['replayed'] or replay['effect'] != 'APPLIED' or replay['body'] != ack['body']:
                     raise ValueError('save replay differs from original ACK')
@@ -229,7 +233,7 @@ def exam_behavior():
         return {**room, **attempt, 'questions': total,
                 'latest_save_acks': [
                     {**{key: ack[key] for key in ('request_id', 'operation_id')},
-                     **{key: ack['body'][key] for key in ('position', 'revision', 'saved_at')}}
+                     **{key: ack['body'][key] for key in ('position', 'selected_option', 'revision', 'saved_at')}}
                     for ack in latest.values()],
                 'submit_ack': {**submitted['body'],
                                **{key: submitted[key] for key in ('request_id', 'operation_id')}}}
