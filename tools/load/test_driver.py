@@ -7,6 +7,7 @@ import secrets
 import shutil
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -242,6 +243,58 @@ class ProductTests(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait()
+
+            self.assertEqual(child.returncode, 0)
+            verify = [sys.executable, str(ROOT / 'tools/load/verify_exam.py'),
+                      '--db', str(directory / 'exam.sqlite3'), '--trace', str(output)]
+            checked = subprocess.run(verify, capture_output=True, text=True, timeout=10)
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            report = json.loads(checked.stdout)
+            self.assertEqual(report['status'], 'PASS')
+            self.assertEqual(report['checked'], {'attempts': 5, 'snapshot_items': 150, 'latest_save_acks': 150})
+
+            # Giả lập revision đã commit sau ACK trong trace, vẫn chọn một đáp án sai để giữ nguyên điểm.
+            bot = evidence['bots'][0]['exam']
+            with sqlite3.connect(directory / 'exam.sqlite3') as fixture:
+                position, old, revision, saved_at, correct = fixture.execute("""
+                    SELECT a.position, a.selected_option, a.revision, a.saved_at, i.correct_option_snapshot
+                    FROM answers a JOIN attempt_items i USING (attempt_id, position)
+                    WHERE a.attempt_id = ? AND a.selected_option <> i.correct_option_snapshot LIMIT 1
+                """, (bot['attempt_id'],)).fetchone()
+                chosen = next(choice for choice in 'ABCD' if choice not in (old, correct))
+                receipt = {'attempt_id': bot['attempt_id'], 'position': position, 'selected_option': chosen,
+                           'revision': revision + 1, 'saved_at': saved_at}
+                fixture.execute('UPDATE answers SET selected_option = ?, revision = ? WHERE attempt_id = ? AND position = ?',
+                                (chosen, revision + 1, bot['attempt_id'], position))
+                fixture.execute("""
+                    INSERT INTO operations (user_id, operation_id, operation_type, resource_id,
+                                            payload_fingerprint, receipt, committed_at)
+                    VALUES (?, ?, 'answer.save', ?, ?, ?, ?)
+                """, (bot['user_id'], secrets.token_hex(16), bot['attempt_id'], '0' * 64, json.dumps(receipt), saved_at))
+            checked = subprocess.run(verify, capture_output=True, text=True, timeout=10)
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
+            # Chỉ làm hỏng fixture đã dừng server. Verifier luôn phải dùng kết nối chỉ đọc của nó.
+            with sqlite3.connect(directory / 'exam.sqlite3') as fixture:
+                fixture.executescript("""
+                    UPDATE attempts SET correct_count = (correct_count + 1) % (total_count + 1) WHERE id = 1;
+                    UPDATE attempt_items SET prompt_snapshot = 'private-test-prompt' WHERE attempt_id = 2 AND position = 1;
+                    UPDATE answers SET selected_option = CASE selected_option WHEN 'A' THEN 'B' ELSE 'A' END
+                        WHERE attempt_id = 3 AND position = 1;
+                """)
+                fixture.execute('INSERT INTO user_activity (user_id, room_id) VALUES (?, ?)',
+                                (bot['user_id'], bot['room_id']))
+            # Ghép nhầm hai chủ bài trong trace nhưng giữ nguyên cả danh sách user và bài.
+            fourth, fifth = (row['exam'] for row in evidence['bots'][3:5])
+            fourth['user_id'], fifth['user_id'] = fifth['user_id'], fourth['user_id']
+            output.write_text(json.dumps(evidence))
+            checked = subprocess.run(verify, capture_output=True, text=True, timeout=10)
+            self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
+            damaged = json.loads(checked.stdout)
+            self.assertEqual(damaged['status'], 'FAIL')
+            self.assertTrue({'SCORE', 'SNAPSHOT_CONTENT', 'ANSWER_ACK', 'ACTIVITY', 'ATTEMPT_OWNER'}
+                            <= {failure['code'] for failure in damaged['failures']})
+            self.assertNotIn('private-test-prompt', checked.stdout + checked.stderr)
 
 
 if __name__ == '__main__':
