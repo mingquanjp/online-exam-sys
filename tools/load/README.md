@@ -1,4 +1,4 @@
-# Driver tải nhỏ — SCRUM-31 / EXAM-T23
+# Driver tải nhỏ — SCRUM-31 và SCRUM-32
 
 Python **3.11+**, chỉ dùng thư viện chuẩn (`asyncio.Barrier` có từ 3.11).
 Đây là công cụ kiểm thử NET đã cho phép ở 04 §6, không thay client C sản phẩm.
@@ -39,6 +39,25 @@ Thay port bằng port test đã cấu hình. Nhập mật khẩu USER tại prom
 Exit 0 = probe PASS; 1 = run FAIL (có report); 2 = input/output không hợp lệ.
 Không coi process exit 0 là nghiệm thu ca thi hoặc tải 50 người.
 
+## Thi với 5 bot — SCRUM-32
+
+Trên DB test seed S, thêm `--exam` vào lệnh trên. Chế độ này yêu cầu đúng
+năm tài khoản USER khác nhau, chưa tham gia hoạt động nào. Bot đầu tiên tạo
+phòng, bốn bot còn lại tham gia. Chủ phòng bắt đầu sau khi cả nhóm đã vào.
+
+Mỗi bot lấy đề riêng theo trang, lưu 30 lựa chọn theo seed của driver, đổi
+câu đầu một lần và đọc lại trạng thái để so với ACK mới nhất. Bot chủ gửi lại
+yêu cầu đổi câu đầu với cùng operation ID và body để kiểm replay thật. Cả năm
+bot nộp bài trước khi chủ đóng phòng. Khi mạng lỗi, báo ERROR hoặc UNKNOWN
+theo trace và dừng ca; chế độ này chỉ kiểm replay có chủ đích, chưa tự nối lại
+sau mất ACK.
+
+Report vẫn có `summary`, `by_type` và `trace`. Mỗi bot thành công có
+`exam` với room ID, attempt ID, 30 `latest_save_acks` và `submit_ack`.
+ACK lưu chỉ xuất request ID, operation ID, vị trí, revision và thời điểm lưu.
+`full_exam` ghi kết quả của ca năm bot này. DB oracle và nghiệm thu tải/LAN
+vẫn thực hiện riêng.
+
 ## Interface cho EXAM-T24/T32
 
 Import `run`, truyền coroutine `behavior(bot, context)`. Runner lo hello/login
@@ -74,8 +93,8 @@ ACK/revision an toàn cho oracle theo T24/T61; không dump toàn response.
   ACK thành công, không có mẫu thì `null`; lỗi không biến thành latency 0.
 - PASS chỉ khi mọi bot hoàn thành và mỗi logical operation cuối cùng ACK.
   Connection/auth/protocol failure luôn FAIL; timeout/EOF sau gửi là UNKNOWN.
-- Các AC-15/16, thi đầy đủ và DB oracle giữ NOT_RUN. AC-18 chỉ kiểm trace của
-  driver ở phạm vi này; không suy toàn hệ thống logging đã nghiệm thu.
+- Probe đăng nhập để `full_exam` là NOT_RUN. Cả hai chế độ để AC-15/16 và DB
+  oracle là NOT_RUN. AC-18 chỉ kiểm trace của driver ở phạm vi này.
 
 Ví dụ cấu trúc summary cho 5 bot thành công (minh họa số đếm, không là benchmark):
 
@@ -92,7 +111,8 @@ python3.11 -m unittest discover -s tools/load -p 'test_*.py' -v
 ```
 
 Test tái sử dụng CLI `--seed S`, launcher thật và waiter test hiện có; không
-chèn user trực tiếp SQLite. Fixture TCP kiểm split frame/event/correlation,
+chèn user trực tiếp SQLite. Ca 5 bot kiểm cả đăng nhập và thi, phân trang, revision,
+replay, nộp bài và report. Fixture TCP kiểm split frame/event/correlation,
 connection/auth failure, timeout/EOF, đếm logical/retry và không lộ secret.
 Run thực cần ghi commit/build, config test, Python/Node/SQLite, máy/topology
 cùng report. Kết quả loopback 5 bot không thay LAN hai máy, oracle hay 50
