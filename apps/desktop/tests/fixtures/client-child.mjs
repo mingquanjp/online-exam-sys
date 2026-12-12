@@ -10,6 +10,7 @@ let oldLogin;
 let oldState;
 let oldRoom;
 let oldRoomView;
+let submitted;
 let stateReads = 0;
 const heldSaves = [];
 let connected = false;
@@ -161,7 +162,9 @@ process.stdin.on('data', (chunk) => {
         }
         break;
       case 'answer.save':
-        if (mode === 'shutdown-burst') {
+        if (mode === 'submit-lost-ack') {
+          setTimeout(() => reply(r, saveBody(r), 'APPLIED'), 25);
+        } else if (mode === 'shutdown-burst') {
           heldSaves.push(r);
         } else if (mode === 'hold' || mode === 'switch-user' || mode === 'close-input-first') {
           oldSave = r;
@@ -177,6 +180,21 @@ process.stdin.on('data', (chunk) => {
           reply(r, { ...saveBody(r), resume_token: 'secret' }, 'APPLIED');
         } else {
           reply(r, saveBody(r), 'APPLIED');
+        }
+        break;
+      case 'attempt.submit':
+        submitted = r;
+        send({ v: 1, kind: 'response', request_id: r.request_id, operation_id: r.operation_id,
+          type: r.type, ok: false, effect: 'UNKNOWN', replayed: false, body: null,
+          error: { code: 'LOCAL_TIMEOUT', message: 'timeout', details: {}, retry_after_ms: null } });
+        break;
+      case 'operation.get':
+        if (r.body.operation_id === submitted?.operation_id) {
+          reply(r, { found: true, receipt: { type: 'attempt.submit',
+            body: { attempt_id: submitted.body.attempt_id, state: 'FINALIZED', finalized_at: 1,
+              finalize_reason: 'EARLY_SUBMIT' } } });
+        } else {
+          reply(r, { found: false, receipt: null });
         }
         break;
       case 'auth.logout':

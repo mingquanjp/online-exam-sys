@@ -2,6 +2,7 @@
 import asyncio
 import json
 from pathlib import Path
+import random
 import secrets
 import shutil
 import signal
@@ -190,8 +191,9 @@ class ProductTests(unittest.TestCase):
                 command = [sys.executable, str(ROOT / 'tools/load/driver.py'),
                            '--host', '127.0.0.1', '--port', str(port),
                            '--accounts', str(account_path), '--output', str(output)]
+                # Tách terminal cha để getpass đọc mật khẩu fixture qua stdin.
                 success = subprocess.run(command, input=password + '\n', text=True,
-                                         capture_output=True, timeout=30)
+                                         capture_output=True, timeout=30, start_new_session=True)
                 self.assertEqual(success.returncode, 0)
                 accepted = json.loads(output.read_text())
                 self.assertEqual(accepted['summary']['outcomes'], {'ACK': 20})
@@ -201,11 +203,38 @@ class ProductTests(unittest.TestCase):
                                          '--host', '127.0.0.1', '--port', str(port),
                                          '--accounts', str(account_path), '--output', str(output)],
                                         input='wrong-test-password\n', text=True,
-                                        capture_output=True, timeout=30)
+                                         capture_output=True, timeout=30, start_new_session=True)
                 self.assertEqual(result.returncode, 1)
                 rejected = json.loads(output.read_text())
                 self.assertEqual(rejected['status'], 'FAIL')
                 self.assertEqual(rejected['summary']['errors']['INVALID_CREDENTIALS'], 5)
+                exam = subprocess.run([*command, '--exam'], input=password + '\n', text=True,
+                                      capture_output=True, timeout=45, start_new_session=True)
+                self.assertEqual(exam.returncode, 0, exam.stdout + exam.stderr)
+                evidence = json.loads(output.read_text())
+                self.assertEqual(evidence['status'], 'PASS')
+                self.assertEqual(len({bot['exam']['attempt_id'] for bot in evidence['bots']}), 5)
+                self.assertEqual(evidence['by_type']['room.join']['outcomes'], {'ACK': 4})
+                self.assertEqual(evidence['by_type']['attempt.items']['outcomes'], {'ACK': 30})
+                self.assertEqual(evidence['by_type']['answer.save']['outcomes'], {'ACK': 155})
+                self.assertEqual(evidence['by_type']['answer.save']['retries'], 1)
+                self.assertEqual(evidence['by_type']['attempt.submit']['outcomes'], {'ACK': 5})
+                for bot in evidence['bots']:
+                    sent = [row['start_mono'] for row in evidence['trace']
+                            if row['bot_id'] == bot['bot_id'] and row['type'] == 'answer.save']
+                    self.assertTrue(all(second - first >= .059 for first, second in zip(sent, sent[1:])),
+                                    'save/replay pacing below 60 ms')
+                    acks = bot['exam']['latest_save_acks']
+                    self.assertEqual(len(acks), 30)
+                    self.assertEqual([ack['revision'] for ack in acks], [2] + [1] * 29)
+                    rng = random.Random(evidence['seed'] + bot['bot_id'])
+                    expected = [rng.choice('ABCD') for _ in acks]
+                    expected[0] = rng.choice('ABCD'.replace(expected[0], ''))
+                    self.assertEqual([ack['selected_option'] for ack in acks], expected)
+                public_report = output.read_text()
+                self.assertNotIn('selected_option', json.dumps(evidence['trace']))
+                for forbidden in (password, 'correct_option', 'resume_token', 'seed_user_01'):
+                    self.assertNotIn(forbidden, public_report)
             finally:
                 child.send_signal(signal.SIGTERM)
                 try:

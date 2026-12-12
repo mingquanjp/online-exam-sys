@@ -77,7 +77,8 @@ và phòng chờ/roster theo bố cục V7.1. Không nhúng iframe/mock authorit
   polling sau mỗi lượt đọc khoảng 5s ±1s. Countdown từ remaining server kết hợp
   `performance.now()` để hiển thị; về 0 khóa thao tác, không giả báo đã CANCELLED/ENDED.
 - STARTED tự lấy `my_attempt_id` của chính user và mở `Exam` có sẵn. Room refresh
-  không remount Exam; quay về phòng dùng nút của Exam đã khóa khi đang lưu đáp án.
+  không remount Exam; quay về phòng dùng nút của Exam đã khóa khi đang lưu/nộp bài.
+  Giữ luồng nộp cá nhân SCRUM-49 từ main: nộp sớm không kết thúc phòng, không công bố điểm.
   Chủ quay lại phòng để xác nhận kết thúc; ENDED/CANCELLED đồng bộ lại activity.
 - Reload đọc activity/RoomView và registry main. UNKNOWN không bị đổi thành thất
   bại hay thao tác mới; UI khóa W phòng, vẫn cho đọc/đồng bộ. Đối chiếu receipt và
@@ -94,12 +95,15 @@ npm run test:room-ui --workspace @exam/desktop
 
 Room UI test dùng hai Electron ẩn, hai client C, server C/BP/Node và DB seed F tạm
 trên loopback: tạo/join/roster/leave/rejoin, logout đóng TCP vẫn giữ thành viên và
-hạn chờ, version conflict, sửa/start bằng bài
-riêng, reload và end/cancel. Các fixture UI riêng kiểm thiếu kho, dồn event, hết
-hạn chờ, mất ACK, lỗi đọc activity sau ACK và khóa quay lại khi save đang chờ. Fixture không thay kiểm
-backend tương ứng. Ảnh thử ở thư mục tmp; không thêm evidence chép lại đặc tả.
-LAN hai máy, tải 50 người và chờ 30 phút thật trong UI chưa chạy. UI nộp/kết quả
-và auto-reconnect vẫn thuộc ticket consumer, không nhận toàn FR/PT từ các ca này.
+hạn chờ, version conflict, sửa/start bằng bài riêng, reload, nộp sớm cá nhân qua
+UI SCRUM-49 và end/cancel. Test chờ cả host và member đọc được cấu hình mới trước
+khi Start, không dùng sleep cố định để đoán version. Các fixture UI riêng kiểm
+thiếu kho, dồn event, hết hạn chờ, mất ACK, lỗi đọc activity sau ACK, khóa quay lại
+khi save đang chờ và pending phòng trùng ID bài không đi vào lookup receipt bài.
+Fixture không thay kiểm backend tương ứng. Ảnh thử ở thư mục tmp; không thêm
+evidence chép lại đặc tả. LAN hai máy, tải 50 người và chờ 30 phút thật trong UI
+chưa chạy. Kết quả và auto-reconnect vẫn thuộc ticket consumer, không nhận toàn
+FR/PT từ các ca này.
 
 ## Queue và ownership
 

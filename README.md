@@ -117,7 +117,8 @@ SCRUM-29 nối `room.start`: tạo đề riêng nguyên tử cho roster, giữ d
 phát STARTED sau commit. SCRUM-50 nối `room.end` và timer tự chốt khi hết giờ:
 giữ bài nộp sớm, kết thúc cả phòng và giải phóng activity trong cùng transaction,
 chỉ công bố sau commit. SCRUM-43 đã nối UI phòng/host với các API này và màn bài
-hiện có; chưa nghiệm thu UI nộp/kết quả trọn luồng, LAN của luồng phòng hoặc tải 50 người.
+hiện có, giữ luồng nộp cá nhân SCRUM-49 đã merge. Chưa nghiệm thu kết quả trọn luồng,
+LAN của luồng phòng hoặc tải 50 người.
 
 ```sh
 npm run typecheck:business

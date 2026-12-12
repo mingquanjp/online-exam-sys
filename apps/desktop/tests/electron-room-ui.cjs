@@ -298,6 +298,7 @@ app.whenReady().then(async () => {
   await fill(host, { room_name: 'Lớp lập trình mạng', count_0: 3 });
   await click(host, 'Lưu cấu hình');
   await checkpoint(member, '3 / 0 / 0');
+  await checkpoint(host, '3 / 0 / 0');
   step = 'UI error fixture: insufficient bank does not claim start success';
   host.failStart = true;
   await click(host, 'Bắt đầu thi');
@@ -327,11 +328,41 @@ app.whenReady().then(async () => {
   assert.equal(await member.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].some(x=>x.textContent==='Rời phòng')`), false);
   step = 'reload reopens correct own attempt';
   const pid = member.bridge.child.pid;
+  // Fixture metadata: room ID trùng attempt ID không được gửi sang receipt API dành cho bài thi.
+  member.pendingFixture = { request_id: 'c'.repeat(32), operation_id: 'd'.repeat(32), type: 'room.join',
+    server_instance_id: member.bridge.status.server_instance_id, resource_id: b.body.my_attempt_id,
+    position: null, selected_option: null, status: 'UNKNOWN' };
+  const receiptReads = requests.filter((request) => request.index === 1 && request.type === 'operation.get').length;
   const loaded = new Promise((done) => member.window.webContents.once('did-finish-load', done));
   member.window.webContents.reload();
   await loaded;
   await checkpoint(member, 'Câu 1 / 3');
   assert.equal(member.bridge.child.pid, pid);
+  assert.equal(requests.filter((request) => request.index === 1 && request.type === 'operation.get').length, receiptReads,
+    'room operation with colliding resource ID must not enter exam receipt lookup');
+  member.pendingFixture = null;
+  step = 'merged submit UI: cancel confirmation, then submit only member attempt';
+  const submissions = () => requests.filter((request) => request.index === 1 && request.type === 'attempt.submit').length;
+  await click(member, 'Nộp bài của tôi');
+  await checkpoint(member, 'Nộp bài của tôi?');
+  await click(member, 'Làm tiếp', 'dialog');
+  assert.equal(submissions(), 0, 'closing submit dialog must not submit');
+  await click(member, 'Nộp bài của tôi');
+  await click(member, 'Xác nhận nộp bài của tôi', 'dialog');
+  await checkpoint(member, 'Đã nộp bài.');
+  assert.equal(submissions(), 1);
+  const submitted = await member.bridge.request('attempt.get', { attempt_id: b.body.my_attempt_id });
+  assert.equal(submitted.body.attempt.state, 'FINALIZED');
+  assert.equal(submitted.body.attempt.finalize_reason, 'EARLY_SUBMIT');
+  assert.equal(submitted.body.attempt.result_available, false, 'early submission must not reveal results');
+  assert.equal(submitted.body.attempt.writable, false);
+  assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'ROOM');
+  assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'RUNNING');
+  assert.equal(await member.window.webContents.executeJavaScript(`document.querySelector('.exam-page fieldset').disabled`), true);
+  await click(member, 'Về phòng thi');
+  await checkpoint(member, 'Thời gian thi còn');
+  await click(member, 'Mở bài làm');
+  await checkpoint(member, 'Đã nộp bài.');
   step = 'host end confirmation and publication state';
   await click(host, 'Về phòng thi');
   await click(host, 'Kết thúc phòng');

@@ -5,6 +5,42 @@ import './exam.css';
 const choices = ['A', 'B', 'C', 'D'] as const;
 const difficulties = { EASY: 'Dễ', MEDIUM: 'Trung bình', HARD: 'Khó' };
 type Draft = { choice: Choice; state: 'saving' | 'unknown' | 'rejected' };
+type SubmitPhase = 'idle' | 'waiting' | 'sending' | 'save-blocked' | 'unknown' | 'submitted' | 'rejected';
+
+/** @brief Dialog S-021. Dialog native giữ focus trong phần xác nhận. */
+function SubmitDialog({ saved, unresolved, blank, total, timedOut, room, onCancel, onConfirm }: {
+  saved: number; unresolved: number; blank: number; total: number; timedOut: boolean; room: boolean;
+  onCancel: () => void; onConfirm: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+  return <dialog className="submit-dialog" ref={dialog} onCancel={onCancel} aria-labelledby="submit-title" aria-describedby="submit-description">
+    <div className="submit-body">
+      <button type="button" className="secondary submit-close" aria-label="Đóng xác nhận" onClick={onCancel}>×</button>
+      <h2 id="submit-title">Nộp bài của tôi?</h2>
+      <p id="submit-description">
+        Bạn chỉ kết thúc bài làm của mình. {room && 'Phòng thi vẫn tiếp tục. '}
+        Sau khi xác nhận, ứng dụng chờ lưu các lựa chọn đang gửi rồi mới nộp bài.
+      </p>
+      <div className="submit-counts">
+        <div><strong>{saved}/{total}</strong><span>Có lựa chọn đã lưu</span></div>
+        <div><strong>{unresolved}</strong><span>Lựa chọn cần xác nhận</span></div>
+        <div><strong>{blank}</strong><span>Chưa chọn</span></div>
+      </div>
+      <p>Một câu đã lưu có thể đang chờ xác nhận lựa chọn mới. Câu bỏ trống tính sai.</p>
+      {room && <p className="submit-info">Điểm chỉ được công bố khi phòng kết thúc, kể cả khi tất cả đã nộp.</p>}
+      {timedOut && <p role="status">Đã hết thời gian. Máy chủ chốt các đáp án đã lưu.</p>}
+    </div>
+    <div className="dialog-actions submit-actions">
+      <button className="secondary" autoFocus onClick={onCancel}>Làm tiếp</button>
+      <button className="primary" disabled={timedOut} onClick={onConfirm}>Xác nhận nộp bài của tôi</button>
+    </div>
+  </dialog>;
+}
 
 /** @brief Đọc snapshot và các trang đề theo cursor của máy chủ. */
 async function readExam(attemptId: string, active: () => boolean) {
@@ -54,12 +90,37 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
   const desired = useRef(new Map<number, Choice>());
   const flight = useRef(new Set<number>());
   const alive = useRef(false);
+  const [showSubmit, setShowSubmit] = useState(false);
+  const [submitPhase, setSubmitPhase] = useState<SubmitPhase>('idle');
+  const submitLocked = useRef(false);
+  const unknownWithoutId = useRef(false);
 
   useEffect(() => {
     alive.current = true;
     let disposed = false;
     const api = window.desktop;
-    void api.getPendingOperations().then(async (pending) => {
+    void api.getPendingOperations().then(async ({ items }) => {
+      if (disposed) {
+        return;
+      }
+      // ID phòng và bài có thể trùng số; chỉ đối soát receipt của thao tác bài thi.
+      const pending = items.filter((item) => item.resource_id === attemptId &&
+        (item.type === 'answer.save' || item.type === 'attempt.submit'));
+      const unresolvedOps = [];
+      let confirmedSubmit = false;
+      for (const item of pending) {
+        if (disposed) {
+          return;
+        }
+        if (item.status === 'UNKNOWN' && item.operation_id !== null) {
+          const reply = await api.getExamReceipt({ operation_id: item.operation_id });
+          if (reply.ok && reply.body?.found) {
+            confirmedSubmit ||= reply.body.receipt?.type === 'attempt.submit';
+            continue;
+          }
+        }
+        unresolvedOps.push(item);
+      }
       if (disposed) {
         return;
       }
@@ -68,8 +129,8 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
         return;
       }
       const unresolved = new Map<number, Draft>();
-      for (const item of pending.items) {
-        if (item.type === 'answer.save' && item.resource_id === attemptId && item.position !== null &&
+      for (const item of unresolvedOps) {
+        if (view.attempt.state === 'OPEN' && item.type === 'answer.save' && item.position !== null &&
             choices.includes(item.selected_option as Choice)) {
           unresolved.set(item.position, { choice: item.selected_option as Choice, state: 'unknown' });
         }
@@ -79,6 +140,17 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
       setDrafts(unresolved);
       setClock(performance.now());
       setExam(view);
+      if (confirmedSubmit || view.attempt.finalize_reason === 'EARLY_SUBMIT') {
+        submitLocked.current = true;
+        setSubmitPhase('submitted');
+      } else if (view.attempt.state !== 'FINALIZED' && (unknownWithoutId.current ||
+          unresolvedOps.some((item) => item.type === 'attempt.submit'))) {
+        submitLocked.current = true;
+        setSubmitPhase('unknown');
+      } else {
+        submitLocked.current = false;
+        setSubmitPhase('idle');
+      }
     }).catch(() => {
       if (!disposed) {
         setError(true);
@@ -98,9 +170,41 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
     return () => window.clearInterval(timer);
   }, [exam]);
 
+  useEffect(() => {
+    if (submitPhase !== 'waiting' || exam === null || flight.current.size > 0) {
+      return;
+    }
+    if (performance.now() >= exam.deadline || drafts.size > 0) {
+      setSubmitPhase('save-blocked');
+      return;
+    }
+    // Các save đã nhận ACK, gồm cả lựa chọn được xếp sau ACK cũ. Main kiểm lại registry trước khi gửi.
+    setSubmitPhase('sending');
+    void window.desktop.submitAttempt({ attempt_id: attemptId }).then((reply) => {
+      if (!alive.current) {
+        return;
+      }
+      if (reply.ok && reply.body?.attempt_id === attemptId) {
+        setSubmitPhase('submitted');
+      } else if (reply.effect === 'UNKNOWN' || reply.ok) {
+        unknownWithoutId.current = reply.operation_id === null;
+        setSubmitPhase('unknown');
+      } else if (reply.error?.code === 'LOCAL_OPERATION_PENDING') {
+        setSubmitPhase('save-blocked');
+      } else {
+        setSubmitPhase('rejected');
+      }
+    }).catch(() => {
+      if (alive.current) {
+        unknownWithoutId.current = true;
+        setSubmitPhase('unknown');
+      }
+    });
+  }, [attemptId, drafts, exam, submitPhase]);
+
   /** @brief Gửi từng revision. Click nhanh chỉ đổi ý định chờ, ACK cũ cập nhật đúng lựa chọn đã gửi. */
   async function choose(at: number, choice: Choice): Promise<void> {
-    if (!connected || exam === null || !exam.attempt.writable || performance.now() >= exam.deadline ||
+    if (!connected || submitLocked.current || exam === null || !exam.attempt.writable || performance.now() >= exam.deadline ||
         drafts.get(at)?.state === 'unknown' || drafts.get(at)?.state === 'rejected') {
       return;
     }
@@ -173,6 +277,16 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
     setReload((value) => value + 1);
   }
 
+  /** @brief Khóa lựa chọn mới ngay khi xác nhận, giữ các save đang chạy đến khi có kết quả. */
+  function confirmSubmit(): void {
+    if (!connected || submitLocked.current || exam === null || !exam.attempt.writable || performance.now() >= exam.deadline) {
+      return;
+    }
+    submitLocked.current = true;
+    setShowSubmit(false);
+    setSubmitPhase('waiting');
+  }
+
   if (exam === null) {
     return <main className="account-page"><section className="account-card">
       {error ? <><p role="alert">Chưa tải được bài làm. Hãy đồng bộ lại.</p>
@@ -186,8 +300,31 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
   const selected = draft?.choice ?? confirmed?.selected_option;
   const seconds = Math.max(0, Math.ceil((exam.deadline - clock) / 1000));
   const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  const locked = !connected || !exam.attempt.writable || seconds === 0;
+  const locked = !connected || !exam.attempt.writable || seconds === 0 || submitPhase !== 'idle';
   const saving = [...drafts.values()].some((row) => row.state === 'saving');
+  const submitting = submitPhase === 'waiting' || submitPhase === 'sending';
+  const blank = exam.attempt.total_count - new Set([...saved.keys(), ...drafts.keys()]).size;
+  let submitStatus = '';
+  if (submitPhase === 'waiting') {
+    submitStatus = 'Đang chờ máy chủ xác nhận lưu các lựa chọn…';
+  } else if (submitPhase === 'sending') {
+    submitStatus = 'Đang nộp bài…';
+  } else if (submitPhase === 'unknown') {
+    submitStatus = 'Chưa xác nhận được kết quả nộp. Chọn Đồng bộ lại để kiểm tra thao tác đã gửi.';
+  } else if (submitPhase === 'save-blocked') {
+    submitStatus = 'Chưa gửi lệnh nộp bài. Hãy đồng bộ và kiểm tra các đáp án đã lưu.';
+  } else if (submitPhase === 'rejected') {
+    submitStatus = 'Máy chủ chưa xác nhận nộp bài. Hãy đồng bộ trạng thái.';
+  } else if (submitPhase === 'submitted') {
+    submitStatus = 'Đã nộp bài.';
+    if (exam.attempt.room_id !== null && !exam.attempt.result_available) {
+      submitStatus += ' Điểm được công bố sau khi phòng kết thúc.';
+    }
+  } else if (exam.attempt.state === 'FINALIZED') {
+    submitStatus = 'Máy chủ đã chốt bài theo các đáp án đã lưu.';
+  } else if (reload > 0) {
+    submitStatus = 'Đã đồng bộ từ máy chủ. Hãy kiểm tra các lựa chọn trước khi nộp.';
+  }
   let status = 'Chưa chọn đáp án';
   if (draft?.state === 'saving') {
     status = `Đang lưu · ${draft.choice}`;
@@ -207,7 +344,9 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
     </header>
     <div className="exam-content">
       <p className="exam-status" data-state={draft?.state ?? (confirmed ? 'saved' : '')} role="status">{status}</p>
-      {locked && <p className="notice" role="status">Bài hiện đã khóa chỉnh sửa.</p>}
+      {submitStatus && <p className="notice" role="status">{submitStatus}</p>}
+      {seconds === 0 && exam.attempt.state === 'OPEN' && submitPhase !== 'submitted' &&
+        <p className="notice" role="status">Đã hết thời gian. Đồng bộ lại để kiểm tra trạng thái chốt bài.</p>}
       <div className="exam-layout">
         <section className="exam-card" aria-labelledby="exam-prompt">
           <header><strong>Câu {position} / {exam.attempt.total_count}</strong><small>{item.topic_name} · {difficulties[item.difficulty]}</small></header>
@@ -251,8 +390,12 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
       <button className="secondary exam-toggle" aria-expanded={showList} onClick={() => setShowList(!showList)}>Danh sách câu</button>
       <button className="secondary" disabled={position === exam.attempt.total_count}
         onClick={() => setPosition(position + 1)}>Câu tiếp theo</button>
-      {drafts.size > 0 && <button className="secondary" disabled={saving} onClick={refresh}>Đồng bộ lại</button>}
-      <button className="secondary exam-back" disabled={saving} onClick={onBack}>{backLabel}</button>
+      {(drafts.size > 0 || seconds === 0 || submitPhase === 'save-blocked' || submitPhase === 'unknown' || submitPhase === 'rejected') &&
+        <button className="secondary" disabled={saving || submitting} onClick={refresh}>Đồng bộ lại</button>}
+      <button className="secondary exam-back" disabled={saving || submitting} onClick={onBack}>{backLabel}</button>
+      <button className="primary" disabled={locked} onClick={() => setShowSubmit(true)}>Nộp bài của tôi</button>
     </nav>
+    {showSubmit && <SubmitDialog saved={saved.size} unresolved={drafts.size} blank={blank} total={exam.attempt.total_count}
+      timedOut={seconds === 0} room={exam.attempt.room_id !== null} onCancel={() => setShowSubmit(false)} onConfirm={confirmSubmit} />}
   </main>;
 }

@@ -4,7 +4,8 @@ import { localBody } from '../../../business/src/validation/envelope.js';
 import type { User, ClientStatus, Reply } from '../shared/desktop-api.js';
 
 export const COMMANDS = ['local.connect', 'local.status', 'local.shutdown',
-  'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save', 'attempt.get', 'attempt.items', ...ROOM_READS, ...ROOM_WRITES] as const;
+  'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save', 'attempt.get', 'attempt.items',
+  'attempt.submit', 'operation.get', ...ROOM_READS, ...ROOM_WRITES] as const;
 export type Command = (typeof COMMANDS)[number];
 export const TRANSPORTS = ['DISCONNECTED', 'CONNECTING', 'HANDSHAKING', 'CONNECTED', 'RECONNECTING'] as const;
 export const AUTH_STATES = ['UNAUTHENTICATED', 'PENDING', 'AUTHENTICATED', 'REAUTH_REQUIRED'] as const;
@@ -26,9 +27,13 @@ export function commandBody(type: Command, value: unknown): Record<string, unkno
       selected_option: enumeration(row.selected_option, ['A', 'B', 'C', 'D'], 'selected_option'),
       expected_revision: integer(row.expected_revision, 0, 2147483647, 'expected_revision') };
   }
-  if (type === 'attempt.get') {
+  if (type === 'attempt.get' || type === 'attempt.submit') {
     const row = exactKeys(value, ['attempt_id']);
     return { attempt_id: id(row.attempt_id, 'attempt_id') };
+  }
+  if (type === 'operation.get') {
+    const row = exactKeys(value, ['operation_id']);
+    return { operation_id: hexId(row.operation_id, 'operation_id') };
   }
   if (type === 'attempt.items') {
     const row = exactKeys(value, ['attempt_id', 'after_position'], ['limit']);
@@ -61,6 +66,16 @@ function savedAnswer(row: Record<string, unknown>) {
     selected_option: enumeration(row.selected_option, ['A', 'B', 'C', 'D'] as const, 'selected_option'),
     revision: integer(row.revision, 1, 2147483647, 'revision'),
     saved_at: integer(row.saved_at, 0, Number.MAX_SAFE_INTEGER, 'saved_at') };
+}
+
+const FINALIZE_REASONS = ['EARLY_SUBMIT', 'TIME_EXPIRED', 'HOST_END'] as const;
+
+/** @brief Chỉ đưa trạng thái chốt về UI, kể cả khi đọc lại receipt. */
+function submittedAttempt(value: unknown) {
+  const row = exactKeys(value, ['attempt_id', 'state', 'finalized_at', 'finalize_reason']);
+  return { attempt_id: id(row.attempt_id, 'attempt_id'), state: enumeration(row.state, ['FINALIZED'] as const, 'state'),
+    finalized_at: integer(row.finalized_at, 0, Number.MAX_SAFE_INTEGER, 'finalized_at'),
+    finalize_reason: enumeration(row.finalize_reason, FINALIZE_REASONS, 'finalize_reason') };
 }
 
 /** @brief Chỉ xuất bốn trường User; từ chối token/hash/khóa lạ. */
@@ -139,6 +154,28 @@ export function publicReply(row: Record<string, unknown>): Reply {
         body = { attempt_id: id(data.attempt_id, 'attempt_id'), ...savedAnswer(data) };
         break;
       }
+      case 'attempt.submit':
+        body = submittedAttempt(row.body);
+        break;
+      case 'operation.get': {
+        const data = exactKeys(row.body, ['found', 'receipt']);
+        if (data.found === false && data.receipt === null) {
+          body = { found: false, receipt: null };
+          break;
+        }
+        if (data.found !== true) {
+          invalid('found');
+        }
+        const receipt = exactKeys(data.receipt, ['type', 'body']);
+        const kind = enumeration(receipt.type, ['attempt.submit', 'answer.save'], 'type');
+        if (kind === 'attempt.submit') {
+          body = { found: true, receipt: { type: kind, body: submittedAttempt(receipt.body) } };
+        } else {
+          const saved = exactKeys(receipt.body, ['attempt_id', 'position', 'selected_option', 'revision', 'saved_at']);
+          body = { found: true, receipt: { type: kind, body: { attempt_id: id(saved.attempt_id, 'attempt_id'), ...savedAnswer(saved) } } };
+        }
+        break;
+      }
       case 'attempt.get': {
         const data = exactKeys(row.body, ['attempt', 'answers']);
         const meta = exactKeys(data.attempt, ['attempt_id', 'room_id', 'total_count', 'writable', 'remaining_ms',
@@ -155,6 +192,9 @@ export function publicReply(row: Record<string, unknown>): Reply {
         }
         body = { attempt: { attempt_id: id(meta.attempt_id, 'attempt_id'), room_id: nullableId(meta.room_id, 'room_id'),
           total_count: total, writable: boolean(meta.writable, 'writable'),
+          state: enumeration(meta.state, ['OPEN', 'FINALIZED'], 'state'),
+          finalize_reason: meta.finalize_reason === null ? null : enumeration(meta.finalize_reason, FINALIZE_REASONS, 'finalize_reason'),
+          result_available: boolean(meta.result_available, 'result_available'),
           remaining_ms: integer(meta.remaining_ms, 0, Number.MAX_SAFE_INTEGER, 'remaining_ms') }, answers };
         break;
       }
@@ -218,7 +258,7 @@ export function publicReply(row: Record<string, unknown>): Reply {
       safeDetails.field = enumeration(details.field, ['username', 'password', 'display_name', 'body', 'type',
         'name', 'config', 'topic_id', 'easy_count', 'medium_count', 'hard_count', 'duration_seconds',
         'room_id', 'state', 'after_id', 'expected_config_version',
-        'attempt_id', 'position', 'selected_option', 'expected_revision', 'after_position', 'limit', 'host', 'port'], 'field');
+        'attempt_id', 'operation_id', 'position', 'selected_option', 'expected_revision', 'after_position', 'limit', 'host', 'port'], 'field');
     }
     for (const field of ['position', 'current_revision', 'current_version']) {
       if (Object.hasOwn(details, field)) {
@@ -239,8 +279,10 @@ export function publicReply(row: Record<string, unknown>): Reply {
   const replayed = boolean(row.replayed, 'replayed');
   const roomRead = ROOM_READS.includes(type as (typeof ROOM_READS)[number]);
   const roomWrite = ROOM_WRITES.includes(type as (typeof ROOM_WRITES)[number]);
-  const read = type.startsWith('local.') || type === 'state.get' || type === 'attempt.get' || type === 'attempt.items' || roomRead;
-  if ((!row.ok && effect === 'APPLIED') || (replayed && row.type !== 'answer.save' && !roomWrite) ||
+  const read = type.startsWith('local.') || type === 'state.get' || type === 'attempt.get' ||
+    type === 'attempt.items' || type === 'operation.get' || roomRead;
+  if ((!row.ok && effect === 'APPLIED') ||
+      (replayed && (!row.ok || (type !== 'answer.save' && type !== 'attempt.submit' && !roomWrite))) ||
       (row.ok && read && effect !== 'NONE') || (row.ok && !read && effect !== 'APPLIED')) {
     invalid('effect');
   }

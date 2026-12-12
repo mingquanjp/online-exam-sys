@@ -53,8 +53,18 @@ export interface SaveAnswer {
 
 export type Choice = SaveAnswer['selected_option'];
 export type SavedAnswer = Pick<SaveAnswer, 'position' | 'selected_option'> & { revision: number; saved_at: number };
+export type FinalizeReason = 'EARLY_SUBMIT' | 'TIME_EXPIRED' | 'HOST_END';
+export interface SubmittedAttempt {
+  attempt_id: string;
+  state: 'FINALIZED';
+  finalized_at: number;
+  finalize_reason: FinalizeReason;
+}
+export type ExamReceipt = { type: 'answer.save'; body: SavedAnswer & { attempt_id: string } }
+  | { type: 'attempt.submit'; body: SubmittedAttempt };
 export interface AttemptView {
-  attempt: { attempt_id: string; room_id: string | null; total_count: number; remaining_ms: number; writable: boolean };
+  attempt: { attempt_id: string; room_id: string | null; total_count: number; remaining_ms: number; writable: boolean;
+    state: 'OPEN' | 'FINALIZED'; finalize_reason: FinalizeReason | null; result_available: boolean };
   answers: SavedAnswer[];
 }
 export interface AttemptItem {
@@ -134,6 +144,8 @@ export interface DesktopAPI {
   cancelRoom(input: { room_id: string }): Promise<Reply>;
   startRoom(input: { room_id: string; expected_config_version: number }): Promise<Reply>;
   endRoom(input: { room_id: string }): Promise<Reply>;
+  submitAttempt(input: { attempt_id: string }): Promise<Omit<Reply, 'body'> & { body: SubmittedAttempt | null }>;
+  getExamReceipt(input: { operation_id: string }): Promise<Omit<Reply, 'body'> & { body: { found: boolean; receipt: ExamReceipt | null } | null }>;
   getPendingOperations(): Promise<{ items: PendingOperation[] }>;
   onPendingChanged(callback: () => void): () => void;
   onStatusChanged(callback: () => void): () => void;
@@ -145,6 +157,7 @@ export const CHANNELS = {
   connect: 'exam:connect', status: 'exam:status', currentState: 'exam:current-state', register: 'exam:register', login: 'exam:login',
   logout: 'exam:logout', saveAnswer: 'exam:save-answer', pending: 'exam:pending',
   getAttempt: 'exam:attempt', listAttemptItems: 'exam:attempt-items',
+  submitAttempt: 'exam:submit-attempt', getExamReceipt: 'exam:operation-get',
   pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
   domainChanged: 'exam:domain-changed',
   listCatalog: 'exam:catalog', listRooms: 'exam:rooms', getRoom: 'exam:room',

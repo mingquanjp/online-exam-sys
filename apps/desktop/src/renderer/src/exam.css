@@ -31,6 +31,17 @@
 .exam-nav { margin-top: auto; position: sticky; bottom: 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .exam-back { margin-left: auto; }
 .exam-toggle { display: none; }
+.submit-dialog { width: min(520px, calc(100% - 32px)); max-width: none; max-height: calc(100dvh - 32px); padding: 0; }
+.submit-body { position: relative; display: grid; gap: 16px; padding: 24px; }
+.submit-body h2 { margin: 0; padding-right: 42px; }
+.submit-body p { margin: 0; }
+.submit-close { position: absolute; top: 16px; right: 16px; padding: 0; min-width: 42px; font-size: 22px; }
+.submit-counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.submit-counts div { display: grid; gap: 3px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: #f5f4fa; }
+.submit-counts strong { color: var(--primary); font-size: 23px; line-height: 1.2; }
+.submit-counts span { color: var(--muted); font-size: 12px; }
+.submit-body .submit-info { padding: 10px 12px; border-radius: 8px; background: #eeedf9; color: var(--primary); }
+.submit-actions { margin: 0; padding: 14px 22px; border-top: 1px solid var(--line); background: #fafafa; flex-wrap: wrap; }
 @media (max-width: 900px) {
   .exam-heading h1 { font-size: 20px; }
   .exam-content { width: calc(100% - 28px); }

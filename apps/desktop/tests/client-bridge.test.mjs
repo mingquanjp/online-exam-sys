@@ -285,7 +285,8 @@ test('tích hợp binary C thật: hello/auth đã lọc token/save int64/logout
   const requestAttempt = { attempt_id: answer.attempt_id };
   const view = await bridge.request('attempt.get', requestAttempt);
   assert.equal(view.effect, 'NONE');
-  assert.deepEqual(view.body?.attempt, { ...requestAttempt, room_id: '1', total_count: 1, remaining_ms: 50000, writable: true });
+  assert.deepEqual(view.body?.attempt, { ...requestAttempt, room_id: '1', total_count: 1, remaining_ms: 50000, writable: true,
+    state: 'OPEN', finalize_reason: null, result_available: false });
   const page = await bridge.request('attempt.items', { ...requestAttempt, after_position: 0 });
   assert.equal(page.body?.items[0].prompt, 'Câu hỏi thử');
   assert.equal(page.body?.next_after_position, null);
@@ -296,6 +297,64 @@ test('tích hợp binary C thật: hello/auth đã lọc token/save int64/logout
   assert.equal((await bridge.request('auth.logout', {})).body.logged_out, true);
   await waitFor(() => bridge.status.user === null);
   assert.equal(await bridge.shutdown(), true);
+});
+
+test('nộp bài bị chặn khi còn save, mất ACK giữ ID để tra receipt', async (t) => {
+  const bridge = fixture(t, 'submit-lost-ack');
+  await login(bridge);
+  const body = { attempt_id: answer.attempt_id };
+  const saving = bridge.request('answer.save', answer);
+  assert.equal((await bridge.request('attempt.submit', body)).error.code, 'LOCAL_OPERATION_PENDING');
+  assert.equal((await saving).ok, true);
+  const lost = await bridge.request('attempt.submit', body);
+  assert.equal(lost.effect, 'UNKNOWN');
+  assert.equal((await bridge.request('attempt.submit', body)).error.code, 'LOCAL_OPERATION_PENDING');
+  const pending = bridge.getPendingOperations().items[0];
+  assert.equal(pending.operation_id, lost.operation_id);
+  const lookup = await bridge.request('operation.get', { operation_id: pending.operation_id });
+  assert.deepEqual(lookup.body, { found: true, receipt: { type: 'attempt.submit',
+    body: { ...body, state: 'FINALIZED', finalized_at: 1, finalize_reason: 'EARLY_SUBMIT' } } });
+  assert.deepEqual(bridge.getPendingOperations().items, []);
+});
+
+test('chưa tìm thấy receipt của save không mở khóa submit', async (t) => {
+  const bridge = fixture(t, 'unknown');
+  await login(bridge);
+  const saved = await bridge.request('answer.save', answer);
+  assert.equal(saved.effect, 'UNKNOWN');
+  const lookup = await bridge.request('operation.get', { operation_id: saved.operation_id });
+  assert.deepEqual(lookup.body, { found: false, receipt: null });
+  assert.equal(bridge.getPendingOperations().items[0].operation_id, saved.operation_id);
+  const submit = await bridge.request('attempt.submit', { attempt_id: answer.attempt_id });
+  assert.equal(submit.error.code, 'LOCAL_OPERATION_PENDING');
+});
+
+test('client C mất TCP sau submit, đăng nhập lại cùng user để đối soát đúng operation', async (t) => {
+  const directory = await mkdtemp(resolve(tmpdir(), 'exam-submit-'));
+  const peer = await createExamPeer({ dropSubmitAck: true });
+  t.after(async () => {
+    await peer.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const effective = { ...config, server_port: peer.port };
+  const configPath = resolve(directory, 'client.json');
+  await writeFile(configPath, JSON.stringify(effective));
+  const binary = process.env.EXAM_CLIENT_BINARY ?? fileURLToPath(new URL('../../../build/dev/bin/exam-client', import.meta.url));
+  const bridge = new ClientBridge({ executable: binary, args: ['--config', configPath], config: effective, onChanged: () => {} });
+  t.after(() => bridge.shutdown());
+  await login(bridge);
+  const lost = await bridge.request('attempt.submit', { attempt_id: answer.attempt_id });
+  assert.equal(lost.effect, 'UNKNOWN');
+  await waitFor(() => bridge.status.transport === 'DISCONNECTED');
+  await bridge.request('local.status', {});
+  assert.deepEqual(bridge.getPendingOperations().items, []);
+  assert.equal((await bridge.connect()).ok, true);
+  await login(bridge);
+  assert.equal(bridge.getPendingOperations().items[0].operation_id, lost.operation_id);
+  const recovered = await bridge.request('operation.get', { operation_id: lost.operation_id });
+  assert.equal(recovered.body?.receipt?.body.attempt_id, answer.attempt_id);
+  assert.deepEqual(bridge.getPendingOperations().items, []);
+  assert.equal(peer.connections, 2);
 });
 
 test('state.get chỉ qua API có tên, cần auth và giữ effect NONE/ID int64', async (t) => {
