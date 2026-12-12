@@ -1,0 +1,604 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { Available, CurrentState, Page, Reply, RoomDraft, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
+import { Exam } from './exam';
+import './rooms.css';
+
+const labels: Record<RoomState, string> = { WAITING: 'Chờ bắt đầu', RUNNING: 'Đang thi', ENDED: 'Đã kết thúc', CANCELLED: 'Đã hủy' };
+
+/** @brief Thông báo theo mã cố định; không hiển thị message hoặc dữ liệu thô của peer. */
+function roomError(reply: Pick<Reply, 'effect' | 'error'>): string {
+  if (reply.effect === 'UNKNOWN') {
+    return 'Chưa xác nhận kết quả thao tác. Hãy đồng bộ để kiểm tra; ứng dụng không tự gửi lại.';
+  }
+  const messages: Record<string, string> = {
+    INSUFFICIENT_QUESTIONS: 'Ngân hàng không đủ câu hỏi theo cấu hình. Hãy kiểm tra số câu khả dụng.',
+    VERSION_CONFLICT: 'Cấu hình đã thay đổi. Hãy đồng bộ và xem lại trước khi xác nhận.',
+    ACTIVE_ACTIVITY: 'Bạn đang có một hoạt động khác. Hãy trở về hoạt động hiện tại.',
+    ROOM_FULL: 'Phòng đã đủ 50 thành viên.', ROOM_NOT_WAITING: 'Phòng không còn chờ; không thể tham gia hoặc thay đổi cấu hình.',
+    ROOM_NOT_RUNNING: 'Phòng chưa ở trạng thái đang thi.', ROOM_CANCELLED: 'Phòng đã hủy.',
+    ROOM_WAIT_EXPIRED: 'Phòng đã hết hạn chờ. Đang chờ máy chủ xác nhận hủy.',
+    FORBIDDEN: 'Bạn không có quyền thực hiện thao tác này.', OWNER_CANNOT_LEAVE: 'Chủ phòng không thể rời; hãy dùng Hủy phòng khi còn chờ.',
+    INVALID_ARGUMENT: 'Thông tin không hợp lệ. Kiểm tra tên, số câu và thời lượng.',
+    NOT_FOUND: 'Không tìm thấy phòng.', BUSY: 'Máy chủ đang bận. Hãy thử đồng bộ lại.',
+    RESOURCE_LIMIT: 'Máy chủ đang giới hạn tài nguyên. Hãy thử lại sau.',
+  };
+  return messages[reply.error?.code ?? ''] ?? 'Yêu cầu chưa hoàn tất. Kiểm tra kết nối và đồng bộ lại.';
+}
+
+/** @brief Hiển thị thời gian, không dùng kết quả này để quyết định trạng thái phòng. */
+function duration(ms: number): string {
+  if (!Number.isFinite(ms)) {
+    return '—';
+  }
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/** @brief Input number rỗng vẫn cho sửa tiếp, không truyền NaN vào thuộc tính value của React. */
+function numberInput(value: number): number | '' {
+  if (Number.isFinite(value)) {
+    return value;
+  }
+  return '';
+}
+
+/**
+ * @brief Một luồng đọc phòng: event throttle 1s, polling 5s ±1s, chỉ một request đang bay.
+ * @note Cleanup bỏ callback cũ; giữ component này khi mở Exam để không reset draft vì roster refresh.
+ */
+function useRoom(roomId: string | null, connected: boolean, changed: number) {
+  const [snapshot, setSnapshot] = useState<{ view: RoomView; received: number } | null>(null);
+  const [error, setError] = useState('');
+  const refreshNow = useRef<() => void>(() => {});
+  useEffect(() => {
+    setError('');
+    if (roomId === null || !connected) {
+      return;
+    }
+    let disposed = false;
+    let timer = 0;
+    let lastRead = -Infinity;
+    let inFlight = false;
+    let requested = false;
+    const api = window.desktop;
+    /** @brief Gộp tín hiệu trong lúc đọc; lần đọc tiếp vẫn tuân thủ khoảng cách một giây. */
+    function schedule(delay: number): void {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void refresh(), delay);
+    }
+    /** @brief Chỉ snapshot server hoàn chỉnh mới thay view; lỗi đọc giữ thông báo cần đồng bộ. */
+    async function refresh(): Promise<void> {
+      if (disposed) {
+        return;
+      }
+      if (inFlight) {
+        requested = true;
+        return;
+      }
+      const wait = 1000 - (performance.now() - lastRead);
+      if (wait > 0) {
+        schedule(wait);
+        return;
+      }
+      inFlight = true;
+      requested = false;
+      lastRead = performance.now();
+      try {
+        const reply = await api.getRoom({ room_id: roomId! });
+        if (!disposed) {
+          if (reply.ok && reply.body?.room.room_id === roomId) {
+            setSnapshot({ view: reply.body, received: performance.now() });
+            setError('');
+          } else {
+            setError(roomError(reply));
+          }
+        }
+      } catch {
+        if (!disposed) {
+          setError('Chưa đọc được phòng. Hãy kiểm tra kết nối và đồng bộ lại.');
+        }
+      } finally {
+        inFlight = false;
+        if (!disposed) {
+          let delay = 4000 + Math.random() * 2000;
+          if (requested) {
+            delay = Math.max(0, 1000 - (performance.now() - lastRead));
+          }
+          schedule(delay);
+        }
+      }
+    }
+    const unsubscribe = api.onDomainChanged((event) => {
+      if (event.type === 'room.changed' && event.body.room_id === roomId) {
+        void refresh();
+      }
+    });
+    refreshNow.current = () => void refresh();
+    void refresh();
+    return () => {
+      disposed = true;
+      refreshNow.current = () => {};
+      unsubscribe();
+      window.clearTimeout(timer);
+    };
+  }, [roomId, connected]);
+  useEffect(() => {
+    if (changed !== 0) {
+      refreshNow.current();
+    }
+  }, [changed]);
+  return { snapshot, error };
+}
+
+/** @brief Dialog native dùng focus/Tab/Escape của trình duyệt; không tự dựng modal framework. */
+function ConfirmRoom({ action, busy, disabled, onCancel, onConfirm }: {
+  action: 'cancel' | 'end'; busy: boolean; disabled: boolean; onCancel: () => void; onConfirm: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  let title = 'Hủy phòng chờ?';
+  let description = 'Mọi thành viên được giải phóng khỏi phòng. Phòng đã hủy không mở lại.';
+  if (action === 'end') {
+    title = 'Kết thúc phòng thi?';
+    description = 'Máy chủ sẽ chốt bài của tất cả thành viên và công bố kết quả. Không thể tiếp tục sửa đáp án.';
+  }
+  useEffect(() => {
+    dialog.current?.showModal();
+    return () => dialog.current?.close();
+  }, []);
+  return <dialog ref={dialog} onCancel={(event) => {
+    if (busy) {
+      event.preventDefault();
+    } else {
+      onCancel();
+    }
+  }} aria-labelledby="room-confirm-title">
+    <h2 id="room-confirm-title">{title}</h2><p>{description}</p>
+    <div className="dialog-actions"><button className="secondary" disabled={busy} onClick={onCancel}>Quay lại</button>
+      <button className="primary" disabled={disabled} onClick={onConfirm}>Xác nhận</button></div>
+  </dialog>;
+}
+
+/** @brief Một catalog dùng chung cho nhãn phòng và form, đọc phân trang qua API hiện có. */
+function useCatalog(connected: boolean) {
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [all, setAll] = useState<Available | null>(null);
+  const [catalogError, setCatalogError] = useState('');
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!connected) {
+      return;
+    }
+    let disposed = false;
+    setAll(null);
+    setCatalogError('');
+    /** @brief Đọc toàn bộ trang chủ đề; tổng kho dùng all_available của server, không cộng trang. */
+    async function readCatalog(): Promise<void> {
+      const rows: Topic[] = [];
+      let cursor: string | null = null;
+      do {
+        const reply = await window.desktop.listCatalog({ after_id: cursor });
+        if (disposed) {
+          return;
+        }
+        if (!reply.ok || reply.body === null) {
+          throw new Error('Catalog unavailable');
+        }
+        const page = reply.body;
+        if (page.has_more && (page.next_after === null || (cursor !== null && BigInt(page.next_after) <= BigInt(cursor)))) {
+          throw new Error('Catalog cursor does not advance');
+        }
+        rows.push(...page.items);
+        cursor = page.next_after;
+        if (!page.has_more) {
+          setTopics(rows);
+          setAll(page.all_available);
+          return;
+        }
+      } while (!disposed);
+    }
+    void readCatalog().catch(() => {
+      if (!disposed) {
+        setCatalogError('Chưa tải được ngân hàng khả dụng. Hãy tải lại.');
+      }
+    });
+    return () => { disposed = true; };
+  }, [connected, revision]);
+  return { topics, all, catalogError, reload: () => setRevision((value) => value + 1) };
+}
+
+/** @brief Form chỉ dự báo khả dụng; server kiểm lại kho và version khi ghi/start. */
+function RoomForm({ room, disabled, busy, message, submit, back, catalog }: {
+  room: RoomSummary | null; disabled: boolean; busy: boolean; message: string;
+  submit: (draft: RoomDraft) => Promise<void>; back: () => void; catalog: ReturnType<typeof useCatalog>;
+}) {
+  const { topics, all, catalogError, reload } = catalog;
+  const [name, setName] = useState(room?.name ?? '');
+  const [topic, setTopic] = useState(room?.config.topic_id ?? '');
+  const [counts, setCounts] = useState([room?.config.easy_count ?? 0, room?.config.medium_count ?? 0, room?.config.hard_count ?? 0]);
+  const [seconds, setSeconds] = useState(room?.config.duration_seconds ?? 900);
+  let available = all;
+  if (topic !== '') {
+    available = topics.find((item) => item.topic_id === topic)?.available ?? null;
+  }
+  const total = counts.reduce((sum, count) => sum + count, 0);
+  const amount = [available?.easy ?? 0, available?.medium ?? 0, available?.hard ?? 0];
+  const valid = new TextEncoder().encode(name.trim()).length >= 1 && new TextEncoder().encode(name.trim()).length <= 100 &&
+    total >= 1 && total <= 100 && counts.every((count, index) => Number.isInteger(count) && count >= 0 && count <= amount[index]) &&
+    Number.isInteger(seconds) && seconds >= 60 && seconds <= 7200 && available !== null && all !== null;
+  let title = 'Tạo phòng thi';
+  if (room !== null) {
+    title = 'Sửa cấu hình phòng';
+  }
+  /** @brief Không báo thành công từ preview; chỉ gửi draft khi form hợp lệ và chưa có W đang bay. */
+  async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!valid || disabled || busy) {
+      return;
+    }
+    let topicId: string | null = null;
+    if (topic !== '') {
+      topicId = topic;
+    }
+    await submit({ name, config: { topic_id: topicId, easy_count: counts[0], medium_count: counts[1],
+      hard_count: counts[2], duration_seconds: seconds } });
+  }
+  return <section className="room-studio">
+    <button className="link" disabled={busy} onClick={back}>← Quay về phòng</button>
+    <h1>{title}</h1><p className="muted">Chọn nguồn câu hỏi và phân bổ độ khó. Mỗi thí sinh được gán đề riêng khi bắt đầu.</p>
+    {message && <p role="alert" className="notice error">{message}</p>}
+    {catalogError && <p role="alert">{catalogError} <button className="link" onClick={reload}>Tải lại ngân hàng</button></p>}
+    <button type="button" className="link" disabled={disabled || busy} onClick={reload}>Cập nhật ngân hàng</button>
+    {all === null && !catalogError && <p role="status">Đang tải chủ đề và số câu khả dụng…</p>}
+    <form onSubmit={(event) => void save(event)}>
+      <fieldset disabled={disabled || busy}>
+        <div className="field"><label htmlFor="room-name">Tên phòng</label>
+          <input id="room-name" name="room_name" required value={name} onChange={(event) => setName(event.target.value)} /></div>
+        <div className="field"><label htmlFor="room-topic">Chủ đề</label>
+          <select id="room-topic" name="topic_id" value={topic} onChange={(event) => setTopic(event.target.value)}>
+            <option value="">Tất cả chủ đề</option>
+            {topic !== '' && !topics.some((item) => item.topic_id === topic) && <option value={topic}>Chủ đề không còn khả dụng #{topic}</option>}
+            {topics.map((item) => <option key={item.topic_id} value={item.topic_id}>{item.name}</option>)}
+          </select></div>
+        <h2>Phân bổ câu hỏi</h2><div className="difficulty-grid">
+          {['Dễ', 'Trung bình', 'Khó'].map((label, index) => <div className="field" key={label}>
+            <label htmlFor={`count-${index}`}>{label}</label>
+            <input id={`count-${index}`} name={`count_${index}`} type="number" required min="0" max={Math.min(100, amount[index])}
+              value={numberInput(counts[index])} onChange={(event) => setCounts((old) => old.map((value, at) => {
+                if (at === index) {
+                  return event.target.valueAsNumber;
+                }
+                return value;
+              }))} />
+            <small>Có sẵn: {amount[index]} câu</small>
+          </div>)}
+        </div>
+        <div className="field"><label htmlFor="room-duration">Thời lượng (giây)</label>
+          <input id="room-duration" name="duration_seconds" type="number" required min="60" max="7200" value={numberInput(seconds)}
+            onChange={(event) => setSeconds(event.target.valueAsNumber)} />
+          <small>Từ 60 đến 7.200 giây. Ví dụ 900 giây = 15 phút.</small></div>
+        <div className="config-summary"><strong>Tổng {Number.isFinite(total) && total} câu</strong>
+          <span>Thời gian {duration(seconds * 1000)}</span><span>Tối đa 50 người, gồm chủ phòng</span></div>
+        <button className="primary" type="submit" disabled={!valid}>Lưu cấu hình</button>
+      </fieldset>
+    </form>
+  </section>;
+}
+
+/** @brief Phòng UI chỉ dùng API public; dữ liệu bền, quyền và hạn vẫn do server quyết định. */
+export function Rooms({ userId, connected, activity, onState }: {
+  userId: string; connected: boolean; activity: CurrentState['activity']; onState: (state: CurrentState) => void;
+}) {
+  const [screen, setScreen] = useState<'directory' | 'create' | 'edit' | 'lobby' | 'exam'>(() => {
+    if (activity.kind === 'ROOM') {
+      return 'lobby';
+    }
+    return 'directory';
+  });
+  const catalog = useCatalog(connected);
+  const [editing, setEditing] = useState<RoomSummary | null>(null);
+  const [roomId, setRoomId] = useState(activity.room_id);
+  const [page, setPage] = useState<Page<RoomSummary> | null>(null);
+  const [filter, setFilter] = useState<RoomState | ''>('');
+  const [after, setAfter] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  const [message, setMessage] = useState('');
+  const [listError, setListError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const writing = useRef(false);
+  const alive = useRef(true);
+  const [unresolved, setUnresolved] = useState(false);
+  const [confirm, setConfirm] = useState<'cancel' | 'end' | null>(null);
+  const [clock, setClock] = useState(performance.now());
+  const opened = useRef<string | null>(null);
+  const { snapshot, error } = useRoom(roomId, connected, version);
+  const view = snapshot?.view ?? null;
+  // Phòng cũ không được hiển thị trong lượt đọc đầu tiên của phòng mới.
+  const current = view?.room.room_id === roomId;
+  const trusted = connected && current && error === '';
+
+  useEffect(() => {
+    alive.current = true;
+    const api = window.desktop;
+    let disposed = false;
+    let sequence = 0;
+    /** @brief Registry main sống qua reload; UNKNOWN vẫn chặn ghi, không suy snapshot là receipt. */
+    function pending(): void {
+      const version = ++sequence;
+      void api.getPendingOperations().then((value) => {
+        if (!disposed && version === sequence) {
+          setUnresolved(value.items.some((item) => item.operation_id !== null && item.type.startsWith('room.') &&
+            (item.status === 'UNKNOWN' || item.status === 'PENDING')));
+        }
+      }).catch(() => {
+        if (!disposed) {
+          setUnresolved(true);
+        }
+      });
+    }
+    const unsubscribe = api.onPendingChanged(pending);
+    pending();
+    return () => {
+      disposed = true;
+      alive.current = false;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (screen !== 'directory' || !connected) {
+      return;
+    }
+    let disposed = false;
+    setPage(null);
+    setListError('');
+    let state: RoomState | null = null;
+    if (filter !== '') {
+      state = filter;
+    }
+    void window.desktop.listRooms({ state, after_id: after }).then((reply) => {
+      if (!disposed) {
+        if (reply.ok && reply.body !== null) {
+          setPage(reply.body);
+        } else {
+          setListError(roomError(reply));
+        }
+      }
+    }).catch(() => {
+      if (!disposed) {
+        setListError('Chưa tải được danh sách phòng. Hãy đồng bộ lại.');
+      }
+    });
+    return () => { disposed = true; };
+  }, [screen, connected, filter, after, version]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(performance.now()), 250);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!trusted || view === null) {
+      return;
+    }
+    if (view.room.state === 'RUNNING' && view.my_attempt_id !== null && opened.current !== roomId) {
+      opened.current = roomId;
+      setScreen('exam');
+    } else if (view.room.state === 'ENDED' || view.room.state === 'CANCELLED') {
+      setConfirm(null);
+      setScreen((old) => {
+        if (old === 'exam' || old === 'edit') {
+          return 'lobby';
+        }
+        return old;
+      });
+    }
+  }, [trusted, view, roomId]);
+
+  useEffect(() => {
+    if (view?.room.state !== 'ENDED' && view?.room.state !== 'CANCELLED') {
+      return;
+    }
+    void syncActivity().catch(() => {});
+  }, [view?.room.state, roomId]);
+
+  /** @brief Đọc hoạt động sau mutation hoặc đồng bộ; không xóa phòng lịch sử vừa kết thúc. */
+  async function syncActivity(): Promise<void> {
+    const reply = await window.desktop.getCurrentState();
+    if (alive.current && reply.ok && reply.body?.user.user_id === userId) {
+      onState(reply.body);
+      if (roomId === null && reply.body.activity.kind === 'ROOM' && reply.body.activity.room_id !== null) {
+        openRoom(reply.body.activity.room_id);
+      }
+    }
+  }
+
+  /** @brief Một mutation tại một thời điểm; chỉ ACK thành công mới đổi màn/hiển thị đã lưu. */
+  async function mutate(run: () => Promise<Reply>, success?: (reply: Reply) => void): Promise<void> {
+    if (writing.current || !connected || unresolved) {
+      return;
+    }
+    writing.current = true;
+    setBusy(true);
+    setMessage('');
+    try {
+      const reply = await run();
+      if (!alive.current) {
+        return;
+      }
+      if (reply.ok) {
+        success?.(reply);
+        setMessage('Máy chủ đã xác nhận thao tác.');
+      } else {
+        setMessage(roomError(reply));
+        if (reply.effect === 'UNKNOWN') {
+          setUnresolved(true);
+        }
+      }
+      setVersion((value) => value + 1);
+      // Lỗi đọc sau ACK không được biến một mutation đã xác nhận thành UNKNOWN.
+      await syncActivity().catch(() => {
+        if (alive.current) {
+          setMessage((old) => `${old} Chưa đồng bộ được hoạt động; hãy đọc lại.`);
+        }
+      });
+    } catch {
+      if (alive.current) {
+        setUnresolved(true);
+        setMessage('Chưa xác nhận kết quả thao tác. Hãy kiểm tra kết nối và đồng bộ lại.');
+      }
+    } finally {
+      writing.current = false;
+      if (alive.current) {
+        setBusy(false);
+        setConfirm(null);
+      }
+    }
+  }
+
+  /** @brief Đồng bộ chỉ đọc; không tự gửi lại thao tác chưa rõ kết quả. */
+  function refresh(): void {
+    setVersion((value) => value + 1);
+    void syncActivity().catch(() => {
+      if (alive.current) {
+        setMessage('Chưa đọc được hoạt động hiện tại.');
+      }
+    });
+  }
+
+  /** @brief Mở snapshot bằng ID của phòng; bài thi luôn lấy my_attempt_id trong RoomView riêng. */
+  function openRoom(id: string): void {
+    setRoomId(id);
+    setMessage('');
+    setScreen('lobby');
+  }
+
+  const blocked = !connected || busy || unresolved;
+  const host = current && view?.room.owner.user_id === userId;
+  let remaining = 0;
+  if (snapshot !== null) {
+    remaining = Math.max(0, (snapshot.view.waiting_remaining_ms ?? snapshot.view.remaining_ms ?? 0) - Math.max(0, clock - snapshot.received));
+  }
+  let topicName = 'Tất cả chủ đề';
+  if (view?.room.config.topic_id !== null && view?.room.config.topic_id !== undefined) {
+    topicName = catalog.topics.find((topic) => topic.topic_id === view.room.config.topic_id)?.name ?? `Chủ đề #${view.room.config.topic_id}`;
+  }
+  const waiting = trusted && view?.room.state === 'WAITING' && remaining > 0;
+
+  if (screen === 'exam' && current && view?.room.state === 'RUNNING' && view.my_attempt_id) {
+    return <><div className="exam-room-tools"><span>{view.room.name}</span></div>
+      <Exam key={view.my_attempt_id} backLabel="Về phòng thi" connected={connected} attemptId={view.my_attempt_id} onBack={() => setScreen('lobby')} /></>;
+  }
+  if (screen === 'create' || (screen === 'edit' && editing !== null)) {
+    let room: RoomSummary | null = null;
+    if (screen === 'edit') {
+      room = editing;
+    }
+    return <RoomForm key={screen} catalog={catalog} room={room} disabled={blocked || (room !== null && !waiting)} busy={busy} message={message}
+      back={() => {
+        setMessage('');
+        if (room === null) {
+          setScreen('directory');
+        } else {
+          setScreen('lobby');
+        }
+      }} submit={async (draft) => {
+        await mutate(() => {
+          if (room !== null) {
+            return window.desktop.configureRoom({ ...draft, room_id: room.room_id, expected_config_version: room.config_version });
+          }
+          return window.desktop.createRoom(draft);
+        }, (reply) => openRoom(reply.body!.room_id as string));
+      }} />;
+  }
+
+  return <section className="rooms-workspace" aria-label="Phòng thi">
+    <div className="room-heading"><div><span className="eyebrow">CÙNG HỌC · CÙNG THI</span><h1>Phòng thi</h1></div>
+      <button className="secondary" disabled={!connected || busy} onClick={refresh}>Đồng bộ phòng</button></div>
+    {!connected && <p className="notice" role="status">Mất kết nối. Không thể thao tác; mất mạng không làm bạn rời phòng.</p>}
+    {unresolved && <p className="notice" role="status">Có thao tác phòng đang chờ hoặc chưa rõ kết quả. Tạm khóa thao tác ghi; không tự gửi lại.</p>}
+    {message && <p className="notice" role="alert">{message}</p>}
+    {screen === 'directory' && <>
+      <div className="room-toolbar"><label>Trạng thái <select name="room_state" aria-label="Trạng thái phòng" value={filter} onChange={(event) => {
+        setFilter(event.target.value as RoomState | '');
+        setAfter(null);
+      }}><option value="">Tất cả</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <button className="primary" disabled={blocked || activity.kind !== 'NONE'} onClick={() => {
+          setMessage('');
+          setScreen('create');
+        }}>Tạo phòng</button>
+        {activity.kind === 'ROOM' && activity.room_id !== null && <button className="secondary" onClick={() => openRoom(activity.room_id!)}>Về phòng hiện tại</button>}
+      </div>
+      {listError && <p role="alert">{listError}</p>}
+      {page === null && !listError && connected && <p role="status">Đang tải danh sách phòng…</p>}
+      {page?.items.length === 0 && <p>Chưa có phòng phù hợp.</p>}
+      <div className="room-grid">{page?.items.map((room) => <article className="room-card" key={room.room_id}>
+        <div className="room-cover"><span className="room-badge" data-state={room.state}>{labels[room.state]}</span><span>◈</span></div>
+        <div className="room-card-body"><small>PHÒNG #{room.room_id}</small><h2>{room.name}</h2>
+          <p>{room.config.easy_count + room.config.medium_count + room.config.hard_count} câu · {duration(room.config.duration_seconds * 1000)} · {room.member_count}/{room.capacity} người</p>
+          <p className="muted">Chủ phòng: {room.owner.display_name} · @{room.owner.username}</p>
+          {(activity.room_id === room.room_id || room.owner.user_id === userId) && <button className="secondary" onClick={() => openRoom(room.room_id)}>Mở phòng</button>}
+          {activity.room_id !== room.room_id && room.owner.user_id !== userId && <button className="primary"
+            disabled={blocked || activity.kind !== 'NONE' || room.state !== 'WAITING' || room.member_count >= room.capacity}
+            onClick={() => void mutate(() => window.desktop.joinRoom({ room_id: room.room_id }), () => openRoom(room.room_id))}>Tham gia</button>}
+        </div>
+      </article>)}</div>
+      <div className="room-toolbar"><button className="secondary" disabled={after === null} onClick={() => setAfter(null)}>Về trang đầu</button>
+        {page?.has_more && <button className="secondary" disabled={blocked} onClick={() => setAfter(page.next_after)}>Trang tiếp</button>}</div>
+    </>}
+    {screen !== 'directory' && <>
+      <button className="link" disabled={busy} onClick={() => setScreen('directory')}>← Danh sách phòng</button>
+      {error && <p className="notice error" role="alert">{error}</p>}
+      {!current && connected && !error && <p role="status">Đang tải phòng…</p>}
+      {current && view !== null && <div className="lobby-layout">
+        <article className="room-panel"><span className="room-badge" data-state={view.room.state}>{labels[view.room.state]}</span>
+          <h2>{view.room.name}</h2><p>Phòng #{view.room.room_id} · Cấu hình v{view.room.config_version}</p>
+          <dl className="room-metrics"><dt>Chủ đề</dt><dd>{topicName}</dd>
+            <dt>Dễ / Trung bình / Khó</dt><dd>{view.room.config.easy_count} / {view.room.config.medium_count} / {view.room.config.hard_count}</dd>
+            <dt>Thời lượng</dt><dd>{duration(view.room.config.duration_seconds * 1000)}</dd></dl>
+          {view.room.state === 'WAITING' && <p className="room-countdown">Hạn chờ còn {duration(remaining)}</p>}
+          {view.room.state === 'RUNNING' && <p className="room-countdown">Thời gian thi còn {duration(remaining)}</p>}
+          {view.room.state === 'CANCELLED' && <p>Phòng đã hủy; không phát sinh bài hoặc điểm. Lý do: {view.room.cancel_reason}</p>}
+          {view.room.state === 'ENDED' && <p>Phòng đã kết thúc. Hoạt động được giải phóng sau xác nhận của máy chủ.</p>}
+          {view.room.state === 'WAITING' && <p className="muted">Chủ phòng cũng thi. Mất mạng vẫn giữ thành viên; sửa cấu hình không gia hạn chờ.</p>}
+          <div className="room-actions">
+            {host && view.room.state === 'WAITING' && <>
+              <button className="secondary" disabled={blocked || !waiting} onClick={() => {
+                setEditing(view.room);
+                setMessage('');
+                setScreen('edit');
+              }}>Sửa cấu hình</button>
+              <button className="secondary" disabled={blocked || !waiting} onClick={() => setConfirm('cancel')}>Hủy phòng</button>
+              <button className="primary" disabled={blocked || !waiting} onClick={() => void mutate(() => window.desktop.startRoom({
+                room_id: view.room.room_id, expected_config_version: view.room.config_version,
+              }))}>Bắt đầu thi</button>
+            </>}
+            {!host && view.room.state === 'WAITING' && <button className="secondary" disabled={blocked || !waiting}
+              onClick={() => void mutate(() => window.desktop.leaveRoom({ room_id: view.room.room_id }), () => {
+                setRoomId(null);
+                setScreen('directory');
+              })}>Rời phòng</button>}
+            {view.room.state === 'RUNNING' && view.my_attempt_id !== null && <button className="primary" disabled={!trusted} onClick={() => setScreen('exam')}>Mở bài làm</button>}
+            {host && view.room.state === 'RUNNING' && <button className="secondary" disabled={blocked || !trusted} onClick={() => setConfirm('end')}>Kết thúc phòng</button>}
+          </div>
+        </article>
+        <article className="room-panel"><h2>Thành viên · {view.members.length}/50</h2>
+          <p className="muted">Trạng thái kết nối do máy chủ quan sát, có thể cập nhật sau heartbeat.</p>
+          <div className="roster" role="list">{view.members.map((member) => <div className="member-tile" role="listitem" key={member.user.user_id}>
+            <div className="member-avatar" aria-hidden="true">{member.user.display_name.slice(0, 1)}</div>
+            <div><strong>{member.user.display_name}</strong> <small>@{member.user.username}</small>
+              {member.is_owner && <span className="member-owner">Chủ phòng</span>}
+              {member.user.user_id === userId && <small> · Bạn</small>}
+              <p className="member-presence" data-connected={member.connected}>{member.connected && 'Đã kết nối'}{!member.connected && 'Mất kết nối'}</p></div>
+          </div>)}</div>
+        </article>
+      </div>}
+    </>}
+    {confirm !== null && current && view !== null && <ConfirmRoom action={confirm} busy={busy} disabled={blocked || !trusted || (confirm === 'cancel' && !waiting) || (confirm === 'end' && view.room.state !== 'RUNNING')} onCancel={() => setConfirm(null)}
+      onConfirm={() => void mutate(() => {
+        if (confirm === 'cancel') {
+          return window.desktop.cancelRoom({ room_id: view.room.room_id });
+        }
+        return window.desktop.endRoom({ room_id: view.room.room_id });
+      })} />}
+  </section>;
+}

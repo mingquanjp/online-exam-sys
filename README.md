@@ -102,8 +102,9 @@ kiểm lỗi lifecycle. Cần build native trước hai lệnh này. Xem
 Electron đã spawn client C qua pipe riêng (SCRUM-41), giữ pending trong main qua
 renderer reload. Màn tài khoản (SCRUM-21) đã nối đăng ký/đăng nhập/đăng xuất và đọc
 hoạt động hiện tại qua bridge thật, theo giao diện V7.1. Xem
-[cầu nối desktop](apps/desktop/src/main/README.md). Màn phòng/bài thi và phục hồi
-reconnect đầy đủ tiếp tục ở ticket consumer; LAN hai máy vẫn chờ kiểm chứng.
+[cầu nối desktop](apps/desktop/src/main/README.md). SCRUM-43 nối danh sách/cấu hình/phòng chờ và điều khiển thi qua bridge thật, tự mở
+bài riêng khi phòng bắt đầu. Phục hồi reconnect đầy đủ tiếp tục ở ticket consumer;
+LAN của luồng phòng và tải 50 người vẫn chờ kiểm chứng.
 
 Stack M01 ngày 15/11/2026 gồm React/TypeScript/Electron, client C và server C TCP,
 Node TypeScript nghiệp vụ/SQLite. Electron–client C và server C–Node đều dùng pipe
@@ -115,8 +116,8 @@ SCRUM-44 bổ sung hủy phòng chờ, timeout 30 phút và startup expiry trên
 SCRUM-29 nối `room.start`: tạo đề riêng nguyên tử cho roster, giữ deadline thi và
 phát STARTED sau commit. SCRUM-50 nối `room.end` và timer tự chốt khi hết giờ:
 giữ bài nộp sớm, kết thúc cả phòng và giải phóng activity trong cùng transaction,
-chỉ công bố sau commit. UI phòng tiếp tục tích hợp; chưa nghiệm thu UI thi trọn
-luồng, LAN của luồng kết thúc phòng hoặc tải 50 người.
+chỉ công bố sau commit. SCRUM-43 đã nối UI phòng/host với các API này và màn bài
+hiện có; chưa nghiệm thu UI nộp/kết quả trọn luồng, LAN của luồng phòng hoặc tải 50 người.
 
 ```sh
 npm run typecheck:business

@@ -1,15 +1,19 @@
+import { ROOM_READS, ROOM_WRITES, roomCommand, roomReply, publicAvailable } from './room-dto.js';
 import { exactKeys, text, id, nullableId, hexId, integer, enumeration, boolean, invalid } from '../../../business/src/validation/schema.js';
 import { localBody } from '../../../business/src/validation/envelope.js';
 import type { User, ClientStatus, Reply } from '../shared/desktop-api.js';
 
 export const COMMANDS = ['local.connect', 'local.status', 'local.shutdown',
-  'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save', 'attempt.get', 'attempt.items'] as const;
+  'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save', 'attempt.get', 'attempt.items', ...ROOM_READS, ...ROOM_WRITES] as const;
 export type Command = (typeof COMMANDS)[number];
 export const TRANSPORTS = ['DISCONNECTED', 'CONNECTING', 'HANDSHAKING', 'CONNECTED', 'RECONNECTING'] as const;
 export const AUTH_STATES = ['UNAUTHENTICATED', 'PENDING', 'AUTHENTICATED', 'REAUTH_REQUIRED'] as const;
 
 /** @brief Kiểm body các API đã xuất; consumer thêm schema khi tích hợp chức năng mới. */
 export function commandBody(type: Command, value: unknown): Record<string, unknown> {
+  if ([...ROOM_READS, ...ROOM_WRITES].includes(type as (typeof ROOM_READS)[number])) {
+    return roomCommand(type, value);
+  }
   if (type.startsWith('local.')) {
     return localBody(type, value);
   }
@@ -88,6 +92,18 @@ export function publicReply(row: Record<string, unknown>): Reply {
   let error: Reply['error'] = null;
   if (row.ok) {
     switch (row.type) {
+      case 'catalog.list':
+      case 'room.list':
+      case 'room.get':
+      case 'room.create':
+      case 'room.configure':
+      case 'room.join':
+      case 'room.leave':
+      case 'room.cancel':
+      case 'room.start':
+      case 'room.end':
+        body = roomReply(type, row.body, publicUser);
+        break;
       case 'local.connect': {
         const data = exactKeys(row.body, ['connected', 'server_instance_id']);
         if (data.connected !== true) {
@@ -190,20 +206,27 @@ export function publicReply(row: Record<string, unknown>): Reply {
     enumeration(code, ['UNSUPPORTED_VERSION', 'HANDSHAKE_REQUIRED', 'UNKNOWN_TYPE', 'INVALID_ARGUMENT',
       'AUTH_REQUIRED', 'AUTH_IN_PROGRESS', 'INVALID_CREDENTIALS', 'USERNAME_TAKEN', 'SESSION_INVALID',
       'SESSION_EXPIRED', 'SESSION_REPLACED', 'FORBIDDEN', 'NOT_FOUND', 'REVISION_CONFLICT',
+      'VERSION_CONFLICT', 'ACTIVE_ACTIVITY', 'ROOM_FULL', 'ROOM_NOT_WAITING', 'ROOM_NOT_RUNNING',
+      'ROOM_CANCELLED', 'ROOM_WAIT_EXPIRED', 'OWNER_CANNOT_LEAVE', 'INSUFFICIENT_QUESTIONS',
       'OPERATION_CONFLICT', 'DEADLINE_EXCEEDED', 'ATTEMPT_FINALIZED', 'FINALIZATION_PENDING',
       'BUSY', 'RATE_LIMITED', 'RESOURCE_LIMIT', 'DATABASE_ERROR', 'INTERNAL_ERROR', 'OUTCOME_UNKNOWN',
       'LOCAL_NOT_CONNECTED', 'LOCAL_AUTH_REQUIRED', 'LOCAL_TIMEOUT', 'LOCAL_CONNECTION_LOST',
       'LOCAL_BRIDGE_CLOSED', 'LOCAL_BRIDGE_PROTOCOL_ERROR', 'LOCAL_QUEUE_FULL'], 'code');
-    const details = exactKeys(data.details, [], ['field', 'position', 'current_revision']);
+    const details = exactKeys(data.details, [], ['field', 'position', 'current_revision', 'current_version', 'available']);
     const safeDetails: Record<string, unknown> = {};
     if (Object.hasOwn(details, 'field')) {
       safeDetails.field = enumeration(details.field, ['username', 'password', 'display_name', 'body', 'type',
+        'name', 'config', 'topic_id', 'easy_count', 'medium_count', 'hard_count', 'duration_seconds',
+        'room_id', 'state', 'after_id', 'expected_config_version',
         'attempt_id', 'position', 'selected_option', 'expected_revision', 'after_position', 'limit', 'host', 'port'], 'field');
     }
-    for (const field of ['position', 'current_revision']) {
+    for (const field of ['position', 'current_revision', 'current_version']) {
       if (Object.hasOwn(details, field)) {
         safeDetails[field] = integer(details[field], 0, 2147483647, field);
       }
+    }
+    if (Object.hasOwn(details, 'available')) {
+      safeDetails.available = publicAvailable(details.available);
     }
     let retry: number | null = null;
     if (data.retry_after_ms !== null) {
@@ -214,8 +237,10 @@ export function publicReply(row: Record<string, unknown>): Reply {
   }
   const effect = enumeration(row.effect, ['NONE', 'APPLIED', 'UNKNOWN'], 'effect');
   const replayed = boolean(row.replayed, 'replayed');
-  const read = type.startsWith('local.') || type === 'state.get' || type === 'attempt.get' || type === 'attempt.items';
-  if ((!row.ok && effect === 'APPLIED') || (replayed && row.type !== 'answer.save') ||
+  const roomRead = ROOM_READS.includes(type as (typeof ROOM_READS)[number]);
+  const roomWrite = ROOM_WRITES.includes(type as (typeof ROOM_WRITES)[number]);
+  const read = type.startsWith('local.') || type === 'state.get' || type === 'attempt.get' || type === 'attempt.items' || roomRead;
+  if ((!row.ok && effect === 'APPLIED') || (replayed && row.type !== 'answer.save' && !roomWrite) ||
       (row.ok && read && effect !== 'NONE') || (row.ok && !read && effect !== 'APPLIED')) {
     invalid('effect');
   }

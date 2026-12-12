@@ -25,6 +25,16 @@ export function bindDesktopIpc(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, b
     [CHANNELS.saveAnswer]: (input) => bridge.request('answer.save', input),
     [CHANNELS.getAttempt]: (input) => bridge.request('attempt.get', input),
     [CHANNELS.listAttemptItems]: (input) => bridge.request('attempt.items', input),
+    [CHANNELS.listCatalog]: (input) => bridge.request('catalog.list', input),
+    [CHANNELS.listRooms]: (input) => bridge.request('room.list', input),
+    [CHANNELS.getRoom]: (input) => bridge.request('room.get', input),
+    [CHANNELS.createRoom]: (input) => bridge.request('room.create', input),
+    [CHANNELS.configureRoom]: (input) => bridge.request('room.configure', input),
+    [CHANNELS.joinRoom]: (input) => bridge.request('room.join', input),
+    [CHANNELS.leaveRoom]: (input) => bridge.request('room.leave', input),
+    [CHANNELS.cancelRoom]: (input) => bridge.request('room.cancel', input),
+    [CHANNELS.startRoom]: (input) => bridge.request('room.start', input),
+    [CHANNELS.endRoom]: (input) => bridge.request('room.end', input),
     [CHANNELS.pending]: () => bridge.getPendingOperations(),
   };
   const noArguments: readonly string[] = [CHANNELS.connect, CHANNELS.status, CHANNELS.currentState, CHANNELS.logout, CHANNELS.pending];

@@ -1,0 +1,57 @@
+/* Bố cục phòng theo V7.1: thẻ phòng, form cấu hình và roster; dữ liệu hoàn toàn từ API. */
+.rooms-workspace, .room-studio { margin-top: 24px; padding-bottom: 24px; }
+.room-heading, .room-toolbar, .room-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.room-heading { justify-content: space-between; margin: 24px 0; }
+.room-heading h1 { margin: 0; }
+.room-toolbar { margin: 20px 0; }
+.room-toolbar label { color: var(--muted); font-size: 14px; }
+.room-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.room-card, .room-panel, .room-studio { background: white; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
+.room-cover { background: linear-gradient(120deg, #e8e6fa, #f0eef9); min-height: 110px; padding: 18px; display: flex; justify-content: space-between; align-items: flex-start; }
+.room-cover > span:last-child { color: #7874c6; font-size: 56px; line-height: 1; }
+.room-card-body, .room-panel { padding: 24px; }
+.room-card-body h2 { margin: 8px 0; }
+.room-card-body > small { color: var(--muted); letter-spacing: .08em; }
+.room-badge { display: inline-block; background: #f2e7cd; color: #79571d; border-radius: 18px; padding: 5px 12px; font-size: 12px; font-weight: 650; }
+.room-badge[data-state="RUNNING"] { background: #e8e6fc; color: #4d50bd; }
+.room-badge[data-state="ENDED"] { background: #dfefe5; color: #316b4a; }
+.room-badge[data-state="CANCELLED"] { background: #eeedf1; color: #666873; }
+.room-studio { padding: 28px; max-width: 850px; margin-inline: auto; }
+.room-studio fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.room-studio h2 { font-size: 18px; margin-top: 24px; }
+select { font: inherit; color: inherit; background: white; border: 1px solid var(--line); padding: 10px; border-radius: 9px; max-width: 100%; }
+.field select { width: 100%; }
+select:focus-visible { outline: 3px solid #a7a5e2; outline-offset: 2px; }
+.difficulty-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.field small { color: var(--muted); font-size: 12px; }
+.config-summary { display: flex; flex-wrap: wrap; gap: 14px; padding: 16px; margin: 20px 0; border-radius: 12px; background: #edecfb; font-size: 14px; }
+.lobby-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 20px; margin: 20px 0; }
+.room-panel h2 { margin-top: 12px; }
+.room-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-block: 16px; border-block: 1px solid var(--line); font-size: 14px; }
+.room-metrics dt { color: var(--muted); }
+.room-metrics dd { margin: 0; text-align: right; }
+.room-countdown { font-size: 22px; font-variant-numeric: tabular-nums; color: var(--primary); }
+.roster { display: grid; gap: 12px; max-height: 500px; overflow: auto; }
+.member-tile { display: flex; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.member-tile small { color: var(--muted); }
+.member-avatar { flex-shrink: 0; border-radius: 10px; background: #edecfb; color: var(--primary); width: 40px; height: 40px; display: grid; place-items: center; font-weight: 700; }
+.member-owner { display: inline-block; margin-left: 6px; color: var(--primary); font-size: 11px; }
+.member-presence { font-size: 12px; color: #8c662c; margin: 3px 0 0; }
+.member-presence[data-connected="true"] { color: #387151; }
+.exam-room-tools { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 20px 0; }
+@media (max-width: 760px) {
+  .room-grid, .lobby-layout { grid-template-columns: 1fr; }
+  .room-panel, .room-studio { padding: 18px; }
+  .account-page { padding-inline: 18px; }
+}
+
+/* Tóm tắt tài khoản gọn để phòng thi là nội dung chính sau đăng nhập. */
+.account-summary { padding: 16px 20px; margin-top: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.account-summary .eyebrow { display: none; }
+.account-summary h1 { font-size: 20px; margin: 0; }
+.account-summary > p { margin: 0; font-size: 12px; }
+.account-summary .activity { padding: 8px 12px; margin: 0; font-size: 12px; }
+.account-summary .activity h2 { display: none; }
+.account-summary .activity p { margin: 0; }
+.account-summary > .muted { display: none; }
+.account-summary .secondary { min-height: 32px; padding: 5px 10px; font-size: 12px; }
