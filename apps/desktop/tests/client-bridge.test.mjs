@@ -416,3 +416,34 @@ test('DTO state.get chặn khóa lạ/token, activity sai và effect sai', async
   assert.throws(() => publicReply({ ...base, body: { ...base.body, user: { ...base.body.user, password: 'secret' } } }));
   assert.throws(() => publicReply({ ...base, body: { ...base.body, server_time_ms: -1 } }));
 });
+
+
+const roomDraft = { name: 'Phòng thử', config: { topic_id: null, easy_count: 1, medium_count: 0, hard_count: 0, duration_seconds: 60 } };
+
+test('room W: cần auth, main cấp operation ID và giữ metadata UNKNOWN qua reload', async (t) => {
+  const bridge = fixture(t, 'unknown-room-write');
+  await waitFor(() => bridge.status.transport === 'CONNECTED');
+  assert.equal((await bridge.request('room.create', roomDraft)).error.code, 'LOCAL_AUTH_REQUIRED');
+  await login(bridge);
+  const reply = await bridge.request('room.end', { room_id: '9223372036854775807' });
+  assert.equal(reply.effect, 'UNKNOWN');
+  assert.match(reply.operation_id, /^[0-9a-f]{32}$/);
+  assert.deepEqual(bridge.getPendingOperations().items.map((item) => ({ type: item.type, resource: item.resource_id, status: item.status })),
+    [{ type: 'room.end', resource: '9223372036854775807', status: 'UNKNOWN' }]);
+  await delay(50);
+  assert.equal(bridge.getPendingOperations().items.length, 1);
+});
+
+test('room read/write hoàn tất sau logout không đưa body tài khoản cũ về renderer', async (t) => {
+  for (const [mode, type, body] of [['hold-room-write', 'room.create', roomDraft], ['hold-room-view', 'room.get', { room_id: '1' }]]) {
+    const bridge = fixture(t, mode);
+    await login(bridge);
+    const pending = bridge.request(type, body);
+    await tick();
+    assert.equal((await bridge.request('auth.logout', {})).ok, true);
+    const reply = await pending;
+    assert.equal(reply.ok, false);
+    assert.equal(reply.body, null);
+    assert.deepEqual(bridge.getPendingOperations(), { items: [] });
+  }
+});

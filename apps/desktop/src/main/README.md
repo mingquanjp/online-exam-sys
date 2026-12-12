@@ -12,8 +12,9 @@ renderer reload hoặc đóng/mở lại cửa sổ macOS không tạo child m�
    rồi tự gửi `local.connect` bằng endpoint config. Chỉ client C mở TCP/hello/ping.
 3. Preload có `connect/getStatus/getCurrentState/register/login/logout/saveAnswer`,
    `getPendingOperations`, `onPendingChanged/onStatusChanged/onDomainChanged`.
-   Không có API gửi type/envelope/token/binary path tùy ý. Các hàm room/bank/
-   attempt khác và schema tương ứng được bổ sung theo ticket consumer.
+   SCRUM-43 thêm API catalog và list/get/create/configure/join/leave/cancel/start/end
+   phòng; mỗi hàm có channel/schema cố định. Không có API gửi type/envelope/token/
+   binary path tùy ý. Các API admin/kết quả bổ sung theo ticket consumer.
 4. `desktop-ipc.ts` kiểm sender/main frame/URL trước đọc input. `commandBody`,
    `requestEnvelope` và `encodeIpc` kiểm schema/body/byte; main cấp request ID và
    operation ID bằng `crypto.randomBytes(16)`. Không giữ password để retry.
@@ -39,7 +40,8 @@ main và server giữ validation có thẩm quyền. Password không trim/normal
 gửi `state.get {}` (effect NONE), chỉ trả User/Activity/server_time_ms đã validate.
 Sau login hoặc reload, UI đọc hoạt động từ server; lỗi đọc cho thử đồng bộ lại,
 không gửi lại password. Khung sau login hiện thông tin tài khoản/hoạt động;
-danh sách phòng, phòng chờ, bài thi/luyện tập thuộc consumer UI tiếp theo.
+danh sách phòng/phòng chờ/điều khiển thi do SCRUM-43 nối tiếp bên dưới;
+luyện tập và kết quả tiếp tục theo ticket consumer.
 Main từ chối snapshot state.get của epoch cũ; renderer cleanup subscription và
 lượt đọc khi đổi user/instance/logout. Token vẫn ở C, không localStorage.
 
@@ -53,6 +55,55 @@ logout UNKNOWN bằng fixture, rồi register/login sai-đúng/reload/logout/đ�
 qua client C → server C → Node/SQLite thật trên loopback. CLI seed F chỉ chạy vào
 DB tạm trước khi server listen. Ảnh chụp login/register/account lưu trong thư mục
 tmp của hệ điều hành. Đây chưa là nghiệm thu LAN hai máy hoặc tải 50 người.
+
+## UI phòng và điều khiển thi — SCRUM-43 / EXAM-T52
+
+Nguồn: 01 UC-03/04/04b/05, 03 §5/7.1/8; AC-04/05/19/20/21 và PT-11/15/16.
+`rooms.tsx` triển khai danh sách/phân trang/lọc trạng thái, form tạo/sửa từ catalog
+và phòng chờ/roster theo bố cục V7.1. Không nhúng iframe/mock authority từ prototype.
+
+- Catalog đọc đủ trang chủ đề; tổng kho dùng `all_available` của server. Config
+  giữ topic ID/null, ba số câu, tổng 1..100 và thời lượng 60..7200 giây. Main và
+  server dùng chung `validation/room-config.ts`, không import SQLite vào renderer.
+- Preload chỉ xuất hàm theo chức năng. `room-dto.ts` tái sử dụng schema helpers để
+  lọc request/response và lỗi phòng. Main cấp operation ID cho các W phòng, giữ
+  metadata trong registry hiện có và chặn response của user/epoch cũ.
+- Tạo/join/sửa/rời/hủy/start/end chỉ đổi màn hoặc báo xác nhận sau ACK. Chủ tự là
+  thành viên; chỉ chủ có nút sửa/hủy/start/end, member thường chỉ rời khi WAITING.
+  Các nút này không thay kiểm quyền, kho, capacity, version và hạn trên server.
+- Form sửa giữ version tại lúc mở; polling không thay version nền của draft.
+  `VERSION_CONFLICT` yêu cầu quay lại đọc/xem cấu hình mới, không tự ghi đè.
+- `useRoom` giữ một lượt đọc đang bay, throttle event/manual refresh tối đa 1/s,
+  polling sau mỗi lượt đọc khoảng 5s ±1s. Countdown từ remaining server kết hợp
+  `performance.now()` để hiển thị; về 0 khóa thao tác, không giả báo đã CANCELLED/ENDED.
+- STARTED tự lấy `my_attempt_id` của chính user và mở `Exam` có sẵn. Room refresh
+  không remount Exam; quay về phòng dùng nút của Exam đã khóa khi đang lưu/nộp bài.
+  Giữ luồng nộp cá nhân SCRUM-49 từ main: nộp sớm không kết thúc phòng, không công bố điểm.
+  Chủ quay lại phòng để xác nhận kết thúc; ENDED/CANCELLED đồng bộ lại activity.
+- Reload đọc activity/RoomView và registry main. UNKNOWN không bị đổi thành thất
+  bại hay thao tác mới; UI khóa W phòng, vẫn cho đọc/đồng bộ. Đối chiếu receipt và
+  retry/reconnect đầy đủ tiếp tục ở ticket recovery. Không có offline draft bền.
+
+Chạy sau build native/business:
+
+```sh
+npm run test:validation --workspace @exam/desktop
+npm run test:bridge --workspace @exam/desktop
+npm run test:auth-ui --workspace @exam/desktop
+npm run test:room-ui --workspace @exam/desktop
+```
+
+Room UI test dùng hai Electron ẩn, hai client C, server C/BP/Node và DB seed F tạm
+trên loopback: tạo/join/roster/leave/rejoin, logout đóng TCP vẫn giữ thành viên và
+hạn chờ, version conflict, sửa/start bằng bài riêng, reload, nộp sớm cá nhân qua
+UI SCRUM-49 và end/cancel. Test chờ cả host và member đọc được cấu hình mới trước
+khi Start, không dùng sleep cố định để đoán version. Các fixture UI riêng kiểm
+thiếu kho, dồn event, hết hạn chờ, mất ACK, lỗi đọc activity sau ACK, khóa quay lại
+khi save đang chờ và pending phòng trùng ID bài không đi vào lookup receipt bài.
+Fixture không thay kiểm backend tương ứng. Ảnh thử ở thư mục tmp; không thêm
+evidence chép lại đặc tả. LAN hai máy, tải 50 người và chờ 30 phút thật trong UI
+chưa chạy. Kết quả và auto-reconnect vẫn thuộc ticket consumer, không nhận toàn
+FR/PT từ các ca này.
 
 ## Queue và ownership
 

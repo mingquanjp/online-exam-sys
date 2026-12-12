@@ -8,6 +8,8 @@ let oldSave;
 let oldStatus;
 let oldLogin;
 let oldState;
+let oldRoom;
+let oldRoomView;
 let submitted;
 let stateReads = 0;
 const heldSaves = [];
@@ -123,6 +125,42 @@ process.stdin.on('data', (chunk) => {
         }
         break;
       }
+      case 'catalog.list':
+        reply(r, { items: [], next_after: null, has_more: false, all_available: { easy: 0, medium: 0, hard: 0 } });
+        break;
+      case 'room.list':
+        reply(r, { items: [], next_after: null, has_more: false });
+        break;
+      case 'room.get':
+        if (mode === 'hold-room-view') {
+          oldRoomView = r;
+          break;
+        }
+        reply(r, { room: { room_id: r.body.room_id, name: 'Phòng thử', owner: userA, state: 'WAITING',
+          member_count: 1, capacity: 50, config: { topic_id: null, easy_count: 1, medium_count: 0, hard_count: 0, duration_seconds: 60 },
+          config_version: 1, created_at: 0, waiting_expires_at: 1800000, cancelled_at: null, cancel_reason: null,
+          started_at: null, deadline_at: null, ended_at: null },
+          members: [{ user: userA, is_owner: true, connected: true }], my_attempt_id: null, server_time_ms: 10,
+          remaining_ms: null, waiting_remaining_ms: 1799990, accepts_members: true });
+        break;
+      case 'room.create':
+      case 'room.end':
+        if (mode === 'hold-room-write') {
+          oldRoom = r;
+          break;
+        }
+        if (mode === 'unknown-room-write') {
+          send({ v: 1, kind: 'response', request_id: r.request_id, operation_id: r.operation_id,
+            type: r.type, ok: false, effect: 'UNKNOWN', replayed: false, body: null,
+            error: { code: 'LOCAL_CONNECTION_LOST', message: 'ignored', details: {}, retry_after_ms: null } });
+          break;
+        }
+        if (r.type === 'room.end') {
+          reply(r, { room_id: r.body.room_id, state: 'ENDED', ended_at: 10 }, 'APPLIED');
+        } else {
+          reply(r, { room_id: '1', config_version: 1 }, 'APPLIED');
+        }
+        break;
       case 'answer.save':
         if (mode === 'submit-lost-ack') {
           setTimeout(() => reply(r, saveBody(r), 'APPLIED'), 25);
@@ -183,6 +221,18 @@ process.stdin.on('data', (chunk) => {
         }
         reply(r, { logged_out: true }, 'APPLIED');
         changeUser(null);
+        if (oldRoomView) {
+          reply(oldRoomView, { room: { room_id: '1', name: 'Old room', owner: userA, state: 'WAITING', member_count: 1,
+            capacity: 50, config: { topic_id: null, easy_count: 1, medium_count: 0, hard_count: 0, duration_seconds: 60 },
+            config_version: 1, created_at: 0, waiting_expires_at: 1800000, cancelled_at: null, cancel_reason: null,
+            started_at: null, deadline_at: null, ended_at: null }, members: [{ user: userA, is_owner: true, connected: true }],
+            my_attempt_id: null, server_time_ms: 10, remaining_ms: null, waiting_remaining_ms: 1799990, accepts_members: true });
+          oldRoomView = null;
+        }
+        if (oldRoom) {
+          reply(oldRoom, { room_id: '1', config_version: 1 }, 'APPLIED');
+          oldRoom = null;
+        }
         if (oldState) {
           reply(oldState.request, oldState.body);
           oldState = null;

@@ -8,9 +8,10 @@ import { RoomsRepository, type RoomRow } from '../storage/rooms-repository.js';
 import { UsersRepository } from '../storage/users-repository.js';
 import { UserActivityRepository } from '../storage/user-activity-repository.js';
 import { bindId, prepareWrite, type CancelReason, type DbReadContext, type RoomConfig } from '../storage/storage-types.js';
-import { enumeration, exactKeys, hexId, id, integer, invalid, nullableId, optionalInteger, text,
+import { enumeration, exactKeys, hexId, id, integer, nullableId, optionalInteger, text,
   ValidationError, type JsonObject } from '../validation/schema.js';
 import { channelLimits } from '../validation/strict-json.js';
+import { parseRoomConfig } from '../validation/room-config.js';
 import { ActivityReservations } from './activity.js';
 import { AttemptFinalizer } from './attempt-finalizer.js';
 import { admitBeforeDeadline, clockNow, restoreWaitingDeadline, type ClockNow, type ClockReading } from './clock.js';
@@ -46,21 +47,6 @@ function failure(code: string, details: JsonObject = {}): RoomResult {
   return { ok: false, error: { code, effect: 'NONE', details } };
 }
 
-/** @brief Kiểm đủ năm trường cấu hình; không tự bù câu hoặc chọn chủ đề khác. */
-function parseConfig(value: unknown): RoomConfig {
-  const row = exactKeys(value, ['topic_id', 'easy_count', 'medium_count', 'hard_count', 'duration_seconds'], [], 'config');
-  const config = { topic_id: nullableId(row.topic_id, 'topic_id'),
-    easy_count: integer(row.easy_count, 0, 100, 'easy_count'),
-    medium_count: integer(row.medium_count, 0, 100, 'medium_count'),
-    hard_count: integer(row.hard_count, 0, 100, 'hard_count'),
-    duration_seconds: integer(row.duration_seconds, 60, 7200, 'duration_seconds') };
-  const total = config.easy_count + config.medium_count + config.hard_count;
-  if (total < 1 || total > 100) {
-    invalid('config');
-  }
-  return config;
-}
-
 /** @brief Chuẩn hóa body W trước fingerprint; các ID vẫn là chuỗi int64. */
 function parseWrite(type: RoomWrite, body: unknown): JsonObject {
   if (type === 'room.create' || type === 'room.configure') {
@@ -69,7 +55,7 @@ function parseWrite(type: RoomWrite, body: unknown): JsonObject {
       keys = [...keys, 'room_id', 'expected_config_version'];
     }
     const row = exactKeys(body, keys);
-    const result: JsonObject = { name: text(row.name, 'name', 1, 100, { trim: true }), config: parseConfig(row.config) };
+    const result: JsonObject = { name: text(row.name, 'name', 1, 100, { trim: true }), config: parseRoomConfig(row.config) };
     if (type === 'room.configure') {
       result.room_id = id(row.room_id, 'room_id');
       result.expected_config_version = integer(row.expected_config_version, 0, MAX_VERSION, 'expected_config_version');

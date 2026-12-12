@@ -75,7 +75,9 @@ async function readExam(attemptId: string, active: () => boolean) {
 }
 
 /** @brief Màn S-007 dùng phiên đã xác thực, giữ lựa chọn hiện tại riêng với ACK đã commit. */
-export function Exam({ attemptId, onBack }: { attemptId: string; onBack: () => void }) {
+export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về hoạt động' }: {
+  attemptId: string; onBack: () => void; connected?: boolean; backLabel?: string;
+}) {
   const [exam, setExam] = useState<(AttemptView & { items: AttemptItem[]; deadline: number }) | null>(null);
   const [reload, setReload] = useState(0);
   const [error, setError] = useState(false);
@@ -101,7 +103,9 @@ export function Exam({ attemptId, onBack }: { attemptId: string; onBack: () => v
       if (disposed) {
         return;
       }
-      const pending = items.filter((item) => item.resource_id === attemptId);
+      // ID phòng và bài có thể trùng số; chỉ đối soát receipt của thao tác bài thi.
+      const pending = items.filter((item) => item.resource_id === attemptId &&
+        (item.type === 'answer.save' || item.type === 'attempt.submit'));
       const unresolvedOps = [];
       let confirmedSubmit = false;
       for (const item of pending) {
@@ -200,7 +204,7 @@ export function Exam({ attemptId, onBack }: { attemptId: string; onBack: () => v
 
   /** @brief Gửi từng revision. Click nhanh chỉ đổi ý định chờ, ACK cũ cập nhật đúng lựa chọn đã gửi. */
   async function choose(at: number, choice: Choice): Promise<void> {
-    if (submitLocked.current || exam === null || !exam.attempt.writable || performance.now() >= exam.deadline ||
+    if (!connected || submitLocked.current || exam === null || !exam.attempt.writable || performance.now() >= exam.deadline ||
         drafts.get(at)?.state === 'unknown' || drafts.get(at)?.state === 'rejected') {
       return;
     }
@@ -275,7 +279,7 @@ export function Exam({ attemptId, onBack }: { attemptId: string; onBack: () => v
 
   /** @brief Khóa lựa chọn mới ngay khi xác nhận, giữ các save đang chạy đến khi có kết quả. */
   function confirmSubmit(): void {
-    if (submitLocked.current || exam === null || !exam.attempt.writable || performance.now() >= exam.deadline) {
+    if (!connected || submitLocked.current || exam === null || !exam.attempt.writable || performance.now() >= exam.deadline) {
       return;
     }
     submitLocked.current = true;
@@ -287,7 +291,7 @@ export function Exam({ attemptId, onBack }: { attemptId: string; onBack: () => v
     return <main className="account-page"><section className="account-card">
       {error ? <><p role="alert">Chưa tải được bài làm. Hãy đồng bộ lại.</p>
         <button className="primary" onClick={refresh}>Đồng bộ lại</button></> : <p role="status">Đang tải bài làm…</p>}
-      {' '}<button className="secondary" onClick={onBack}>Về hoạt động</button>
+      {' '}<button className="secondary" onClick={onBack}>{backLabel}</button>
     </section></main>;
   }
   const item = exam.items[position - 1];
@@ -296,7 +300,7 @@ export function Exam({ attemptId, onBack }: { attemptId: string; onBack: () => v
   const selected = draft?.choice ?? confirmed?.selected_option;
   const seconds = Math.max(0, Math.ceil((exam.deadline - clock) / 1000));
   const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  const locked = !exam.attempt.writable || seconds === 0 || submitPhase !== 'idle';
+  const locked = !connected || !exam.attempt.writable || seconds === 0 || submitPhase !== 'idle';
   const saving = [...drafts.values()].some((row) => row.state === 'saving');
   const submitting = submitPhase === 'waiting' || submitPhase === 'sending';
   const blank = exam.attempt.total_count - new Set([...saved.keys(), ...drafts.keys()]).size;
@@ -388,7 +392,7 @@ export function Exam({ attemptId, onBack }: { attemptId: string; onBack: () => v
         onClick={() => setPosition(position + 1)}>Câu tiếp theo</button>
       {(drafts.size > 0 || seconds === 0 || submitPhase === 'save-blocked' || submitPhase === 'unknown' || submitPhase === 'rejected') &&
         <button className="secondary" disabled={saving || submitting} onClick={refresh}>Đồng bộ lại</button>}
-      <button className="secondary exam-back" disabled={saving || submitting} onClick={onBack}>Về hoạt động</button>
+      <button className="secondary exam-back" disabled={saving || submitting} onClick={onBack}>{backLabel}</button>
       <button className="primary" disabled={locked} onClick={() => setShowSubmit(true)}>Nộp bài của tôi</button>
     </nav>
     {showSubmit && <SubmitDialog saved={saved.size} unresolved={drafts.size} blank={blank} total={exam.attempt.total_count}

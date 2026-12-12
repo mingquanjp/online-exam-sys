@@ -1,3 +1,4 @@
+import { ROOM_READS, ROOM_WRITES } from './room-dto.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { ClientConfig } from '../../../business/src/config/config.js';
@@ -99,9 +100,11 @@ export class ClientBridge {
   request(type: Command, value: unknown): Promise<Reply> {
     enumeration(type, COMMANDS, 'type');
     const body = commandBody(type, value);
+    const roomWrite = ROOM_WRITES.includes(type as (typeof ROOM_WRITES)[number]);
+    const roomRead = ROOM_READS.includes(type as (typeof ROOM_READS)[number]);
     const ref = { request_id: randomBytes(16).toString('hex'), operation_id: null as string | null, type };
     const examWrite = type === 'answer.save' || type === 'attempt.submit';
-    if (examWrite) {
+    if (examWrite || roomWrite) {
       ref.operation_id = randomBytes(16).toString('hex');
     }
     if (this.failed || this.exited || this.state.bridge !== 'READY' || (this.closing && type !== 'local.shutdown')) {
@@ -126,7 +129,8 @@ export class ClientBridge {
       }
       return Promise.resolve(localFailure(ref, 'LOCAL_QUEUE_FULL'));
     }
-    if ((examWrite || type === 'operation.get' || type === 'state.get' || type === 'attempt.get' || type === 'attempt.items') &&
+    if ((examWrite || roomRead || roomWrite || type === 'operation.get' || type === 'state.get' ||
+        type === 'attempt.get' || type === 'attempt.items') &&
         this.state.auth !== 'AUTHENTICATED') {
       return Promise.resolve(localFailure(ref, 'LOCAL_AUTH_REQUIRED'));
     }
@@ -159,6 +163,9 @@ export class ClientBridge {
       if (type === 'answer.save') {
         item.position = body.position as number;
         item.selected_option = body.selected_option as string;
+      }
+      if (type.startsWith('room.')) {
+        item.resource_id = (body.room_id as string | undefined) ?? null;
       }
       const p: Pending = { item, userId: this.state.user?.user_id ?? null, epoch: this.epoch,
         forwarded: false, resolve, receiptFor, timer: setTimeout(() => this.fail('LOCAL_TIMEOUT'), timeout) };
@@ -238,7 +245,9 @@ export class ClientBridge {
     }
     const reply = publicReply(row);
     const before = JSON.stringify(this.state);
-    if ((reply.type === 'state.get' || reply.type === 'attempt.get' || reply.type === 'attempt.items' || reply.type === 'operation.get') &&
+    const roomRead = ROOM_READS.includes(reply.type as (typeof ROOM_READS)[number]);
+    if ((reply.type === 'state.get' || reply.type === 'attempt.get' || reply.type === 'attempt.items' ||
+        reply.type === 'operation.get' || roomRead) &&
         (p.epoch !== this.epoch || this.logoutRequested || this.state.auth !== 'AUTHENTICATED')) {
       // Snapshot cũ không được đưa hoạt động cá nhân trở lại sau logout/đổi phiên.
       this.finish(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
