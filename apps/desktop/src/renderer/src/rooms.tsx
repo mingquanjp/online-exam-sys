@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Available, CurrentState, Page, Reply, RoomDraft, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
 import { Exam } from './exam';
+import { Results } from './results';
 import './rooms.css';
 
 const labels: Record<RoomState, string> = { WAITING: 'Chờ bắt đầu', RUNNING: 'Đang thi', ENDED: 'Đã kết thúc', CANCELLED: 'Đã hủy' };
@@ -60,6 +61,7 @@ function useRoom(roomId: string | null, connected: boolean, changed: number) {
     let lastRead = -Infinity;
     let inFlight = false;
     let requested = false;
+    let ownAttempt: string | null = null;
     const api = window.desktop;
     /** @brief Gộp tín hiệu trong lúc đọc; lần đọc tiếp vẫn tuân thủ khoảng cách một giây. */
     function schedule(delay: number): void {
@@ -87,6 +89,7 @@ function useRoom(roomId: string | null, connected: boolean, changed: number) {
         const reply = await api.getRoom({ room_id: roomId! });
         if (!disposed) {
           if (reply.ok && reply.body?.room.room_id === roomId) {
+            ownAttempt = reply.body.my_attempt_id;
             setSnapshot({ view: reply.body, received: performance.now() });
             setError('');
           } else {
@@ -109,7 +112,8 @@ function useRoom(roomId: string | null, connected: boolean, changed: number) {
       }
     }
     const unsubscribe = api.onDomainChanged((event) => {
-      if (event.type === 'room.changed' && event.body.room_id === roomId) {
+      if ((event.type === 'room.changed' && event.body.room_id === roomId) ||
+          (event.type === 'attempt.changed' && ownAttempt !== null && event.body.attempt_id === ownAttempt)) {
         void refresh();
       }
     });
@@ -288,7 +292,7 @@ function RoomForm({ room, disabled, busy, message, submit, back, catalog }: {
 export function Rooms({ userId, connected, activity, onState }: {
   userId: string; connected: boolean; activity: CurrentState['activity']; onState: (state: CurrentState) => void;
 }) {
-  const [screen, setScreen] = useState<'directory' | 'create' | 'edit' | 'lobby' | 'exam'>(() => {
+  const [screen, setScreen] = useState<'directory' | 'create' | 'edit' | 'lobby' | 'exam' | 'board'>(() => {
     if (activity.kind === 'ROOM') {
       return 'lobby';
     }
@@ -386,7 +390,7 @@ export function Rooms({ userId, connected, activity, onState }: {
     } else if (view.room.state === 'ENDED' || view.room.state === 'CANCELLED') {
       setConfirm(null);
       setScreen((old) => {
-        if (old === 'exam' || old === 'edit') {
+        if (old === 'edit' || (old === 'exam' && view.room.state === 'CANCELLED')) {
           return 'lobby';
         }
         return old;
@@ -484,9 +488,18 @@ export function Rooms({ userId, connected, activity, onState }: {
   }
   const waiting = trusted && view?.room.state === 'WAITING' && remaining > 0;
 
-  if (screen === 'exam' && current && view?.room.state === 'RUNNING' && view.my_attempt_id) {
+  if (screen === 'board' && host && view?.room.state === 'ENDED') {
+    return <Results key={roomId} room={view} attemptId={null} released connected={connected} remaining={0}
+      onBack={() => setScreen('lobby')} onRefresh={refresh} onPersonal={() => setScreen('exam')} />;
+  }
+  if (screen === 'exam' && current && (view.room.state === 'RUNNING' || view.room.state === 'ENDED') && view.my_attempt_id) {
+    let onBoard: (() => void) | undefined;
+    if (host && view.room.state === 'ENDED') {
+      onBoard = () => setScreen('board');
+    }
     return <><div className="exam-room-tools"><span>{view.room.name}</span></div>
-      <Exam key={view.my_attempt_id} backLabel="Về phòng thi" connected={connected} attemptId={view.my_attempt_id} onBack={() => setScreen('lobby')} /></>;
+      <Exam key={view.my_attempt_id} backLabel="Về phòng thi" connected={connected} attemptId={view.my_attempt_id}
+        publication={{ room: view, remaining, onRefresh: refresh, onBoard }} onBack={() => setScreen('lobby')} /></>;
   }
   if (screen === 'create' || (screen === 'edit' && editing !== null)) {
     let room: RoomSummary | null = null;
@@ -578,6 +591,10 @@ export function Rooms({ userId, connected, activity, onState }: {
                 setScreen('directory');
               })}>Rời phòng</button>}
             {view.room.state === 'RUNNING' && view.my_attempt_id !== null && <button className="primary" disabled={!trusted} onClick={() => setScreen('exam')}>Mở bài làm</button>}
+            {view.room.state === 'ENDED' && view.my_attempt_id !== null && <button className="primary"
+              onClick={() => setScreen('exam')}>Kết quả của tôi</button>}
+            {host && view.room.state === 'ENDED' && <button className="secondary"
+              onClick={() => setScreen('board')}>Bảng kết quả phòng</button>}
             {host && view.room.state === 'RUNNING' && <button className="secondary" disabled={blocked || !trusted} onClick={() => setConfirm('end')}>Kết thúc phòng</button>}
           </div>
         </article>

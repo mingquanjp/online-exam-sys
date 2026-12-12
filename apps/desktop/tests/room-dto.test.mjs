@@ -67,6 +67,22 @@ test('RoomView public không lộ dữ liệu, roster đúng owner/count/ID', ()
   }
 });
 
+test('result reads giữ ID và điểm công khai, từ chối đáp án hoặc kết quả lẫn phòng', () => {
+  const result = { attempt_id: user.user_id, room_id: room.room_id, kind: 'EXAM',
+    finalized_at: 5000, finalize_reason: 'EARLY_SUBMIT',
+    score: { correct_count: 2, total_count: 3, score_text: '6.67' } };
+  const board = { room_id: room.room_id, items: [{ user, result }] };
+  assert.deepEqual(commandBody('result.get', { attempt_id: user.user_id }), { attempt_id: user.user_id });
+  assert.throws(() => commandBody('room.results', { room_id: room.room_id, user_id: user.user_id }));
+  assert.deepEqual(publicReply(response('result.get', { result })).body, { result });
+  assert.deepEqual(publicReply(response('room.results', board)).body, board);
+  assert.throws(() => publicReply(response('result.get', { result: { ...result, correct_option: 'A' } })));
+  assert.throws(() => publicReply(response('room.results', { ...board, room_id: '1' })));
+  const pending = { ...response('result.get', null), ok: false,
+    error: { code: 'RESULTS_NOT_RELEASED', message: 'ignored', retry_after_ms: null, details: {} } };
+  assert.equal(publicReply(pending).error.code, 'RESULTS_NOT_RELEASED');
+});
+
 test('ACK/replay từng W và effect: không coi event/read là ghi thành công', () => {
   const bodies = {
     'room.create': { room_id: '7', config_version: 1 }, 'room.configure': { room_id: '7', config_version: 2 },

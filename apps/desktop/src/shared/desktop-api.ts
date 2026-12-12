@@ -54,6 +54,18 @@ export interface SaveAnswer {
 export type Choice = SaveAnswer['selected_option'];
 export type SavedAnswer = Pick<SaveAnswer, 'position' | 'selected_option'> & { revision: number; saved_at: number };
 export type FinalizeReason = 'EARLY_SUBMIT' | 'TIME_EXPIRED' | 'HOST_END';
+export interface PublishedResult {
+  attempt_id: string;
+  kind: 'EXAM' | 'PRACTICE';
+  room_id: string | null;
+  finalized_at: number;
+  finalize_reason: FinalizeReason;
+  score: { correct_count: number; total_count: number; score_text: string };
+}
+export interface RoomResults {
+  room_id: string;
+  items: { user: User; result: PublishedResult }[];
+}
 export interface SubmittedAttempt {
   attempt_id: string;
   state: 'FINALIZED';
@@ -64,7 +76,7 @@ export type ExamReceipt = { type: 'answer.save'; body: SavedAnswer & { attempt_i
   | { type: 'attempt.submit'; body: SubmittedAttempt };
 export interface AttemptView {
   attempt: { attempt_id: string; room_id: string | null; total_count: number; remaining_ms: number; writable: boolean;
-    state: 'OPEN' | 'FINALIZED'; finalize_reason: FinalizeReason | null; result_available: boolean };
+    state: 'OPEN' | 'FINALIZED'; finalized_at: number | null; finalize_reason: FinalizeReason | null; result_available: boolean };
   answers: SavedAnswer[];
 }
 export interface AttemptItem {
@@ -137,6 +149,8 @@ export interface DesktopAPI {
   listCatalog(input: { after_id: string | null; limit?: number }): Promise<BodyReply<CatalogPage>>;
   listRooms(input: { state: RoomState | null; after_id: string | null; limit?: number }): Promise<BodyReply<Page<RoomSummary>>>;
   getRoom(input: { room_id: string }): Promise<BodyReply<RoomView>>;
+  getResult(input: { attempt_id: string }): Promise<BodyReply<{ result: PublishedResult }>>;
+  getRoomResults(input: { room_id: string }): Promise<BodyReply<RoomResults>>;
   createRoom(input: RoomDraft): Promise<BodyReply<{ room_id: string; config_version: number }>>;
   configureRoom(input: ConfigureRoom): Promise<BodyReply<{ room_id: string; config_version: number }>>;
   joinRoom(input: { room_id: string }): Promise<Reply>;
@@ -161,6 +175,7 @@ export const CHANNELS = {
   pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
   domainChanged: 'exam:domain-changed',
   listCatalog: 'exam:catalog', listRooms: 'exam:rooms', getRoom: 'exam:room',
+  getResult: 'exam:result', getRoomResults: 'exam:room-results',
   createRoom: 'exam:room-create', configureRoom: 'exam:room-configure', joinRoom: 'exam:room-join',
   leaveRoom: 'exam:room-leave', cancelRoom: 'exam:room-cancel', startRoom: 'exam:room-start', endRoom: 'exam:room-end',
 } as const;

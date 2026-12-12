@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AttemptItem, AttemptView, Choice, SavedAnswer } from '../../shared/desktop-api';
+import type { AttemptItem, AttemptView, Choice, RoomView, SavedAnswer } from '../../shared/desktop-api';
+import { Results } from './results';
 import './exam.css';
 
 const choices = ['A', 'B', 'C', 'D'] as const;
@@ -75,8 +76,9 @@ async function readExam(attemptId: string, active: () => boolean) {
 }
 
 /** @brief Màn S-007 dùng phiên đã xác thực, giữ lựa chọn hiện tại riêng với ACK đã commit. */
-export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về hoạt động' }: {
+export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về hoạt động', publication }: {
   attemptId: string; onBack: () => void; connected?: boolean; backLabel?: string;
+  publication?: { room: RoomView; remaining: number; onRefresh: () => void; onBoard?: () => void };
 }) {
   const [exam, setExam] = useState<(AttemptView & { items: AttemptItem[]; deadline: number }) | null>(null);
   const [reload, setReload] = useState(0);
@@ -94,6 +96,8 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
   const [submitPhase, setSubmitPhase] = useState<SubmitPhase>('idle');
   const submitLocked = useRef(false);
   const unknownWithoutId = useRef(false);
+  const showingResults = publication !== undefined && (publication.room.room.state === 'ENDED' ||
+    exam?.attempt.state === 'FINALIZED' || submitPhase === 'submitted');
 
   useEffect(() => {
     alive.current = true;
@@ -163,12 +167,12 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
   }, [attemptId, reload]);
 
   useEffect(() => {
-    if (exam === null) {
+    if (exam === null || showingResults) {
       return;
     }
     const timer = window.setInterval(() => setClock(performance.now()), 250);
     return () => window.clearInterval(timer);
-  }, [exam]);
+  }, [exam, showingResults]);
 
   useEffect(() => {
     if (submitPhase !== 'waiting' || exam === null || flight.current.size > 0) {
@@ -185,6 +189,13 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
         return;
       }
       if (reply.ok && reply.body?.attempt_id === attemptId) {
+        const finalized = reply.body;
+        setExam((current) => {
+          if (current === null) {
+            return null;
+          }
+          return { ...current, attempt: { ...current.attempt, ...finalized, writable: false } };
+        });
         setSubmitPhase('submitted');
       } else if (reply.effect === 'UNKNOWN' || reply.ok) {
         unknownWithoutId.current = reply.operation_id === null;
@@ -287,6 +298,12 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
     setSubmitPhase('waiting');
   }
 
+  if (publication && showingResults) {
+    return <Results room={publication.room} attemptId={attemptId} connected={connected}
+      released={publication.room.room.state === 'ENDED' || exam?.attempt.result_available === true}
+      remaining={publication.remaining} finalizedAt={exam?.attempt.finalized_at}
+      onRefresh={publication.onRefresh} onBack={onBack} onBoard={publication.onBoard} />;
+  }
   if (exam === null) {
     return <main className="account-page"><section className="account-card">
       {error ? <><p role="alert">Chưa tải được bài làm. Hãy đồng bộ lại.</p>

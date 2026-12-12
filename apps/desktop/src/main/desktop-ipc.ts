@@ -30,6 +30,8 @@ export function bindDesktopIpc(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, b
     [CHANNELS.listCatalog]: (input) => bridge.request('catalog.list', input),
     [CHANNELS.listRooms]: (input) => bridge.request('room.list', input),
     [CHANNELS.getRoom]: (input) => bridge.request('room.get', input),
+    [CHANNELS.getResult]: (input) => bridge.request('result.get', input),
+    [CHANNELS.getRoomResults]: (input) => bridge.request('room.results', input),
     [CHANNELS.createRoom]: (input) => bridge.request('room.create', input),
     [CHANNELS.configureRoom]: (input) => bridge.request('room.configure', input),
     [CHANNELS.joinRoom]: (input) => bridge.request('room.join', input),

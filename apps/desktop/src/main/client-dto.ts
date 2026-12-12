@@ -1,12 +1,15 @@
 import { ROOM_READS, ROOM_WRITES, roomCommand, roomReply, publicAvailable } from './room-dto.js';
 import { exactKeys, text, id, nullableId, hexId, integer, enumeration, boolean, invalid } from '../../../business/src/validation/schema.js';
 import { localBody } from '../../../business/src/validation/envelope.js';
-import type { User, ClientStatus, Reply } from '../shared/desktop-api.js';
+import type { User, ClientStatus, PublishedResult, Reply } from '../shared/desktop-api.js';
 
 export const COMMANDS = ['local.connect', 'local.status', 'local.shutdown',
   'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save', 'attempt.get', 'attempt.items',
-  'attempt.submit', 'operation.get', ...ROOM_READS, ...ROOM_WRITES] as const;
+  'attempt.submit', 'operation.get', 'result.get', 'room.results', ...ROOM_READS, ...ROOM_WRITES] as const;
 export type Command = (typeof COMMANDS)[number];
+export const ACCOUNT_READS: readonly string[] = [
+  'state.get', 'attempt.get', 'attempt.items', 'operation.get', 'result.get', 'room.results', ...ROOM_READS,
+];
 export const TRANSPORTS = ['DISCONNECTED', 'CONNECTING', 'HANDSHAKING', 'CONNECTED', 'RECONNECTING'] as const;
 export const AUTH_STATES = ['UNAUTHENTICATED', 'PENDING', 'AUTHENTICATED', 'REAUTH_REQUIRED'] as const;
 
@@ -27,9 +30,13 @@ export function commandBody(type: Command, value: unknown): Record<string, unkno
       selected_option: enumeration(row.selected_option, ['A', 'B', 'C', 'D'], 'selected_option'),
       expected_revision: integer(row.expected_revision, 0, 2147483647, 'expected_revision') };
   }
-  if (type === 'attempt.get' || type === 'attempt.submit') {
+  if (type === 'attempt.get' || type === 'attempt.submit' || type === 'result.get') {
     const row = exactKeys(value, ['attempt_id']);
     return { attempt_id: id(row.attempt_id, 'attempt_id') };
+  }
+  if (type === 'room.results') {
+    const row = exactKeys(value, ['room_id']);
+    return { room_id: id(row.room_id, 'room_id') };
   }
   if (type === 'operation.get') {
     const row = exactKeys(value, ['operation_id']);
@@ -70,6 +77,26 @@ function savedAnswer(row: Record<string, unknown>) {
 
 const FINALIZE_REASONS = ['EARLY_SUBMIT', 'TIME_EXPIRED', 'HOST_END'] as const;
 
+/**
+ * @brief Giữ chỉ các trường kết quả đã công bố trong contract.
+ * @param value Kết quả chính chủ hoặc một mục trong bảng điểm phòng.
+ * @returns Điểm public, không chứa đề, lựa chọn hoặc đáp án mẫu.
+ */
+function publishedResult(value: unknown): PublishedResult {
+  const row = exactKeys(value, ['attempt_id', 'kind', 'room_id', 'finalized_at', 'finalize_reason', 'score']);
+  const score = exactKeys(row.score, ['correct_count', 'total_count', 'score_text']);
+  const total = integer(score.total_count, 1, 100, 'total_count');
+  const scoreText = text(score.score_text, 'score_text', 4, 5);
+  if (!/^(?:[0-9]\.[0-9]{2}|10\.00)$/.test(scoreText)) {
+    invalid('score_text');
+  }
+  return { attempt_id: id(row.attempt_id, 'attempt_id'), room_id: nullableId(row.room_id, 'room_id'),
+    kind: enumeration(row.kind, ['EXAM', 'PRACTICE'], 'kind'),
+    finalized_at: integer(row.finalized_at, 0, Number.MAX_SAFE_INTEGER, 'finalized_at'),
+    finalize_reason: enumeration(row.finalize_reason, FINALIZE_REASONS, 'finalize_reason'),
+    score: { correct_count: integer(score.correct_count, 0, total, 'correct_count'), total_count: total, score_text: scoreText } };
+}
+
 /** @brief Chỉ đưa trạng thái chốt về UI, kể cả khi đọc lại receipt. */
 function submittedAttempt(value: unknown) {
   const row = exactKeys(value, ['attempt_id', 'state', 'finalized_at', 'finalize_reason']);
@@ -107,6 +134,28 @@ export function publicReply(row: Record<string, unknown>): Reply {
   let error: Reply['error'] = null;
   if (row.ok) {
     switch (row.type) {
+      case 'result.get': {
+        const data = exactKeys(row.body, ['result']);
+        body = { result: publishedResult(data.result) };
+        break;
+      }
+      case 'room.results': {
+        const data = exactKeys(row.body, ['room_id', 'items']);
+        const roomId = id(data.room_id, 'room_id');
+        if (!Array.isArray(data.items) || data.items.length > 50) {
+          invalid('items');
+        }
+        const items = data.items.map((value) => {
+          const item = exactKeys(value, ['user', 'result']);
+          const result = publishedResult(item.result);
+          if (result.kind !== 'EXAM' || result.room_id !== roomId) {
+            invalid('room_id');
+          }
+          return { user: publicUser(item.user), result };
+        });
+        body = { room_id: roomId, items };
+        break;
+      }
       case 'catalog.list':
       case 'room.list':
       case 'room.get':
@@ -190,9 +239,14 @@ export function publicReply(row: Record<string, unknown>): Reply {
         if (answers.some((answer, index) => answer.position > total || (index > 0 && answer.position <= answers[index - 1].position))) {
           invalid('answers');
         }
+        let finalizedAt: number | null = null;
+        if (meta.finalized_at !== null) {
+          finalizedAt = integer(meta.finalized_at, 0, Number.MAX_SAFE_INTEGER, 'finalized_at');
+        }
         body = { attempt: { attempt_id: id(meta.attempt_id, 'attempt_id'), room_id: nullableId(meta.room_id, 'room_id'),
           total_count: total, writable: boolean(meta.writable, 'writable'),
           state: enumeration(meta.state, ['OPEN', 'FINALIZED'], 'state'),
+          finalized_at: finalizedAt,
           finalize_reason: meta.finalize_reason === null ? null : enumeration(meta.finalize_reason, FINALIZE_REASONS, 'finalize_reason'),
           result_available: boolean(meta.result_available, 'result_available'),
           remaining_ms: integer(meta.remaining_ms, 0, Number.MAX_SAFE_INTEGER, 'remaining_ms') }, answers };
@@ -248,7 +302,7 @@ export function publicReply(row: Record<string, unknown>): Reply {
       'SESSION_EXPIRED', 'SESSION_REPLACED', 'FORBIDDEN', 'NOT_FOUND', 'REVISION_CONFLICT',
       'VERSION_CONFLICT', 'ACTIVE_ACTIVITY', 'ROOM_FULL', 'ROOM_NOT_WAITING', 'ROOM_NOT_RUNNING',
       'ROOM_CANCELLED', 'ROOM_WAIT_EXPIRED', 'OWNER_CANNOT_LEAVE', 'INSUFFICIENT_QUESTIONS',
-      'OPERATION_CONFLICT', 'DEADLINE_EXCEEDED', 'ATTEMPT_FINALIZED', 'FINALIZATION_PENDING',
+      'OPERATION_CONFLICT', 'DEADLINE_EXCEEDED', 'ATTEMPT_FINALIZED', 'FINALIZATION_PENDING', 'RESULTS_NOT_RELEASED',
       'BUSY', 'RATE_LIMITED', 'RESOURCE_LIMIT', 'DATABASE_ERROR', 'INTERNAL_ERROR', 'OUTCOME_UNKNOWN',
       'LOCAL_NOT_CONNECTED', 'LOCAL_AUTH_REQUIRED', 'LOCAL_TIMEOUT', 'LOCAL_CONNECTION_LOST',
       'LOCAL_BRIDGE_CLOSED', 'LOCAL_BRIDGE_PROTOCOL_ERROR', 'LOCAL_QUEUE_FULL'], 'code');
@@ -277,10 +331,8 @@ export function publicReply(row: Record<string, unknown>): Reply {
   }
   const effect = enumeration(row.effect, ['NONE', 'APPLIED', 'UNKNOWN'], 'effect');
   const replayed = boolean(row.replayed, 'replayed');
-  const roomRead = ROOM_READS.includes(type as (typeof ROOM_READS)[number]);
   const roomWrite = ROOM_WRITES.includes(type as (typeof ROOM_WRITES)[number]);
-  const read = type.startsWith('local.') || type === 'state.get' || type === 'attempt.get' ||
-    type === 'attempt.items' || type === 'operation.get' || roomRead;
+  const read = type.startsWith('local.') || ACCOUNT_READS.includes(type);
   if ((!row.ok && effect === 'APPLIED') ||
       (replayed && (!row.ok || (type !== 'answer.save' && type !== 'attempt.submit' && !roomWrite))) ||
       (row.ok && read && effect !== 'NONE') || (row.ok && !read && effect !== 'APPLIED')) {

@@ -286,7 +286,7 @@ test('tích hợp binary C thật: hello/auth đã lọc token/save int64/logout
   const view = await bridge.request('attempt.get', requestAttempt);
   assert.equal(view.effect, 'NONE');
   assert.deepEqual(view.body?.attempt, { ...requestAttempt, room_id: '1', total_count: 1, remaining_ms: 50000, writable: true,
-    state: 'OPEN', finalize_reason: null, result_available: false });
+    state: 'OPEN', finalized_at: null, finalize_reason: null, result_available: false });
   const page = await bridge.request('attempt.items', { ...requestAttempt, after_position: 0 });
   assert.equal(page.body?.items[0].prompt, 'Câu hỏi thử');
   assert.equal(page.body?.next_after_position, null);

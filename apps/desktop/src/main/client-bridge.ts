@@ -1,10 +1,10 @@
-import { ROOM_READS, ROOM_WRITES } from './room-dto.js';
+import { ROOM_WRITES } from './room-dto.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { ClientConfig } from '../../../business/src/config/config.js';
 import { exactKeys, enumeration, integer, text, id } from '../../../business/src/validation/schema.js';
 import type { ClientStatus, ExamReceipt, PendingOperation, Reply } from '../shared/desktop-api.js';
-import { COMMANDS, AUTH_STATES, TRANSPORTS, commandBody, publicUser, publicReply, type Command } from './client-dto.js';
+import { ACCOUNT_READS, COMMANDS, AUTH_STATES, TRANSPORTS, commandBody, publicUser, publicReply, type Command } from './client-dto.js';
 import { IpcInput, IpcOutput, encodeIpc, drainDiagnostics } from './client-stream.js';
 
 interface Pending {
@@ -101,7 +101,6 @@ export class ClientBridge {
     enumeration(type, COMMANDS, 'type');
     const body = commandBody(type, value);
     const roomWrite = ROOM_WRITES.includes(type as (typeof ROOM_WRITES)[number]);
-    const roomRead = ROOM_READS.includes(type as (typeof ROOM_READS)[number]);
     const ref = { request_id: randomBytes(16).toString('hex'), operation_id: null as string | null, type };
     const examWrite = type === 'answer.save' || type === 'attempt.submit';
     if (examWrite || roomWrite) {
@@ -129,8 +128,7 @@ export class ClientBridge {
       }
       return Promise.resolve(localFailure(ref, 'LOCAL_QUEUE_FULL'));
     }
-    if ((examWrite || roomRead || roomWrite || type === 'operation.get' || type === 'state.get' ||
-        type === 'attempt.get' || type === 'attempt.items') &&
+    if ((examWrite || roomWrite || ACCOUNT_READS.includes(type)) &&
         this.state.auth !== 'AUTHENTICATED') {
       return Promise.resolve(localFailure(ref, 'LOCAL_AUTH_REQUIRED'));
     }
@@ -245,9 +243,7 @@ export class ClientBridge {
     }
     const reply = publicReply(row);
     const before = JSON.stringify(this.state);
-    const roomRead = ROOM_READS.includes(reply.type as (typeof ROOM_READS)[number]);
-    if ((reply.type === 'state.get' || reply.type === 'attempt.get' || reply.type === 'attempt.items' ||
-        reply.type === 'operation.get' || roomRead) &&
+    if (ACCOUNT_READS.includes(reply.type) &&
         (p.epoch !== this.epoch || this.logoutRequested || this.state.auth !== 'AUTHENTICATED')) {
       // Snapshot cũ không được đưa hoạt động cá nhân trở lại sau logout/đổi phiên.
       this.finish(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
