@@ -1,0 +1,64 @@
+.results-page {
+  width: min(100%, 1280px);
+  margin: 0 auto;
+  padding: clamp(16px, 3vw, 36px);
+  color: #25263a;
+}
+.results-heading, .results-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.results-heading { justify-content: space-between; margin-bottom: 18px; }
+.results-heading h1 { margin: 4px 0 0; font-size: clamp(1.5rem, 3vw, 2rem); }
+.results-wait, .results-summary, .results-board { display: grid; gap: 16px; }
+.results-wait { grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr); align-items: start; }
+.results-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.results-card, .results-hero {
+  min-width: 0;
+  border: 1px solid #ddddeb;
+  border-radius: 15px;
+  padding: clamp(16px, 2vw, 26px);
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+.results-hero { background: #ecebfa; border-color: #d9d6f1; }
+.results-hero h2 { margin: 12px 0 4px; color: #32336a; }
+.results-card h2 { margin: 0 0 8px; font-size: 1.1rem; }
+.results-card p, .results-hero p { margin: 8px 0; }
+.results-wait .results-hero { margin-bottom: 16px; }
+.results-tag {
+  display: inline-block;
+  padding: 5px 9px;
+  color: #286747;
+  background: #e1efe7;
+  border-radius: 6px;
+  font-size: .83rem;
+  font-weight: 600;
+}
+.results-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 0;
+  margin: 20px 0 4px;
+  list-style: none;
+}
+.results-steps [aria-current] { color: #4645a8; font-weight: 700; }
+.results-clock { display: block; color: #4948ad; font-size: 1.7rem; font-variant-numeric: tabular-nums; }
+.results-score { color: #4d50bd; font-size: clamp(2.25rem, 5vw, 3.3rem); font-weight: 750; }
+.results-score small { color: #66677a; font-size: 1rem; }
+.results-card progress { display: block; width: 100%; accent-color: #51876d; }
+.results-table { overflow: auto; }
+.results-table table { border-collapse: collapse; width: 100%; text-align: left; }
+.results-table th, .results-table td { padding: 12px 10px; border-bottom: 1px solid #e1e0ea; }
+.results-table thead { background: #f3f2f8; }
+.results-table tbody th { min-width: 130px; }
+.results-table td { min-width: 75px; }
+.results-table th small { display: block; font-weight: 400; color: #656679; }
+.results-table td strong { color: #4645a8; }
+.results-board input { max-width: 100%; }
+@media (max-width: 740px) {
+  .results-wait, .results-summary { grid-template-columns: minmax(0, 1fr); }
+}

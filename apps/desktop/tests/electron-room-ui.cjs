@@ -121,7 +121,8 @@ app.whenReady().then(async () => {
     writeFileSync(configPath, JSON.stringify(config));
     const window = new BrowserWindow({ width: 1120, height: 760, show: false,
       webPreferences: { preload: resolve(__dirname, '../out/preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
-    const client = { window, bridge: null, failStart: false, waitingExpired: false, unknownCreate: false, pendingFixture: null, holdSave: false, releaseSave: null, rejectState: false };
+    const client = { window, bridge: null, failStart: false, waitingExpired: false, unknownCreate: false, pendingFixture: null, holdSave: false, releaseSave: null, rejectState: false,
+      dropDomain: false, resultPending: false };
     const bridge = new ClientBridge({ executable: resolve(root, 'build/dev/bin/exam-client'), args: ['--config', configPath], config,
       onChanged: (kind) => {
         if (!window.isDestroyed()) {
@@ -133,7 +134,7 @@ app.whenReady().then(async () => {
         }
       },
       onDomainEvent: (type, body) => {
-        if (!window.isDestroyed()) {
+        if (!window.isDestroyed() && !client.dropDomain) {
           window.webContents.send(CHANNELS.domainChanged, { type, body });
         }
       } });
@@ -144,6 +145,12 @@ app.whenReady().then(async () => {
       requests.push({ index, type, at: performance.now() });
       if (client.rejectState && type === 'state.get') {
         return Promise.reject(new Error('Activity read fixture failure'));
+      }
+      if (client.resultPending && type === 'result.get') {
+        client.resultPending = false;
+        return Promise.resolve({ request_id: 'a'.repeat(32), operation_id: null, type,
+          ok: false, effect: 'NONE', replayed: false, body: null,
+          error: { code: 'FINALIZATION_PENDING', message: 'ignored', retry_after_ms: null, details: {} } });
       }
       if (client.failStart && type === 'room.start') {
         client.failStart = false;
@@ -358,12 +365,16 @@ app.whenReady().then(async () => {
   assert.equal(submitted.body.attempt.writable, false);
   assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'ROOM');
   assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'RUNNING');
-  assert.equal(await member.window.webContents.executeJavaScript(`document.querySelector('.exam-page fieldset').disabled`), true);
-  await click(member, 'Về phòng thi');
+  assert.equal(await member.window.webContents.executeJavaScript(`document.querySelector('.exam-page fieldset')`), null);
+  assert.equal(requests.some((row) => row.index === 1 && row.type === 'result.get'), false);
+  await click(member, '← Về phòng thi');
   await checkpoint(member, 'Thời gian thi còn');
   await click(member, 'Mở bài làm');
   await checkpoint(member, 'Đã nộp bài.');
   step = 'host end confirmation and publication state';
+  // Bỏ event trên máy thành viên để kiểm polling dự phòng. Lượt đọc điểm đầu giả lập lỗi chốt.
+  member.dropDomain = true;
+  member.resultPending = true;
   await click(host, 'Về phòng thi');
   await click(host, 'Kết thúc phòng');
   await checkpoint(host, 'Kết thúc phòng thi?');
@@ -372,7 +383,28 @@ app.whenReady().then(async () => {
   await click(host, 'Kết thúc phòng');
   await click(host, 'Xác nhận', 'dialog');
   await checkpoint(host, 'Phòng đã kết thúc.');
-  await checkpoint(member, 'Phòng đã kết thúc.');
+  await checkpoint(member, 'Máy chủ chưa xác nhận công bố');
+  assert.equal(await member.window.webContents.executeJavaScript(`document.querySelector('[data-testid="personal-score"]')`), null);
+  await checkpoint(member, 'Kết quả cá nhân');
+  member.dropDomain = false;
+  const ownResult = await member.bridge.request('result.get', { attempt_id: b.body.my_attempt_id });
+  assert.equal(ownResult.ok, true);
+  assert.equal(await member.window.webContents.executeJavaScript(
+    `document.querySelector('[data-testid="personal-score"]').textContent.trim()`),
+  `${ownResult.body.result.score.score_text.replace('.', ',')} / 10`);
+  assert.equal(await member.window.webContents.executeJavaScript(
+    `Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Bảng kết quả phòng')`), false);
+  assert.equal((await member.bridge.request('room.results', { room_id: roomId })).error.code, 'FORBIDDEN');
+  await click(host, 'Bảng kết quả phòng');
+  await checkpoint(host, '2 thành viên có kết quả công bố');
+  await checkpoint(host, 'Chủ phòng kết thúc');
+  await checkpoint(host, 'Nộp sớm');
+  assert.equal(await host.window.webContents.executeJavaScript(`document.querySelectorAll('.results-table tbody tr').length`), 2);
+  host.window.setContentSize(760, 520);
+  await host.window.webContents.executeJavaScript(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`);
+  assert.equal(await host.window.webContents.executeJavaScript(`document.documentElement.scrollWidth <= innerWidth`), true);
+  host.window.setContentSize(1120, 760);
+  await click(host, '← Về phòng thi');
   assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'NONE');
   step = 'cancel second waiting room';
   await click(host, '← Danh sách phòng');
