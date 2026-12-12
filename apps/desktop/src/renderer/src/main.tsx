@@ -53,23 +53,35 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
   const [revision, setRevision] = useState(0);
   const [confirm, setConfirm] = useState(false);
   const [examOpen, setExamOpen] = useState(false);
+  const [unconfirmedAttempt, setUnconfirmedAttempt] = useState<string | null>(null);
   const connected = status.transport === 'CONNECTED';
   useEffect(() => {
     let disposed = false;
     setSnapshot(null);
+    setUnconfirmedAttempt(null);
     setError('');
     setLoading(connected);
     if (connected) {
-      void window.desktop.getCurrentState().then((reply) => {
+      void window.desktop.getCurrentState().then(async (reply) => {
         if (disposed) {
           return;
         }
-        if (reply.ok && reply.body?.user.user_id === status.user?.user_id) {
+        if (reply.ok && reply.body !== null && reply.body.user.user_id === status.user?.user_id) {
           setSnapshot(reply.body);
+          if (reply.body.activity.attempt_id === null) {
+            // Phòng có thể đã kết thúc hoặc bài luyện đã giải phóng hoạt động sau lần nộp mất ACK.
+            const pending = await window.desktop.getPendingOperations();
+            if (!disposed) {
+              const submission = pending.items.find((item) => item.type === 'attempt.submit');
+              setUnconfirmedAttempt(submission?.resource_id ?? null);
+            }
+          }
         } else {
           setError(authError(reply));
         }
-        setLoading(false);
+        if (!disposed) {
+          setLoading(false);
+        }
       }).catch(() => {
         if (!disposed) {
           setError('Chưa đọc được hoạt động hiện tại. Hãy thử đồng bộ lại.');
@@ -82,7 +94,7 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
     };
   }, [connected, revision, status.user?.user_id]);
 
-  const attemptId = snapshot?.activity.attempt_id;
+  const attemptId = snapshot?.activity.attempt_id ?? unconfirmedAttempt;
   if (connected && examOpen && attemptId) {
     return <Exam key={attemptId} attemptId={attemptId} onBack={() => setExamOpen(false)} />;
   }
@@ -104,7 +116,9 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
       {loading && <p role="status">Đang đồng bộ hoạt động từ máy chủ…</p>}
       {error && <div className="notice error" role="alert">{error}</div>}
       {snapshot && <div className="activity" data-testid="activity"><h2>Hoạt động hiện tại</h2><p>{activity}</p>
-        {connected && attemptId && <button className="primary" onClick={() => setExamOpen(true)}>Mở bài làm</button>}
+        {connected && attemptId && <button className="primary" onClick={() => setExamOpen(true)}>
+          {snapshot.activity.attempt_id === null ? 'Kiểm tra bài đã gửi' : 'Mở bài làm'}
+        </button>}
       </div>}
       {!loading && connected && <button className="secondary" onClick={() => setRevision(revision + 1)}>Đồng bộ lại</button>}
       <p className="muted">Hoạt động và bài đã lưu được giữ trên máy chủ khi bạn đăng xuất.</p>

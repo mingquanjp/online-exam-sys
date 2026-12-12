@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { ClientConfig } from '../../../business/src/config/config.js';
 import { exactKeys, enumeration, integer, text, id } from '../../../business/src/validation/schema.js';
-import type { ClientStatus, PendingOperation, Reply } from '../shared/desktop-api.js';
+import type { ClientStatus, ExamReceipt, PendingOperation, Reply } from '../shared/desktop-api.js';
 import { COMMANDS, AUTH_STATES, TRANSPORTS, commandBody, publicUser, publicReply, type Command } from './client-dto.js';
 import { IpcInput, IpcOutput, encodeIpc, drainDiagnostics } from './client-stream.js';
 
@@ -13,6 +13,7 @@ interface Pending {
   forwarded: boolean;
   resolve: ((reply: Reply) => void) | null;
   timer: NodeJS.Timeout;
+  receiptFor?: Pending;
 }
 
 export interface BridgeOptions {
@@ -99,7 +100,8 @@ export class ClientBridge {
     enumeration(type, COMMANDS, 'type');
     const body = commandBody(type, value);
     const ref = { request_id: randomBytes(16).toString('hex'), operation_id: null as string | null, type };
-    if (type === 'answer.save') {
+    const examWrite = type === 'answer.save' || type === 'attempt.submit';
+    if (examWrite) {
       ref.operation_id = randomBytes(16).toString('hex');
     }
     if (this.failed || this.exited || this.state.bridge !== 'READY' || (this.closing && type !== 'local.shutdown')) {
@@ -115,16 +117,31 @@ export class ClientBridge {
       this.state.auth = 'PENDING';
       this.options.onChanged('status');
     }
-    if (this.pending.size >= 32) {
+    // Chừa một lượt đọc receipt khi cả 32 slot đang giữ thao tác cần đối soát.
+    const limit = type === 'operation.get' ? 33 : 32;
+    if (this.pending.size >= limit) {
       if (type === 'auth.logout') {
         // Không còn slot để gửi logout: đóng child/TCP, không bỏ qua ý định thoát phiên local.
         this.fail('LOCAL_BRIDGE_CLOSED');
       }
       return Promise.resolve(localFailure(ref, 'LOCAL_QUEUE_FULL'));
     }
-    if ((type === 'answer.save' || type === 'state.get' || type === 'attempt.get' || type === 'attempt.items') &&
+    if ((examWrite || type === 'operation.get' || type === 'state.get' || type === 'attempt.get' || type === 'attempt.items') &&
         this.state.auth !== 'AUTHENTICATED') {
       return Promise.resolve(localFailure(ref, 'LOCAL_AUTH_REQUIRED'));
+    }
+    const items = this.getPendingOperations().items;
+    if (examWrite && items.some((item) => item.resource_id === body.attempt_id &&
+        (item.type === 'attempt.submit' || (type === 'attempt.submit' && item.type === 'answer.save')))) {
+      return Promise.resolve(localFailure(ref, 'LOCAL_OPERATION_PENDING'));
+    }
+    let receiptFor: Pending | undefined;
+    if (type === 'operation.get') {
+      const tracked = items.find((item) => item.operation_id === body.operation_id && item.status === 'UNKNOWN');
+      if (tracked === undefined) {
+        return Promise.resolve(localFailure(ref, 'INVALID_ARGUMENT'));
+      }
+      receiptFor = this.pending.get(tracked.request_id);
     }
     const buffer = encodeIpc({ v: 1, kind: 'request', ...ref, body });
     let timeout = 7000;
@@ -136,13 +153,15 @@ export class ClientBridge {
     return new Promise((resolve) => {
       const item: PendingOperation = { ...ref, server_instance_id: this.state.server_instance_id,
         resource_id: null, position: null, selected_option: null, status: 'PENDING' };
-      if (type === 'answer.save') {
+      if (examWrite) {
         item.resource_id = body.attempt_id as string;
+      }
+      if (type === 'answer.save') {
         item.position = body.position as number;
         item.selected_option = body.selected_option as string;
       }
       const p: Pending = { item, userId: this.state.user?.user_id ?? null, epoch: this.epoch,
-        forwarded: false, resolve, timer: setTimeout(() => this.fail('LOCAL_TIMEOUT'), timeout) };
+        forwarded: false, resolve, receiptFor, timer: setTimeout(() => this.fail('LOCAL_TIMEOUT'), timeout) };
       this.pending.set(item.request_id, p);
       if (!this.output.enqueue(buffer, () => {
         p.forwarded = true;
@@ -219,7 +238,7 @@ export class ClientBridge {
     }
     const reply = publicReply(row);
     const before = JSON.stringify(this.state);
-    if ((reply.type === 'state.get' || reply.type === 'attempt.get' || reply.type === 'attempt.items') &&
+    if ((reply.type === 'state.get' || reply.type === 'attempt.get' || reply.type === 'attempt.items' || reply.type === 'operation.get') &&
         (p.epoch !== this.epoch || this.logoutRequested || this.state.auth !== 'AUTHENTICATED')) {
       // Snapshot cũ không được đưa hoạt động cá nhân trở lại sau logout/đổi phiên.
       this.finish(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
@@ -230,13 +249,23 @@ export class ClientBridge {
       this.finish(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
       return;
     }
-    if (p.epoch !== this.epoch && p.item.type === 'answer.save') {
+    if (p.epoch !== this.epoch && p.item.operation_id !== null) {
       let effect: 'NONE' | 'UNKNOWN' = 'UNKNOWN';
       if (reply.effect === 'NONE') {
         effect = 'NONE';
       }
       this.finish(p, localFailure(p.item, 'LOCAL_CONNECTION_LOST', effect));
       return;
+    }
+    if (reply.ok && p.receiptFor && reply.body?.found === true) {
+      const tracked = p.receiptFor.item;
+      const receipt = reply.body.receipt as ExamReceipt;
+      if (receipt.type !== tracked.type || receipt.body.attempt_id !== tracked.resource_id ||
+          (receipt.type === 'answer.save' &&
+            (receipt.body.position !== tracked.position || receipt.body.selected_option !== tracked.selected_option))) {
+        throw new Error('IPC receipt correlation');
+      }
+      this.pending.delete(tracked.request_id);
     }
     if (reply.ok && reply.type === 'local.connect') {
       const instance = reply.body!.server_instance_id as string;
@@ -319,16 +348,23 @@ export class ClientBridge {
   /** @brief Thay user chỉ theo dữ liệu C đã validate; các request login terminal vẫn nhận ACK của nó. */
   private applyUser(user: ClientStatus['user']): void {
     if ((user?.user_id ?? null) !== (this.state.user?.user_id ?? null)) {
-      this.changeContext();
+      const disconnected = user === null && this.state.transport === 'DISCONNECTED' && !this.logoutRequested;
+      this.changeContext(disconnected || this.state.user === null,
+        user?.user_id ?? this.state.user?.user_id ?? null);
     }
     this.state.user = user;
   }
 
   /** @brief Tách registry cũ khỏi renderer mới, giữ request đang bay tới response/cleanup. */
-  private changeContext(): void {
+  private changeContext(keepExamIntent = false, userId: string | null = null): void {
     this.epoch++;
     for (const [key, p] of this.pending) {
       if (p.resolve === null) {
+        if (keepExamIntent && userId !== null && p.userId === userId &&
+            p.item.server_instance_id === this.state.server_instance_id && p.item.operation_id !== null) {
+          p.epoch = this.epoch;
+          continue;
+        }
         this.pending.delete(key);
       }
     }
@@ -340,7 +376,7 @@ export class ClientBridge {
     clearTimeout(p.timer);
     const resolve = p.resolve;
     p.resolve = null;
-    if (reply.effect === 'UNKNOWN' && p.epoch === this.epoch) {
+    if (reply.effect === 'UNKNOWN' && p.item.operation_id !== null && p.epoch === this.epoch) {
       p.item.status = 'UNKNOWN';
     } else {
       this.pending.delete(p.item.request_id);

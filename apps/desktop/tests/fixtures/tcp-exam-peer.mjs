@@ -1,9 +1,10 @@
 import { createServer } from 'node:net';
 
 /** @brief Peer TCP loopback dùng chung cho Node/Electron test; không mô phỏng DB/quyền server thật. */
-export async function createExamPeer({ holdAnswers = false } = {}) {
+export async function createExamPeer({ holdAnswers = false, dropSubmitAck = false } = {}) {
   const sockets = new Set();
   let connections = 0;
+  let submission;
   const user = { user_id: '9223372036854775807', username: 'student_a', display_name: 'Test', role: 'USER' };
   const server = createServer((socket) => {
     connections++;
@@ -35,6 +36,19 @@ export async function createExamPeer({ holdAnswers = false } = {}) {
         } else if (r.type === 'auth.logout') {
           body = { logged_out: true };
           effect = 'APPLIED';
+        } else if (r.type === 'attempt.submit') {
+          body = { attempt_id: r.body.attempt_id, state: 'FINALIZED', finalized_at: 10, finalize_reason: 'EARLY_SUBMIT' };
+          submission = { id: r.operation_id, receipt: { type: r.type, body } };
+          if (dropSubmitAck) {
+            socket.end();
+            return;
+          }
+          effect = 'APPLIED';
+        } else if (r.type === 'operation.get') {
+          body = { found: false, receipt: null };
+          if (submission && submission.id === r.body.operation_id) {
+            body = { found: true, receipt: submission.receipt };
+          }
         } else if (r.type === 'state.get') {
           body = { user, activity: { kind: 'NONE', room_id: null, attempt_id: null }, server_time_ms: 10 };
         } else if (r.type === 'attempt.get') {
