@@ -12,16 +12,18 @@ import { enumeration, exactKeys, hexId, id, integer, invalid, nullableId, option
   ValidationError, type JsonObject } from '../validation/schema.js';
 import { channelLimits } from '../validation/strict-json.js';
 import { ActivityReservations } from './activity.js';
-import { admitBeforeDeadline, clockNow, restoreWaitingDeadline, type ClockNow } from './clock.js';
+import { AttemptFinalizer } from './attempt-finalizer.js';
+import { admitBeforeDeadline, clockNow, restoreWaitingDeadline, type ClockNow, type ClockReading } from './clock.js';
 import type { DeadlineTimers } from './deadline-timers.js';
 import { canonicalOperation } from './operation-fingerprint.js';
 
 export const ROOM_READ_TYPES = ['room.list', 'room.get', 'operation.get'] as const;
-export const ROOM_WRITE_TYPES = ['room.create', 'room.configure', 'room.join', 'room.leave', 'room.cancel', 'room.start'] as const;
+export const ROOM_WRITE_TYPES = ['room.create', 'room.configure', 'room.join', 'room.leave', 'room.cancel', 'room.start', 'room.end'] as const;
 const ROOM_STATES = ['WAITING', 'RUNNING', 'ENDED', 'CANCELLED'] as const;
 const MAX_VERSION = 2147483647;
 const WAITING_MS = 1800000;
 const EXPIRY_RETRY_MS = 1000n;
+const FINALIZATION_RETRIES = 3;
 // Chừa envelope NET của response; roster tối đa 50 được kiểm riêng trước trả.
 const MAX_BODY_BYTES = channelLimits('NET').bytes - (Buffer.byteLength(JSON.stringify({
   v: 1, kind: 'response', request_id: '0'.repeat(32), type: 'room.configure',
@@ -29,12 +31,13 @@ const MAX_BODY_BYTES = channelLimits('NET').bytes - (Buffer.byteLength(JSON.stri
 })) - 4);
 
 type RoomWrite = (typeof ROOM_WRITE_TYPES)[number];
-type RoomChangeReason = 'MEMBERSHIP' | 'CONFIG' | 'PRESENCE' | 'CANCELLED' | 'STARTED';
+type RoomChangeReason = 'MEMBERSHIP' | 'CONFIG' | 'PRESENCE' | 'CANCELLED' | 'STARTED' | 'ENDED';
 export type RoomResult = TransactionResult<{ body: JsonObject; replayed: boolean }>;
 interface RoomOptions {
   connected: (userId: string) => boolean;
   changed: (roomId: string, members: string[], reason: RoomChangeReason) => void;
   allowsNewWrite: (type: RoomWrite, alreadyInRoom: boolean) => boolean;
+  finalizationFailed?: () => void;
   now?: ClockNow;
 }
 
@@ -92,6 +95,7 @@ export class RoomService {
   private readonly operations;
   private readonly ownAttempt;
   private readonly generator;
+  private readonly finalizer;
   private readonly startAttempts;
   private readonly now: ClockNow;
 
@@ -113,6 +117,7 @@ export class RoomService {
     this.operations = new OperationsRepository(db);
     this.ownAttempt = db.prepare('SELECT CAST(id AS TEXT) AS id FROM attempts WHERE room_id = ? AND user_id = ?');
     this.generator = new AttemptGenerator(db);
+    this.finalizer = new AttemptFinalizer(db);
     this.startAttempts = prepareWrite(db, `UPDATE attempts SET started_at = ?, deadline_at = ?
       WHERE room_id = ? AND state = 'OPEN'`);
     this.now = options.now ?? clockNow;
@@ -226,6 +231,73 @@ export class RoomService {
       if (!startup) {
         this.notify(roomId, 'CANCELLED');
       }
+    }
+  }
+
+  /**
+   * @brief Chốt RUNNING bằng finalizer dùng chung, không đưa outcome chứa điểm vào ACK/event.
+   * @param room Phòng đã được kiểm state/quyền; caller sở hữu transaction trên cùng DB.
+   * @param current Mốc server ngay trước chốt; bằng/quá deadline luôn dùng TIME_EXPIRED.
+   * @returns DTO kết thúc hoặc lỗi; caller ghi receipt nếu có và commit trước công bố.
+   */
+  private endRunningRoom(room: RoomRow, current: ClockReading): TransactionResult<JsonObject> {
+    const deadline = this.timers.getDeadline({ kind: 'ROOM', id: room.id });
+    if (deadline === null) {
+      throw new Error('RUNNING room requires a deadline');
+    }
+    let cause: 'HOST_END' | 'DEADLINE' = 'HOST_END';
+    if (current.mono_ms >= deadline) {
+      cause = 'DEADLINE';
+    }
+    const finalized = this.finalizer.finalizeRoom(room.id, cause, current.utc_ms);
+    if (!finalized.ok) {
+      return finalized;
+    }
+    return { ok: true, value: { room_id: room.id, state: 'ENDED', ended_at: current.utc_ms } };
+  }
+
+  /**
+   * @brief Timer thi chạy qua dispatcher, chốt cả phòng dù không có client online.
+   * @param roomId Phòng đã start; đọc lại state để callback cũ không chấm/công bố lần nữa.
+   * @param retries Số lần thử lại đã dùng sau rollback; tối đa ba lần, không đổi deadline.
+   * @note Hết lượt vẫn giữ hạn khóa write và báo lỗi nội bộ; chủ có thể gọi room.end để thử tiếp.
+   */
+  private expireRunningRoom(roomId: string, retries = 0): void {
+    const ref = { kind: 'ROOM' as const, id: roomId };
+    const result = withTransaction(this.db, () => {
+      const room = this.rooms.findById(roomId);
+      if (room === null || room.state !== 'RUNNING') {
+        return { ok: true as const, value: false };
+      }
+      const deadline = this.timers.getDeadline(ref);
+      if (deadline === null) {
+        throw new Error('RUNNING room requires a deadline');
+      }
+      const current = this.now();
+      if (current.mono_ms < deadline) {
+        return { ok: true as const, value: false };
+      }
+      const ended = this.endRunningRoom(room, current);
+      if (!ended.ok) {
+        return ended;
+      }
+      return { ok: true as const, value: true };
+    });
+    if (!result.ok) {
+      if (result.error.effect === 'UNKNOWN') {
+        throw new Error('Could not determine exam finalization outcome');
+      }
+      if (retries < FINALIZATION_RETRIES) {
+        this.timers.retry(ref, this.now().mono_ms + EXPIRY_RETRY_MS,
+          () => this.expireRunningRoom(roomId, retries + 1));
+      } else {
+        this.options.finalizationFailed?.();
+      }
+      return;
+    }
+    if (result.value) {
+      this.timers.cancel(ref);
+      this.notify(roomId, 'ENDED');
     }
   }
 
@@ -376,7 +448,8 @@ export class RoomService {
     if (roomId !== undefined && existing === null) {
       return failure('NOT_FOUND');
     }
-    if ((type === 'room.configure' || type === 'room.cancel' || type === 'room.start') && existing?.owner_id !== userId) {
+    if ((type === 'room.configure' || type === 'room.cancel' || type === 'room.start' || type === 'room.end') &&
+        existing?.owner_id !== userId) {
       return failure('FORBIDDEN');
     }
     const { sha256_hex: fingerprint } = canonicalOperation(type, request as Parameters<typeof canonicalOperation>[1]);
@@ -396,6 +469,7 @@ export class RoomService {
     let createdDeadline: bigint | null = null;
     let examDeadline: bigint | null = null;
     let cancelled = false;
+    let ended = false;
     const result = withTransaction(this.db, () => {
       if (type === 'room.create') {
         const config = request.config as RoomConfig;
@@ -422,6 +496,28 @@ export class RoomService {
       const room = this.rooms.findById(request.room_id as string);
       if (room === null) {
         return failure('NOT_FOUND');
+      }
+      if (type === 'room.end') {
+        if (room.owner_id !== userId) {
+          return failure('FORBIDDEN');
+        }
+        let saved: JsonObject;
+        const current = this.now();
+        if (room.state === 'ENDED') {
+          saved = { room_id: room.id, state: room.state, ended_at: room.ended_at };
+        } else {
+          if (room.state !== 'RUNNING') {
+            return failure('ROOM_NOT_RUNNING');
+          }
+          const finalized = this.endRunningRoom(room, current);
+          if (!finalized.ok) {
+            return finalized;
+          }
+          saved = finalized.value;
+          ended = true;
+        }
+        this.operations.record(userId, operationId, room.id, fingerprint, { type, body: saved }, current.utc_ms);
+        return { ok: true as const, value: { body: saved, replayed: false } };
       }
       if (type === 'room.cancel') {
         if (room.owner_id !== userId) {
@@ -559,10 +655,14 @@ export class RoomService {
         this.timers.register({ kind: 'ROOM', id: savedId }, createdDeadline!, () => this.expireWaitingRoom(savedId));
       }
       if (type === 'room.start') {
-        // Thay lịch chờ bằng hạn thi thật. Callback chốt phòng được nối ở EXAM-T59.
-        this.timers.register({ kind: 'ROOM', id: savedId }, examDeadline!, null);
+        this.timers.register({ kind: 'ROOM', id: savedId }, examDeadline!, () => this.expireRunningRoom(savedId));
       }
-      if (type === 'room.cancel') {
+      if (type === 'room.end') {
+        if (ended) {
+          this.timers.cancel({ kind: 'ROOM', id: savedId });
+          this.notify(savedId, 'ENDED');
+        }
+      } else if (type === 'room.cancel') {
         if (cancelled) {
           this.timers.cancel({ kind: 'ROOM', id: savedId });
           this.notify(savedId, 'CANCELLED');

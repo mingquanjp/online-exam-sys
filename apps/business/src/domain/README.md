@@ -77,7 +77,7 @@ Xem [bằng chứng SCRUM-22](../../../../docs/planning/scrum-22-timing-activity
 
 ## Room core — SCRUM-26 / EXAM-T18
 
-`RoomService.handle(type, userId, operationId, body)` xử lý `room.list/create/configure/get/join/leave/cancel/start`
+`RoomService.handle(type, userId, operationId, body)` xử lý `room.list/create/configure/get/join/leave/cancel/start/end`
 và tra `operation.get`. Runtime gọi sau `AuthService.resolveAuthority`; user/role
 không lấy từ body. Các lần ghi dùng lại repository, `ActivityReservations`,
 `withTransaction`, fingerprint và ledger. Mutation và receipt cùng commit; lỗi
@@ -164,13 +164,38 @@ Response chỉ chứa `my_attempt_id` của chủ. Mỗi member đọc `room.get
 và `attempt.get/items` để lấy bài của chính mình; không gửi key hoặc cả đề qua event.
 Mất kết nối sau commit không rollback phòng hoặc gia hạn người nhận chậm.
 
-Deadline thi được đăng ký với `onDue=null`: **giữ hạn thật để read/save/submit kiểm
-thời gian, chưa tự chốt phòng**. Không có callback giả báo đã chốt. EXAM-T59 sẽ
-gắn callback finalizer và xử lý `room.end`, retry khi DB lỗi, sự kiện ENDED/công bố
-kết quả; chưa nghiệm thu AC tự hết giờ từ SCRUM-29. Registry dùng lại cùng một
-entry, không thêm timer/thí sinh và không đổi chính sách K07 sau server restart.
+Deadline thi dùng cùng entry ROOM, đã nối callback chốt phòng ở SCRUM-50 bên dưới.
+Không thêm timer/thí sinh và không đổi chính sách K07 sau server restart.
 
 Test room dùng SQLite thật/clock điều khiển cho rollback, roster 50, biên hạn và
 thứ tự join/leave/cancel/start; roster 50 trong fixture không thay workload tải.
 Test entry kiểm start → member offline resume → đọc đề riêng → save/submit qua
 C/TCP/BP/auth/SQLite thật. LAN/UI phòng và tải 50 chưa được nghiệm thu tại đây.
+
+## Kết thúc phòng — SCRUM-50 / EXAM-T59
+
+`room.end` nhận đúng `{room_id}`, qua auth/quyền chủ và tra receipt trước xét state.
+Chủ kết thúc trước hạn dùng HOST_END; bằng/quá deadline monotonic dùng TIME_EXPIRED.
+Timer thi chạy qua dispatcher và tự chốt dù mọi client offline. Cả hai gọi
+`AttemptFinalizer.finalizeRoom` trong `withTransaction`: giữ bài đã nộp, chấm các
+bài OPEN, lưu room ENDED và xóa activity đúng phòng. Lệnh chủ ghi receipt cùng
+transaction; timer nội bộ không tạo operation giả. Không chấm lại bằng code mới.
+
+Sau commit mới hủy timer và phát `room.changed(ENDED)` tới roster lịch sử qua
+binding hiện hành. ACK/event không chứa điểm/key. `PublishedResults` tiếp tục
+kiểm ENDED và quyền trước trả điểm. Mọi người nộp sớm vẫn giữ RUNNING/activity
+cho tới host end hoặc deadline. End đã ENDED trả mốc cũ, không chấm/phát event lại;
+receipt save/submit/end cũ vẫn replay sau khi đã kết thúc và giải phóng activity.
+
+Rollback host end trước hạn giữ RUNNING, timer và quyền làm bài. Rollback khi
+đã hết hạn giữ deadline gốc, không công bố/nhả chỗ giả; save/submit mới nhận
+FINALIZATION_PENDING. Timer thử lại tối đa **3 lần, cách 1 giây**, chỉ khi rollback
+được xác định (`effect=NONE`). Hết lượt ghi log business_error, giữ khóa bài;
+chủ có thể gọi `room.end` để thử tiếp sau khi DB phục hồi. Commit không xác định
+(`effect=UNKNOWN`) đi theo đường lỗi dừng dispatcher, không tự retry ghi.
+
+Kiểm bằng `npm run test:room --workspace @exam/business` và `npm run test:business`.
+Test tích hợp deadline chạy thời lượng tối thiểu thật **60 giây**, đóng mọi TCP,
+đọc DB tạm để xác nhận tự chốt trước khi resume; không rút ngắn cap sản phẩm.
+Fixture roster 50 kiểm tính đúng của cả phòng, không thay kiểm tải. UI điều khiển
+phòng, LAN hai máy và nghiệm thu tải vẫn thuộc các bước tích hợp sau.

@@ -41,7 +41,7 @@ export class DeadlineTimers {
    * @param ref ROOM cho hạn chờ/thi, PRACTICE cho bài luyện tập; ID nội bộ đã validate.
    * @param deadline Hạn monotonic đã xác định bởi use case.
    * @param onDue Callback đồng bộ qua dispatcher; null chỉ giữ hạn để xét write, chưa gắn xử lý khi hết giờ.
-   * Callback phải đọc lại state và tự sở hữu transaction; consumer kết thúc phòng nối ở EXAM-T59.
+   * Callback phải đọc lại state và tự sở hữu transaction; RoomService đã nối xử lý hạn thi.
    * @note Không gọi trong transaction; rollback giữ lịch trước đó. onDue không là bằng chứng commit.
    */
   register(ref: ActivityRef, deadline: bigint, onDue: (() => void) | null): void {
