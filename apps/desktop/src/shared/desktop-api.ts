@@ -53,8 +53,18 @@ export interface SaveAnswer {
 
 export type Choice = SaveAnswer['selected_option'];
 export type SavedAnswer = Pick<SaveAnswer, 'position' | 'selected_option'> & { revision: number; saved_at: number };
+export type FinalizeReason = 'EARLY_SUBMIT' | 'TIME_EXPIRED' | 'HOST_END';
+export interface SubmittedAttempt {
+  attempt_id: string;
+  state: 'FINALIZED';
+  finalized_at: number;
+  finalize_reason: FinalizeReason;
+}
+export type ExamReceipt = { type: 'answer.save'; body: SavedAnswer & { attempt_id: string } }
+  | { type: 'attempt.submit'; body: SubmittedAttempt };
 export interface AttemptView {
-  attempt: { attempt_id: string; room_id: string | null; total_count: number; remaining_ms: number; writable: boolean };
+  attempt: { attempt_id: string; room_id: string | null; total_count: number; remaining_ms: number; writable: boolean;
+    state: 'OPEN' | 'FINALIZED'; finalize_reason: FinalizeReason | null; result_available: boolean };
   answers: SavedAnswer[];
 }
 export interface AttemptItem {
@@ -82,6 +92,8 @@ export interface DesktopAPI {
   getAttempt(input: { attempt_id: string }): Promise<Omit<Reply, 'body'> & { body: AttemptView | null }>;
   listAttemptItems(input: { attempt_id: string; after_position: number; limit?: number }): Promise<Omit<Reply, 'body'> & { body: AttemptPage | null }>;
   saveAnswer(input: SaveAnswer): Promise<Omit<Reply, 'body'> & { body: (SavedAnswer & { attempt_id: string }) | null }>;
+  submitAttempt(input: { attempt_id: string }): Promise<Omit<Reply, 'body'> & { body: SubmittedAttempt | null }>;
+  getExamReceipt(input: { operation_id: string }): Promise<Omit<Reply, 'body'> & { body: { found: boolean; receipt: ExamReceipt | null } | null }>;
   getPendingOperations(): Promise<{ items: PendingOperation[] }>;
   onPendingChanged(callback: () => void): () => void;
   onStatusChanged(callback: () => void): () => void;
@@ -93,6 +105,7 @@ export const CHANNELS = {
   connect: 'exam:connect', status: 'exam:status', currentState: 'exam:current-state', register: 'exam:register', login: 'exam:login',
   logout: 'exam:logout', saveAnswer: 'exam:save-answer', pending: 'exam:pending',
   getAttempt: 'exam:attempt', listAttemptItems: 'exam:attempt-items',
+  submitAttempt: 'exam:submit-attempt', getExamReceipt: 'exam:operation-get',
   pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
   domainChanged: 'exam:domain-changed',
 } as const;
