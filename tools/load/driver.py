@@ -14,6 +14,10 @@ import sys
 import time
 
 MAX_PAYLOAD = 65536
+EXAM_BOTS = 5
+SAVE_INTERVAL_SECONDS = .06
+EXAM_CONFIG = {'topic_id': None, 'easy_count': 10, 'medium_count': 10,
+               'hard_count': 10, 'duration_seconds': 1200}
 
 
 class Bot:
@@ -127,6 +131,116 @@ async def login_probe(bot, context):
     await bot.request('sys.ping', {'nonce': secrets.token_hex(16)})
 
 
+def exam_behavior():
+    """Tạo một phòng test chung; bot 1 là chủ và vẫn dự thi cùng bốn bot còn lại."""
+    room = None
+    configuration_version = None
+    assigned = set()
+    total = sum(EXAM_CONFIG[key] for key in ('easy_count', 'medium_count', 'hard_count'))
+
+    async def take_exam(bot, context):
+        """Chỉ dùng NET. Trả metadata ACK mới nhất, không ghi nội dung đề hay lựa chọn."""
+        nonlocal room, configuration_version
+        barrier = context['barrier']
+        if barrier.parties != EXAM_BOTS:
+            raise RuntimeError('exam requires five authenticated bots')
+        host = bot.bot_id == 1
+        if host:
+            created = await bot.request('room.create', {'name': 'SCRUM-32 TCP', 'config': EXAM_CONFIG},
+                                        operation_id=secrets.token_hex(16))
+            room = {'room_id': created['body']['room_id']}
+            configuration_version = created['body']['config_version']
+        await barrier.wait()
+        if not host:
+            await bot.request('room.join', room, operation_id=secrets.token_hex(16))
+        await barrier.wait()
+        if host:
+            started = await bot.request('room.start', {**room, 'expected_config_version': configuration_version},
+                                        operation_id=secrets.token_hex(16))
+            if started['body']['state'] != 'RUNNING':
+                raise ValueError('room did not start')
+        await barrier.wait()
+
+        activity = (await bot.request('state.get', {}))['body']['activity']
+        attempt_id = activity['attempt_id']
+        if (activity['kind'] != 'ROOM' or activity['room_id'] != room['room_id']
+                or not isinstance(attempt_id, str) or attempt_id in assigned):
+            raise ValueError('wrong or duplicate attempt')
+        assigned.add(attempt_id)
+        attempt = {'attempt_id': attempt_id}
+        initial = (await bot.request('attempt.get', attempt))['body']
+        if (initial['attempt']['attempt_id'] != attempt_id or initial['attempt']['total_count'] != total
+                or not initial['attempt']['writable'] or initial['answers']):
+            raise ValueError('unexpected initial attempt')
+
+        positions = []
+        while len(positions) < total:
+            page = (await bot.request('attempt.items', {**attempt, 'after_position': len(positions)}))['body']
+            items = page['items']
+            if (page['attempt_id'] != attempt_id or not 1 <= len(items) <= 5
+                    or any(set(item) != {'position', 'topic_name', 'difficulty', 'prompt', 'options'} for item in items)):
+                raise ValueError('invalid question page')
+            batch = [item['position'] for item in items]
+            if batch != list(range(len(positions) + 1, len(positions) + len(batch) + 1)):
+                raise ValueError('question positions do not advance')
+            positions.extend(batch)
+            if len(positions) > total or page['has_more'] != (len(positions) < total):
+                raise ValueError('wrong question total')
+            expected_cursor = positions[-1] if page['has_more'] else None
+            if page['next_after_position'] != expected_cursor:
+                raise ValueError('wrong page cursor')
+
+        latest = {}
+        for position in [*positions, positions[0]]:
+            previous = latest.get(position)
+            options = 'ABCD'
+            if previous is not None:
+                options = options.replace(previous['body']['selected_option'], '')
+            revision = 0 if previous is None else previous['body']['revision']
+            choice = context['random'].choice(options)
+            body = {**attempt, 'position': position, 'selected_option': choice, 'expected_revision': revision}
+            operation = secrets.token_hex(16)
+            # Chừa hơn 50 ms để reactor hồi một token mỗi lượt, kể cả khi ACK về ngay.
+            await asyncio.sleep(SAVE_INTERVAL_SECONDS)
+            ack = await bot.request('answer.save', body, operation_id=operation, logical_id=operation)
+            if (ack['effect'] != 'APPLIED' or ack['replayed'] or ack['body']['revision'] != revision + 1
+                    or any(ack['body'][key] != body[key] for key in ('attempt_id', 'position', 'selected_option'))):
+                raise ValueError('save ACK does not match selection')
+            latest[position] = ack
+            if host and revision == 1:
+                # Chủ động gửi lại cùng op/body để kiểm replay thật; không biến một lần ghi thành hai.
+                await asyncio.sleep(SAVE_INTERVAL_SECONDS)
+                replay = await bot.request('answer.save', body, operation_id=operation, logical_id=operation)
+                if not replay['replayed'] or replay['effect'] != 'APPLIED' or replay['body'] != ack['body']:
+                    raise ValueError('save replay differs from original ACK')
+
+        synced = (await bot.request('attempt.get', attempt))['body']
+        expected = [{key: ack['body'][key] for key in ('position', 'selected_option', 'revision', 'saved_at')}
+                    for ack in latest.values()]
+        if synced['attempt']['attempt_id'] != attempt_id or synced['answers'] != expected:
+            raise ValueError('latest save ACKs differ from attempt state')
+        submitted = await bot.request('attempt.submit', attempt, operation_id=secrets.token_hex(16))
+        if (submitted['effect'] != 'APPLIED' or submitted['replayed']
+                or set(submitted['body']) != {'attempt_id', 'state', 'finalized_at', 'finalize_reason'}
+                or submitted['body']['attempt_id'] != attempt_id or submitted['body']['state'] != 'FINALIZED'
+                or submitted['body']['finalize_reason'] != 'EARLY_SUBMIT'):
+            raise ValueError('invalid submit ACK')
+        await barrier.wait()
+        if host:
+            ended = await bot.request('room.end', room, operation_id=secrets.token_hex(16))
+            if ended['body']['state'] != 'ENDED':
+                raise ValueError('room did not end')
+        return {**room, **attempt, 'questions': total,
+                'latest_save_acks': [
+                    {**{key: ack[key] for key in ('request_id', 'operation_id')},
+                     **{key: ack['body'][key] for key in ('position', 'selected_option', 'revision', 'saved_at')}}
+                    for ack in latest.values()],
+                'submit_ack': {**submitted['body'],
+                               **{key: submitted[key] for key in ('request_id', 'operation_id')}}}
+
+    return take_exam
+
+
 def summarize(trace):
     """Đếm logical riêng attempts; percentile nearest-rank trên ACK thành công."""
     groups = {}
@@ -183,7 +297,9 @@ async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_
         try:
             context = {'seed': seed, 'random': random.Random(seed + bot.bot_id),
                        'barrier': barrier}
-            await asyncio.wait_for(behavior(bot, context), timeout * 4)
+            evidence = await asyncio.wait_for(behavior(bot, context), timeout * 4)
+            if evidence is not None:
+                state['exam'] = evidence
             state['status'] = 'PASS'
         except Exception as error:
             state['code'] = type(error).__name__
@@ -220,17 +336,24 @@ def main():
     parser.add_argument('--timeout', type=float, default=5)
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--exam', action='store_true', help='Run the Sprint 1 exam scenario with five test USERs')
     args = parser.parse_args()
     try:
         accounts = json.loads(args.accounts.read_text())
         if (not isinstance(accounts, list) or not 1 <= len(accounts) <= 50
                 or any(not isinstance(name, str) or not name for name in accounts)
                 or len(set(accounts)) != len(accounts)
+                or (args.exam and len(accounts) != EXAM_BOTS)
                 or not 1 <= args.port <= 65535
                 or not math.isfinite(args.timeout) or not 0 < args.timeout <= 60):
             raise ValueError('invalid arguments')
         password = getpass.getpass('Test USER password: ')
-        report = asyncio.run(run(args.host, args.port, accounts, password, args.timeout, args.seed))
+        behavior = exam_behavior() if args.exam else login_probe
+        report = asyncio.run(run(args.host, args.port, accounts, password, args.timeout, args.seed, behavior=behavior))
+        if args.exam:
+            report['scope'] = 'five-user NET exam loopback/scenario; no LAN/50-user or DB oracle acceptance'
+            report['exam_config'] = EXAM_CONFIG
+            report['acceptance']['full_exam'] = report['status']
         report['environment'] = {'python': sys.version.split()[0], 'platform': sys.platform}
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2) + '\n')
