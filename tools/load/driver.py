@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from collections import Counter
 import getpass
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -161,7 +162,8 @@ def exam_behavior():
                 raise ValueError('room did not start')
         await barrier.wait()
 
-        activity = (await bot.request('state.get', {}))['body']['activity']
+        state = (await bot.request('state.get', {}))['body']
+        activity = state['activity']
         attempt_id = activity['attempt_id']
         if (activity['kind'] != 'ROOM' or activity['room_id'] != room['room_id']
                 or not isinstance(attempt_id, str) or attempt_id in assigned):
@@ -174,6 +176,7 @@ def exam_behavior():
             raise ValueError('unexpected initial attempt')
 
         positions = []
+        snapshot = []
         while len(positions) < total:
             page = (await bot.request('attempt.items', {**attempt, 'after_position': len(positions)}))['body']
             items = page['items']
@@ -184,6 +187,7 @@ def exam_behavior():
             if batch != list(range(len(positions) + 1, len(positions) + len(batch) + 1)):
                 raise ValueError('question positions do not advance')
             positions.extend(batch)
+            snapshot.extend(items)
             if len(positions) > total or page['has_more'] != (len(positions) < total):
                 raise ValueError('wrong question total')
             expected_cursor = positions[-1] if page['has_more'] else None
@@ -230,7 +234,14 @@ def exam_behavior():
             ended = await bot.request('room.end', room, operation_id=secrets.token_hex(16))
             if ended['body']['state'] != 'ENDED':
                 raise ValueError('room did not end')
-        return {**room, **attempt, 'questions': total,
+        await barrier.wait()
+        published = (await bot.request('result.get', attempt))['body']['result']
+        if published['attempt_id'] != attempt_id or published['room_id'] != room['room_id']:
+            raise ValueError('wrong published result')
+        return {**room, **attempt, 'user_id': state['user']['user_id'], 'questions': total,
+                'snapshot_sha256': hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest(),
+                'published_score': {key: published['score'][key]
+                                    for key in ('correct_count', 'total_count', 'score_text')},
                 'latest_save_acks': [
                     {**{key: ack[key] for key in ('request_id', 'operation_id')},
                      **{key: ack['body'][key] for key in ('position', 'selected_option', 'revision', 'saved_at')}}

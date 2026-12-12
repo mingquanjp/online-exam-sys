@@ -55,12 +55,32 @@ theo trace và dừng ca; chế độ này chỉ kiểm replay có chủ đích,
 sau mất ACK.
 
 Report vẫn có `summary`, `by_type` và `trace`. Mỗi bot thành công có
-`exam` với room ID, attempt ID, 30 `latest_save_acks` và `submit_ack`.
+`exam` với room ID, attempt ID, user ID, 30 `latest_save_acks` và `submit_ack`.
+Sau khi phòng kết thúc, mỗi bot đọc `result.get` để ghi điểm công bố.
+Report ghi SHA-256 của đề bot đã đọc, không ghi nội dung đề.
 ACK lưu chỉ xuất request ID, operation ID, vị trí, lựa chọn đã lưu
 (`selected_option`), revision và thời điểm lưu, phục vụ đối soát DB test.
 Report không chứa đáp án đúng, token hay mật khẩu.
 `full_exam` ghi kết quả của ca năm bot này. DB oracle và nghiệm thu tải/LAN
 vẫn thực hiện riêng.
+
+## Đối soát SQLite — SCRUM-52
+
+Sau một lần chạy `--exam` thành công, dừng server và dùng SQLite **test**
+cùng report của chính lần chạy đó:
+
+```sh
+python3.11 tools/load/verify_exam.py --db /absolute/test/exam.sqlite3 \
+  --trace test-results/load-small/report.json > test-results/load-small/verification.json
+```
+
+Verifier mở SQLite chỉ đọc. Nó kiểm tra đúng người, đúng bài, số lượng và
+nội dung snapshot, ACK lưu cuối từng câu và ACK nộp với receipt đã commit.
+Nếu DB có revision mới hơn ACK, revision đó phải có receipt khớp cùng bài
+và người dùng. Verifier tự đếm đáp án đúng từ snapshot và câu trả lời đã lưu,
+rồi so với điểm trong DB và điểm bot đọc qua TCP. Báo cáo chỉ chứa mã lỗi,
+ID, vị trí, số lượng và điểm. Exit 0 = PASS, 1 = có sai lệch, 2 = lỗi đọc
+hoặc input sai. Giữ file SQLite test riêng vì nó chứa đáp án đúng.
 
 ## Interface cho EXAM-T24/T32
 
