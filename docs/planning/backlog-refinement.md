@@ -1,7 +1,8 @@
 # Chia nhỏ ticket và tăng độ rõ của description
 
 Ngày: 17/11/2026. Bản mới thay bộ43 ticket ban đầu bằng **65 ticket/4 Epic**,
-gồm44 candidate S1 và21 candidate S2; chưa tạo issue hoặc cập nhật Jira.
+gồm44 candidate S1 và21 candidate S2. Tại thời điểm soạn chưa tạo issue hoặc
+cập nhật Jira; [trạng thái nhập hiện tại](jira-workflow.md) được ghi riêng.
 
 ## Căn cứ và cách kế thừa
 

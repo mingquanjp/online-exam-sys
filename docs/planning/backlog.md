@@ -1,6 +1,6 @@
 # Backlog Jira — nhóm 4
 
-Ngày cập nhật: 17/12/2026. **65 ticket nguồn, 4 Epic; 44 task S1 đã nhập Jira.**
+Ngày cập nhật: 18/12/2026. **65 ticket nguồn, 4 Epic; 44 task S1 và 21 task S2 đã nhập Jira.**
 Nguồn để đưa lên Jira là hai file Markdown bên dưới. Các mã EXAM-T/EXAM-E là mã
 nội bộ ổn định, không phải key SCRUM thật. Chưa có ngày bắt đầu, sprint ID hay
 accountId ghi trong tài liệu. Assignee được gán trên Jira theo nhãn owner A/B.
@@ -15,7 +15,9 @@ khối lượng đã được cam kết đủ capacity từ việc đã nhập J
 - [Flow nhập Jira](jira-workflow.md) và [mẫu description](task-template.md).
 
 21 ticket S2 đã được rà lại ngày 17/12/2026, giữ nguyên người phụ trách,
-ước lượng và dependency; chưa nhập hoặc cập nhật S2 trên Jira.
+ước lượng và dependency. Ngày 18/12/2026, Minh Quân xác nhận đã nhập S2,
+chỉnh Rank, assignee và Blocks thủ công; [trạng thái nhập S2](jira-workflow.md#12-chuẩn-bị-nhập-và-xếp-thứ-tự-sprint-2)
+ghi rõ giới hạn đối soát và journal còn giữ lại.
 [Kế hoạch §3.5](sprint-plan.md#35-thứ-tự-nhận-việc-và-bàn-giao-sprint-2)
 ghi thứ tự nhận việc, phần S1 còn thiếu và cách bàn giao giữa hai người.
 

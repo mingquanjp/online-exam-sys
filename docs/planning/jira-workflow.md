@@ -1,8 +1,10 @@
 # Từ yêu cầu đến ticket và hai sprint
 
 Ngày soạn: 17/11/2026. Cập nhật trạng thái ngày 18/11/2026: nhóm xác nhận đã
-nhập 4 Epic/44 task S1, kiểm import, sắp Rank và đổi tên xong. S2 chưa nhập.
-Assignee gán theo nhãn owner A/B; xem mục 8–10 cho thao tác hiện hành.
+nhập 4 Epic/44 task S1, kiểm import, sắp Rank và đổi tên xong.
+Ngày 18/12/2026, Minh Quân xác nhận đã nhập 21 task S2 (SCRUM-53–SCRUM-73)
+và hoàn tất Rank, assignee, Blocks thủ công; xem [mục 12](#12-chuẩn-bị-nhập-và-xếp-thứ-tự-sprint-2).
+Assignee gán theo nhãn owner A/B; mục 8–10 ghi cách thao tác cho S1.
 Những đoạn mô tả chuẩn bị bên dưới ghi lại kế hoạch trước lúc nhập, không phải
 kết quả kiểm tra trực tiếp trạng thái Jira trong lượt review này.
 
@@ -302,7 +304,7 @@ Mỗi lệnh hỏi email/token, hỗ trợ `--cloud-id` như importer. Chạy �
 và `description`. Bốn title sprint review trong nguồn được đổi “phần A/B”
 thành tên thành viên, trong S1 có hai title tương ứng được cập nhật cùng mô tả.
 Không sửa assignee đã gán, Rank, sprint, trạng thái, Epic, label hoặc Blocks;
-không tạo task mới. S2 dùng nguồn mới khi nhập sau này.
+không tạo task mới. S2 đã dùng nguồn mới khi nhập; trạng thái tại mục 12.
 
 `tools/jira/ticket_description_update.json` ghi tên cũ/mới và SHA-256 của ADF
 đã chuẩn hóa trước/sau lần sửa này. Hash chỉ dùng đối chiếu tài liệu, không là
@@ -323,3 +325,113 @@ khi dùng lại `import_sprint1.py check`. Không cần chạy lại rename ho�
 
 Kiểm offline: `python3 tools/jira/update_sprint1.py offline`. Bộ regression:
 `python3 -m unittest discover -s tools/jira -p 'test_*sprint1.py' -v`.
+
+
+## 12. Chuẩn bị nhập và xếp thứ tự Sprint 2
+
+Nguồn là [21 ticket S2](sprint-2-tickets.md); thứ tự nhận việc theo
+[kế hoạch §3.5](sprint-plan.md#35-thứ-tự-nhận-việc-và-bàn-giao-sprint-2).
+**Trạng thái ngày 18/12/2026:** 21 task S2 đã được tạo trên Jira, từ SCRUM-53
+đến SCRUM-73. Minh Quân xác nhận đã sắp Rank, gán assignee và bổ sung Blocks
+thủ công sau khi lượt import dừng vì timeout. Đây là xác nhận của người dùng;
+chưa có kết quả `check` API thành công cho toàn bộ trạng thái cuối.
+
+Giữ nguyên các chỉnh sửa trên Jira, **không chạy lại import/Rank apply** cho đợt
+này. Journal `.local/jira-sprint2/state.json` vẫn phản ánh lượt import bị gián
+đoạn, không đại diện cho trạng thái sau chỉnh tay; giữ lại để truy vết, không
+xóa pending hoặc tự ghi thành đã đối soát. Việc nhập ticket không xác nhận đã
+bắt đầu sprint hay hoàn thành AC của các task.
+
+Phần dưới lưu cách dùng công cụ khi có yêu cầu riêng trong tương lai, không
+phải các bước còn phải chạy cho đợt nhập này. Script đã được kiểm offline/Jira giả.
+
+Hai entry point dùng lại API client, Markdown→ADF, journal, kiểm identity/link
+và thuật toán Rank của S1. Không cần dependency hay account ID mới. Chạy tại repo root:
+
+```sh
+python3 tools/jira/import_sprint2.py offline
+python3 tools/jira/rank_sprint2.py offline
+python3 -m unittest discover -s tools/jira -p 'test_*sprint*.py' -v
+```
+
+Offline xác nhận **21 Task, 0 Epic mới, 47 Blocks**: 16 từ S1 sang S2 và 31
+nội bộ S2. Bốn Epic cùng 14 provider S1 phải tồn tại và khớp project/type/nhãn
+nguồn/owner. Script không đoán số SCRUM, không tạo lại provider bị thiếu và
+không yêu cầu provider đã Done mới cho nhập; điều kiện nhận việc vẫn theo AC.
+Mô tả S1/Epic có thể đã được nhóm sửa và không được đồng bộ lại bởi import S2.
+
+Khi được giao kiểm online, hai lệnh sau **chỉ đọc Jira**:
+
+```sh
+python3 tools/jira/import_sprint2.py plan
+python3 tools/jira/import_sprint2.py check
+```
+
+Mỗi lệnh hỏi email và token ẩn trong terminal như S1; thêm `--cloud-id <UUID>`
+nếu dùng token có scope. Không gửi token trong chat hoặc lưu vào Git. `plan`
+in task/link còn thiếu; `check` báo thiếu nếu chưa nhập đủ. Chúng không tạo
+issue/link hoặc đổi journal kết quả import. Không cần journal S1 để phát hiện
+Epic/provider; mapping được đối chiếu qua nhãn nguồn trên Jira.
+
+**Chỉ sau khi đã xem plan và được giao apply**, chạy lần lượt:
+
+```sh
+python3 tools/jira/import_sprint2.py apply
+python3 tools/jira/import_sprint2.py check
+python3 tools/jira/rank_sprint2.py plan
+python3 tools/jira/rank_sprint2.py apply
+python3 tools/jira/rank_sprint2.py check
+```
+
+Import chỉ tạo Task còn thiếu và Blocks đúng chiều provider→consumer; không
+sửa nội dung/assignee/status/sprint S1, chỉ thêm link cần thiết. Task S2 dùng
+`online-exam-sys`, `exam-tXX`, `exam-s2-candidate`, `exam-owner-a/b`. Nội dung
+lấy đầy đủ từ nguồn, gồm bảng tình huống; không đưa bản xem trước rút gọn lên
+Jira. Estimate nằm trong mô tả như S1; chưa ghi time tracking, due date, Priority
+hoặc assignee. Nếu S2 đã có nhưng khác nguồn, script dừng để đối chiếu thay vì
+cập nhật đè. Không sửa mô tả/nhãn trong lúc chạy batch; Jira không có transaction
+chung cho toàn lượt import.
+
+Nhóm lọc `exam-s2-candidate`, gán Minh Quân/Hoàng Quân theo owner như S1 và chuyển
+21 task vào Sprint 2 trên UI. Script không tạo, bắt đầu/kết thúc sprint hoặc
+chuyển task sang sprint. Rank chỉ sắp thứ tự tương đối của 21 task trên board 1,
+không đổi trường Priority; API Rank không gửi task S1/Epic. Chọn To Do cao nhất
+của mình đã đủ đầu vào, không coi thứ tự là yêu cầu hai người làm nối tiếp.
+
+```jql
+project = SCRUM AND labels = "exam-s2-candidate" AND labels = "exam-owner-a" ORDER BY Rank ASC
+```
+
+Đổi thành `exam-owner-b` cho Hoàng Quân. Rank kiểm lại nội dung/link đã nhập
+trước khi ghi, dùng rank field từ board và đọc lại sau mỗi lần đổi. Board phải
+hiển thị đủ 21 task; không suy board là Scrum chỉ từ tên SCRUM.
+
+Journal riêng: `.local/jira-sprint2/state.json` và `rank-state.json`; dùng chung
+`import.lock` để hai script không ghi đồng thời trên cùng checkout. Không commit
+hoặc chép journal S1 vào thư mục này. Sau mất phản hồi, chạy đúng script với
+`plan` để đọc lại. Nếu xác nhận thao tác đã thành công, `apply` bỏ qua phần đã
+đúng và làm tiếp. Pending create/link chưa xác định được thì dừng, không gửi lại
+mù hoặc tự xóa journal; đối chiếu Jira và quyền hiển thị trước khi xử lý tiếp.
+Không chạy importer đồng thời từ hai máy.
+GET bị timeout được thử lại tối đa hai lần, cách nhau một giây; nếu vẫn lỗi thì
+dừng và giữ journal. POST tạo Task/link và PUT Rank không tự retry. Lỗi HTTP
+hoặc dữ liệu JSON sai không được retry theo cơ chế timeout này.
+
+
+Nếu `urllib` vẫn timeout sau các lần GET retry nhưng curl có xác thực đã kiểm
+thành công, dùng curl có sẵn bằng tùy chọn sau (không cài package Python mới):
+
+```sh
+python3 tools/jira/import_sprint2.py plan --transport curl
+python3 tools/jira/rank_sprint2.py plan --transport curl
+```
+
+Rank plan chỉ chạy sau khi import/link được đối soát đủ. Thêm `--transport curl`
+tương tự cho `check` và các lệnh `apply` đã được giao. Cả hai transport dùng cùng
+journal/mapping và cùng guard identity/description/Blocks. Không tự chuyển
+transport sau khi POST/PUT lỗi; phải plan/đối soát trước. Curl không tự retry
+lệnh ghi, không theo redirect và vẫn xác minh chứng chỉ TLS. Token/body truyền
+qua stdin vào `curl --config -`, không vào argv, file tạm hoặc log. Xác thực
+dùng `basic`/`user` native của curl, tương đương lệnh `curl --user` trực tiếp. Cấu hình
+`.curlrc` không được nạp để tránh bật trace/redirect/retry ngoài ý muốn. Chuyển
+transport không đồng nghĩa đã khắc phục nguyên nhân gốc hoặc đã nghiệm thu Jira.

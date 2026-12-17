@@ -151,8 +151,8 @@ def validate(tickets):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--manifest', type=Path, help='Optional new JSON output path; never overwrites')
-    parser.add_argument('--sprint', choices=('S1',),
-                        help='Export only Sprint 1 and its referenced epics after validating the full backlog')
+    parser.add_argument('--sprint', choices=('S1', 'S2'),
+                        help='Export one sprint and its referenced epics after validating the full backlog')
     args = parser.parse_args()
     if args.sprint and not args.manifest:
         parser.error('--sprint requires --manifest')

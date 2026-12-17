@@ -1,6 +1,8 @@
 # S2 — Ticket nguồn cho Jira
 
-Ngày cập nhật: 17/12/2026. READY-TO-REVIEW; chưa nhập hoặc cập nhật Sprint 2 trên Jira.
+Ngày cập nhật: 18/12/2026. 21 ticket đã nhập Jira (SCRUM-53–SCRUM-73).
+Minh Quân xác nhận đã chỉnh Rank, assignee và Blocks thủ công; xem
+[trạng thái nhập S2](jira-workflow.md#12-chuẩn-bị-nhập-và-xếp-thứ-tự-sprint-2).
 Kết quả nghiệm thu sẽ được ghi theo bằng chứng thực tế của từng ticket.
 
 Thành viên: Nguyễn Minh Quân và Đặng Hoàng Quân. Reviewer là người liên hệ theo mức review của task. Ước lượng mỗi Task 2–8 h, bộ hiện tại ưu tiên 2–4 h; không phải cam kết task nào cũng xong trong một ngày. Đọc [backlog/capacity](backlog.md) và [lần chia nhỏ này](backlog-refinement.md). Mã tăng thêm giữ nguyên mã cũ để truy vết; thứ tự số không là lịch nối tiếp.
@@ -8,8 +10,12 @@ Thành viên: Nguyễn Minh Quân và Đặng Hoàng Quân. Reviewer là ngườ
 Giữ 21 ticket cùng người phụ trách, ước lượng, dependency và phạm vi đã chốt.
 Thứ tự nhận việc, phần topic API S1 còn thiếu và cách chia việc kiểm tải nằm ở
 [kế hoạch S2 §3.5](sprint-plan.md#35-thứ-tự-nhận-việc-và-bàn-giao-sprint-2).
-Tái sử dụng code/test hiện có; chưa có key SCRUM được xác minh cho S2 thì dùng
-mã EXAM-T để trao đổi, không suy key từ số thứ tự.
+Tái sử dụng code/test hiện có. Mã EXAM-T vẫn dùng để truy vết nguồn; khi nhận
+việc, đối chiếu key SCRUM theo nhãn nguồn trên Jira, không suy key từ số thứ tự.
+Các task kiểm lỗi/tải mở rộng test và harness hiện có; chỉ bổ sung hook cần cho
+ca đã chốt. Không yêu cầu framework monitoring/fault injection, hệ thống backup
+online hoặc cơ chế tiếp tục bài sau server crash. Con số tải theo tài liệu 04
+là tiêu chí phải đo, không phải kết quả đã đạt hay yêu cầu scale vượt 50 người.
 
 <a id="exam-t27"></a>
 
@@ -27,7 +33,7 @@ mã EXAM-T để trao đổi, không suy key từ số thứ tự.
 
 **Cách review:** Review chéo bởi Đặng Hoàng Quân trước merge đối với đầu ra kỹ thuật, contract, hành vi hoặc bằng chứng nghiệm thu của task. Tác giả tự kiểm trước; reviewer xem diff và các ca/bằng chứng trọng yếu, không bắt chạy lại toàn bộ test. Sửa thuần typo/căn lề/màu sắc không đổi hành vi có thể tự review và ghi rõ lý do; không dùng ngoại lệ đó để bỏ nghiệm thu đầu ra chính hoặc quyết định cần cả nhóm chốt. Không suy mức review từ số dependency.
 
-**Mục tiêu:** C nối lại/resume đúng authority và instance; main pending/logout context thuộc T62.
+**Mục tiêu:** Client C kết nối lại và khôi phục đúng phiên, không tạo bài mới hoặc reset thời gian thi. Pending/reload/logout của Electron thuộc T62.
 
 **Đầu vào và điều kiện bắt đầu:**
 
@@ -381,7 +387,7 @@ mã EXAM-T để trao đổi, không suy key từ số thứ tự.
 
 **Cách review:** Review chéo bởi Đặng Hoàng Quân trước merge đối với đầu ra kỹ thuật, contract, hành vi hoặc bằng chứng nghiệm thu của task. Tác giả tự kiểm trước; reviewer xem diff và các ca/bằng chứng trọng yếu, không bắt chạy lại toàn bộ test. Sửa thuần typo/căn lề/màu sắc không đổi hành vi có thể tự review và ghi rõ lý do; không dùng ngoại lệ đó để bỏ nghiệm thu đầu ra chính hoặc quyết định cần cả nhóm chốt. Không suy mức review từ số dependency.
 
-**Mục tiêu:** Đo tải có số mẫu đúng và không che độ chậm/lỗi bằng closed-loop hoặc percentile đẹp.
+**Mục tiêu:** Driver tạo đúng lịch thao tác và báo đủ thời gian phản hồi, lỗi, số mẫu; không giảm tải ngầm khi server chậm rồi vẫn báo đạt.
 
 **Đầu vào và điều kiện bắt đầu:**
 
@@ -1253,7 +1259,7 @@ mã EXAM-T để trao đổi, không suy key từ số thứ tự.
 
 **Cách review:** Review chéo bởi Đặng Hoàng Quân trước merge đối với đầu ra kỹ thuật, contract, hành vi hoặc bằng chứng nghiệm thu của task. Tác giả tự kiểm trước; reviewer xem diff và các ca/bằng chứng trọng yếu, không bắt chạy lại toàn bộ test. Sửa thuần typo/căn lề/màu sắc không đổi hành vi có thể tự review và ghi rõ lý do; không dùng ngoại lệ đó để bỏ nghiệm thu đầu ra chính hoặc quyết định cần cả nhóm chốt. Không suy mức review từ số dependency.
 
-**Mục tiêu:** Main pending/reload/logout: phục hồi context và chặn callback cũ để consumer có đầu ra thật, kiểm chứng được.
+**Mục tiêu:** Reload giao diện vẫn đọc được thao tác đang chờ; logout và đổi tài khoản không bị callback cũ khôi phục nhầm dữ liệu hoặc phiên.
 
 **Đầu vào và điều kiện bắt đầu:**
 
@@ -1320,7 +1326,7 @@ mã EXAM-T để trao đổi, không suy key từ số thứ tự.
 
 **Cách review:** Review chéo bởi Nguyễn Minh Quân trước merge đối với đầu ra kỹ thuật, contract, hành vi hoặc bằng chứng nghiệm thu của task. Tác giả tự kiểm trước; reviewer xem diff và các ca/bằng chứng trọng yếu, không bắt chạy lại toàn bộ test. Sửa thuần typo/căn lề/màu sắc không đổi hành vi có thể tự review và ghi rõ lý do; không dùng ngoại lệ đó để bỏ nghiệm thu đầu ra chính hoặc quyết định cần cả nhóm chốt. Không suy mức review từ số dependency.
 
-**Mục tiêu:** Cold backup/restore và integrity check trên DB test để consumer có đầu ra thật, kiểm chứng được.
+**Mục tiêu:** Sao lưu và kiểm bản sao DB thử nghiệm sau khi dừng server sạch; có hướng dẫn khôi phục làm lại được.
 
 **Đầu vào và điều kiện bắt đầu:**
 
@@ -1387,7 +1393,7 @@ mã EXAM-T để trao đổi, không suy key từ số thứ tự.
 
 **Cách review:** Review chéo bởi Đặng Hoàng Quân trước merge đối với đầu ra kỹ thuật, contract, hành vi hoặc bằng chứng nghiệm thu của task. Tác giả tự kiểm trước; reviewer xem diff và các ca/bằng chứng trọng yếu, không bắt chạy lại toàn bộ test. Sửa thuần typo/căn lề/màu sắc không đổi hành vi có thể tự review và ghi rõ lý do; không dùng ngoại lệ đó để bỏ nghiệm thu đầu ra chính hoặc quyết định cần cả nhóm chốt. Không suy mức review từ số dependency.
 
-**Mục tiêu:** Run burst 50/start-to-last-page/deadline bằng workload đã chốt để consumer có đầu ra thật, kiểm chứng được.
+**Mục tiêu:** Đo đợt thao tác đồng thời của 50 người, thời gian nhận đủ đề và thời gian tự chốt bài theo các ca đã chốt trong tài liệu 04.
 
 **Đầu vào và điều kiện bắt đầu:**
 
@@ -1457,7 +1463,7 @@ mã EXAM-T để trao đổi, không suy key từ số thứ tự.
 
 **Cách review:** Review chéo bởi Đặng Hoàng Quân trước merge đối với đầu ra kỹ thuật, contract, hành vi hoặc bằng chứng nghiệm thu của task. Tác giả tự kiểm trước; reviewer xem diff và các ca/bằng chứng trọng yếu, không bắt chạy lại toàn bộ test. Sửa thuần typo/căn lề/màu sắc không đổi hành vi có thể tự review và ghi rõ lý do; không dùng ngoại lệ đó để bỏ nghiệm thu đầu ra chính hoặc quyết định cần cả nhóm chốt. Không suy mức review từ số dependency.
 
-**Mục tiêu:** Run reconnect/M maxtext/WAITING expiry 30 phút và biên để consumer có đầu ra thật, kiểm chứng được.
+**Mục tiêu:** Kiểm nối lại trước/sau hạn thi, đề M có nội dung tối đa và phòng chờ tự hủy sau 30 phút; đo và đối soát đúng từng ca.
 
 **Đầu vào và điều kiện bắt đầu:**
 
