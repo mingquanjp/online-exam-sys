@@ -24,14 +24,16 @@ ORDER = (
 )
 
 
-def task_order(records):
-    desired = [f'EXAM-T{number:02}' for number in ORDER]
+def task_order(records, order=None):
+    if order is None:
+        order = ORDER
+    desired = [f'EXAM-T{number:02}' for number in order]
     tasks = {sid for sid, row in records.items() if row['kind'] == 'Task'}
     require(len(desired) == len(set(desired)) and set(desired) == tasks,
-            'Thứ tự Rank phải chứa đủ mỗi task S1 đúng một lần.')
+            'Thứ tự Rank phải chứa đủ mỗi task đúng một lần.')
     done = set()
     for sid in desired:
-        require(set(records[sid]['depends_on']) <= done,
+        require(set(records[sid]['depends_on']) & tasks <= done,
                 f'{sid} đứng trước provider của nó.')
         done.add(sid)
     return desired
@@ -54,7 +56,7 @@ def rank_context(jira, keys):
     members = list(jira.pages(f'{AGILE}/board/{BOARD}/issue', 'issues',
                              jql=jql, fields='key'))
     require({issue['key'] for issue in members} == set(keys),
-            'Board 1 chưa hiển thị đủ 44 task S1. Kiểm filter/visibility trên board.')
+            'Board 1 chưa hiển thị đủ các task cần sắp Rank. Kiểm filter/visibility trên board.')
     return int(rank_id)
 
 
@@ -89,37 +91,44 @@ def wait_order(jira, mapping, issues, rank_id, condition):
         actual = ranked(jira, mapping, issues, rank_id)
         if condition(actual):
             return actual
-    raise RuntimeError('Rank chưa xác nhận được sau ghi. Chạy rank_sprint1.py plan để đọc lại.')
+    raise RuntimeError('Rank chưa xác nhận được sau ghi. Chạy script Rank với mode plan để đọc lại.')
 
 
-def run(jira, records, mode, import_state, rank_path):
-    desired = task_order(records)
-    issues = discover(jira, records, import_state['mapping'])
+def run(jira, records, mode, import_state, rank_path, order=None):
+    desired = task_order(records, order)
+    sprints = {records[sid]['sprint_alias'] for sid in desired}
+    require(len(sprints) == 1, 'Chỉ sắp Rank cho một sprint mỗi lượt.')
+    sprint = sprints.pop()
+    saved = {sid: key for sid, key in import_state['mapping'].items() if sid in records}
+    issues = discover(jira, records, saved)
     require(import_state['pending'] is None,
-            'Lượt import còn thao tác chưa đối soát. Chạy import_sprint1.py plan trước.')
-    require(all(sid in issues for sid in desired), 'Chưa nhập đủ 44 task S1.')
+            'Lượt import còn thao tác chưa đối soát. Đối soát bằng script import trước.')
+    require(all(sid in issues for sid in desired), 'Chưa nhập đủ các task cần sắp Rank.')
     mapping = {sid: issues[sid]['key'] for sid in desired}
     for sid, key in mapping.items():
         row = issues[sid]
         require(key.startswith(PROJECT + '-') and
                 row['fields']['project']['key'] == PROJECT and
-                {'online-exam-sys', sid.lower(), 'exam-s1-candidate',
+                {'online-exam-sys', sid.lower(), f'exam-{sprint.lower()}-candidate',
                  f'exam-owner-{records[sid]["assignee_alias"].lower()}'}
                 <= set(row['fields']['labels']),
-                f'{sid} chưa khớp project/nhãn owner của S1.')
+                f'{sid} chưa khớp project/nhãn owner của {sprint}.')
     rank_id = rank_context(jira, list(mapping.values()))
     expected = list(mapping.values())
     actual = ranked(jira, mapping, issues, rank_id)
-    print(f'Thứ tự ưu tiên S1 trên board {BOARD}, Rank field {rank_id}:')
+    print(f'Thứ tự ưu tiên {sprint} trên board {BOARD}, Rank field {rank_id}:')
     for position, sid in enumerate(desired, 1):
         row = records[sid]
         print(f'{position:02}. {mapping[sid]} [{row["assignee_alias"]}] {row["summary"]}')
     if mode == 'plan':
-        print('RANK đã đúng.' if actual == expected else 'Cần sắp lại Rank của 44 task theo thứ tự trên.')
+        if actual == expected:
+            print('RANK đã đúng.')
+        else:
+            print(f'Cần sắp lại Rank của {len(desired)} task theo thứ tự trên.')
         return
     if mode == 'check':
         require(actual == expected, 'Thứ tự Rank chưa khớp kế hoạch.')
-        print('RANK CHECK đạt: 44 task đúng thứ tự ưu tiên.')
+        print(f'RANK CHECK đạt: {len(desired)} task đúng thứ tự ưu tiên.')
         return
     state = {'board_id': BOARD, 'rank_field_id': rank_id,
              'mapping': mapping, 'desired': expected, 'pending': None}
@@ -147,7 +156,7 @@ def run(jira, records, mode, import_state, rank_path):
     wait_order(jira, mapping, issues, rank_id, lambda order: order == expected)
     state['pending'] = None
     save_state(rank_path, state)
-    print('RANK CHECK đạt: 44 task đúng thứ tự ưu tiên.')
+    print(f'RANK CHECK đạt: {len(desired)} task đúng thứ tự ưu tiên.')
 
 
 def main():

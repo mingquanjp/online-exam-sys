@@ -48,10 +48,13 @@ Sprint 1 đã nhập Jira; nhóm xác nhận đã kiểm import, sắp Rank và 
 Xem [quy tắc đặt tên](docs/planning/ticket-naming.md) và workflow để gán assignee A/B.
 [Backlog Jira](docs/planning/backlog.md) hiện đã có 65 ticket nguồn/4 Epic,
 description hai sprint, coverage/dependencies/ước lượng và công cụ kiểm offline;
-44 task S1 đã nhập, 21 task S2 còn ở nguồn tài liệu. Phần S1 vượt capacity tuần
+44 task S1 và 21 task S2 đã nhập Jira. Phần S1 vượt capacity tuần
 dự kiến được ghi rõ để theo dõi và dự báo tiến độ.
 Xem [thứ tự triển khai và bàn giao Sprint 2](docs/planning/sprint-plan.md#35-thứ-tự-nhận-việc-và-bàn-giao-sprint-2),
-đã rà lại ngày 17/12/2026; 21 ticket S2 hiện chưa đẩy lên Jira.
+đã rà lại ngày 17/12/2026. Ngày 18/12/2026, Minh Quân xác nhận 21 ticket S2
+(SCRUM-53–SCRUM-73) đã nhập và đã chỉnh Rank, assignee, Blocks thủ công.
+[Xem trạng thái và công cụ S2](docs/planning/jira-workflow.md#12-chuẩn-bị-nhập-và-xếp-thứ-tự-sprint-2);
+không chạy lại apply để ghi đè phần đã chỉnh.
 Task đã [chia nhỏ theo mẫu tham khảo](docs/planning/backlog-refinement.md),
 estimate hiện tại2–4h và đầy đủ đầu vào/bước thực hiện/tình huống/bàn giao.
 [Review FR và hai sprint](docs/planning/fr-sprint-review.md) đối chiếu coverage,

@@ -9,7 +9,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import socket
+import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -59,10 +63,49 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Jira:
-    def __init__(self, email, token, cloud_id=None):
+    def __init__(self, email, token, cloud_id=None, transport='urllib'):
+        require(transport in ('urllib', 'curl'), 'HTTP transport không hợp lệ.')
+        self.transport = transport
+        self.curl = None
+        if transport == 'curl':
+            self.curl = shutil.which('curl')
+            require(self.curl is not None, 'Không tìm thấy curl trên máy.')
         self.base = SITE if cloud_id is None else f'https://api.atlassian.com/ex/jira/{cloud_id}'
-        self.auth = 'Basic ' + base64.b64encode(f'{email}:{token}'.encode()).decode()
+        self.credentials = f'{email}:{token}'
+        self.auth = 'Basic ' + base64.b64encode(self.credentials.encode()).decode()
         self.opener = urllib.request.build_opener(NoRedirect)
+
+    def curl_response(self, method, path, body):
+        """Gọi curl có sẵn; credential/body chỉ qua stdin, không dùng shell hoặc file token."""
+        options = [
+            ('url', self.base + path), ('request', method), ('proto', '=https'),
+            ('connect-timeout', '10'), ('max-time', '30'), ('write-out', '\n%{http_code}'),
+            ('user', self.credentials), ('header', 'Accept: application/json'),
+            ('header', 'Content-Type: application/json'),
+        ]
+        if body is not None:
+            options.append(('data-binary', json.dumps(body, ensure_ascii=False)))
+        # curl config hỗ trợ quote/backslash/newline; JSON body được escape thêm một lớp.
+        # Dùng xác thực native của curl như lệnh --user đã được đối chiếu trực tiếp.
+        lines = ['silent', 'show-error', 'http1.1', 'basic']
+        lines.extend(f'{key} = {json.dumps(value, ensure_ascii=False)}' for key, value in options)
+        config = ('\n'.join(lines) + '\n').encode('utf-8')
+        try:
+            # --disable ở vị trí đầu ngăn .curlrc bật redirect, trace hoặc retry ngoài ý muốn.
+            result = subprocess.run([self.curl, '--disable', '--config', '-'], input=config,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35,
+                                    check=False)
+        except subprocess.TimeoutExpired:
+            raise TimeoutError('curl process timeout') from None
+        if result.returncode == 28:
+            raise TimeoutError('curl request timeout')
+        endpoint = path.split('?', 1)[0]
+        require(result.returncode == 0,
+                f'curl lỗi exit={result.returncode} tại {method} {endpoint}; giữ journal và chạy plan.')
+        raw, separator, status = result.stdout.rpartition(b'\n')
+        require(separator and re.fullmatch(rb'\d{3}', status),
+                f'curl thiếu HTTP status tại {method} {endpoint}; chạy plan để đối soát.')
+        return int(status), raw
 
     def request(self, method, path, body=None):
         req = urllib.request.Request(
@@ -71,19 +114,48 @@ class Jira:
                      'Content-Type': 'application/json'},
             data=None if body is None else json.dumps(body, ensure_ascii=False).encode(),
         )
-        try:
-            with self.opener.open(req, timeout=30) as response:
+        # GET chỉ đọc nên được thử lại khi timeout. POST/PUT luôn chỉ gửi một lần.
+        attempts = 1
+        if method == 'GET':
+            attempts = 3
+        endpoint = path.split('?', 1)[0]
+        for attempt in range(attempts):
+            try:
+                if self.transport == 'curl':
+                    status, raw = self.curl_response(method, path, body)
+                else:
+                    with self.opener.open(req, timeout=30) as response:
+                        status = response.status
+                        raw = response.read()
                 expected_status = {'GET': 200, 'POST': 201, 'PUT': 204}[method]
-                require(response.status == expected_status,
-                        f'HTTP {response.status} tại {path.split("?")[0]}.')
-                raw = response.read()
-                return json.loads(raw) if raw else None
-        except urllib.error.HTTPError as exc:
-            if method in ('POST', 'PUT') and exc.code in (400, 401, 403, 404, 422):
-                raise RejectedWrite(f'Jira từ chối HTTP {exc.code} tại {path}.') from None
-            raise RuntimeError(f'HTTP {exc.code} tại {path.split("?")[0]}.') from None
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-            raise RuntimeError('Lỗi kết nối hoặc phản hồi Jira. Kiểm tra lại bằng plan.') from None
+                if status != expected_status:
+                    if method in ('POST', 'PUT') and status in (400, 401, 403, 404, 422):
+                        raise RejectedWrite(f'Jira từ chối HTTP {status} tại {endpoint}.')
+                    raise RuntimeError(f'HTTP {status} tại {endpoint}.')
+                if raw:
+                    return json.loads(raw)
+                return None
+            except urllib.error.HTTPError as exc:
+                if method in ('POST', 'PUT') and exc.code in (400, 401, 403, 404, 422):
+                    raise RejectedWrite(f'Jira từ chối HTTP {exc.code} tại {path}.') from None
+                raise RuntimeError(f'HTTP {exc.code} tại {path.split("?")[0]}.') from None
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+                # Chỉ báo loại lỗi và endpoint; str(exc)/response có thể chứa dữ liệu nhạy cảm.
+                reason = exc
+                if isinstance(exc, urllib.error.URLError):
+                    reason = exc.reason
+                if (method == 'GET' and isinstance(reason, (TimeoutError, socket.timeout))
+                        and attempt + 1 < attempts):
+                    print(f'GET {endpoint} timeout; thử lại {attempt + 1}/2...',
+                          file=sys.stderr, flush=True)
+                    time.sleep(1)
+                    continue
+                detail = type(reason).__name__
+                error_number = getattr(reason, 'errno', None)
+                if isinstance(error_number, int):
+                    detail += f', errno={error_number}'
+                raise RuntimeError(f'Lỗi kết nối hoặc phản hồi Jira tại {method} {endpoint} '
+                                   f'({detail}). Chạy plan để đối soát; giữ nguyên journal.') from None
 
     def get(self, path, **query):
         suffix = '?' + urllib.parse.urlencode(query, doseq=True) if query else ''
@@ -129,7 +201,7 @@ class Jira:
         return self.get(f'{API}/issue/{key}', fields=FIELDS)
 
 
-def preflight(jira):
+def preflight(jira, kinds=('Epic', 'Task')):
     server = jira.get(API + '/serverInfo')
     require(server['baseUrl'].rstrip('/') == SITE, 'Site Jira khác đích dự kiến.')
     project = jira.get(f'{API}/project/{PROJECT}')
@@ -142,7 +214,7 @@ def preflight(jira):
     meta_path = f'{API}/issue/createmeta/{PROJECT}/issuetypes'
     types = list(jira.pages(meta_path, 'issueTypes'))
     type_ids = {}
-    for kind in ('Epic', 'Task'):
+    for kind in kinds:
         matches = [t for t in types if t['name'] == kind and not t.get('subtask')]
         require(len(matches) == 1, f'Cần xác định duy nhất issue type {kind}.')
         type_ids[kind] = str(matches[0]['id'])
@@ -164,7 +236,8 @@ def preflight(jira):
 def labels(sid, row):
     result = [LABEL, sid.lower()]
     if row['kind'] == 'Task':
-        result.extend(['exam-s1-candidate', f'exam-owner-{row["assignee_alias"].lower()}'])
+        sprint = row['sprint_alias'].lower()
+        result.extend([f'exam-{sprint}-candidate', f'exam-owner-{row["assignee_alias"].lower()}'])
     return result
 
 
@@ -285,12 +358,35 @@ def write(jira, endpoint, body, path, state, pending):
         raise
 
 
-def run(jira, records, mode, state_path, state):
-    type_ids, link_id = preflight(jira)
-    issues = discover(jira, records, state['mapping'])
+def verify_identity(issue, sid, row):
+    """Kiểm danh tính nguồn; không so mô tả/trạng thái của provider đã nhập."""
+    fields = issue['fields']
+    source_labels = {label.upper() for label in fields.get('labels', [])
+                     if re.fullmatch(r'exam-[et]\d{2}', label, re.I)}
+    require(re.fullmatch(r'SCRUM-\d+', issue['key'])
+            and fields['project']['key'] == PROJECT
+            and fields['issuetype']['name'] == row['kind']
+            and source_labels == {sid}
+            and set(labels(sid, row)) <= set(fields.get('labels') or []),
+            f'{sid}: Jira key/project/type/nhãn nguồn hoặc owner không khớp.')
+
+
+def run(jira, records, mode, state_path, state, references=None):
+    """Tạo records; references chỉ được đọc và dùng làm đầu liên kết Blocks."""
+    require(mode in ('plan', 'apply', 'check'), 'Mode import không hợp lệ.')
+    references = references or {}
+    require(not records.keys() & references.keys(), 'Nguồn tạo và tham chiếu trùng nhau.')
+    kinds = tuple(dict.fromkeys(row['kind'] for row in records.values()))
+    type_ids, link_id = preflight(jira, kinds)
+    all_records = {**references, **records}
+    issues = discover(jira, all_records, state['mapping'])
+    require(references.keys() <= issues.keys(),
+            'Thiếu Epic/provider đã nhập: ' + ', '.join(sorted(references.keys() - issues.keys())))
     mapping = {sid: i['key'] for sid, i in issues.items()}
     for sid, issue in issues.items():
-        verify(issue, payload(sid, records[sid], type_ids, mapping))
+        verify_identity(issue, sid, all_records[sid])
+        if sid in records:
+            verify(issue, payload(sid, records[sid], type_ids, mapping))
     edges = sorted((p, sid) for sid, row in records.items() for p in row.get('depends_on', []))
 
     def link_exists(provider, consumer):
@@ -305,8 +401,11 @@ def run(jira, records, mode, state_path, state):
     pending = state['pending']
     if pending:
         if pending['kind'] == 'create':
+            require(pending['sid'] in records, 'Pending create ngoài phạm vi import.')
             resolved = pending['sid'] in issues
         else:
+            require(pending['kind'] == 'link' and tuple(pending['edge']) in edges,
+                    'Pending link ngoài phạm vi import.')
             resolved = link_exists(*pending['edge'])
         require(resolved, 'Journal có thao tác chưa rõ kết quả. Đối soát Jira trước khi chạy lại.')
     missing = [sid for sid in records if sid not in mapping]
@@ -336,12 +435,14 @@ def run(jira, records, mode, state_path, state):
         mapping[sid] = key
         save_state(state_path, state)
         issues[sid] = jira.issue(key)
+        verify_identity(issues[sid], sid, records[sid])
         verify(issues[sid], fields)
         state['pending'] = None
         save_state(state_path, state)
         print(f'{sid} -> {key}', flush=True)
     for provider, consumer in links:
         issues[provider] = jira.issue(mapping[provider])
+        verify_identity(issues[provider], provider, all_records[provider])
         if link_exists(provider, consumer):
             continue
         write(jira, API + '/issueLink', {
@@ -352,13 +453,15 @@ def run(jira, records, mode, state_path, state):
         require(link_exists(provider, consumer), 'Link chưa hiển thị. Kiểm lại bằng plan.')
         state['pending'] = None
         save_state(state_path, state)
-    issues = discover(jira, records, mapping)
+    issues = discover(jira, all_records, mapping)
     require({sid: issue['key'] for sid, issue in issues.items()} == mapping,
             'Mapping thay đổi trong lượt import.')
     for sid in mapping:
-        verify(issues[sid], payload(sid, records[sid], type_ids, mapping))
+        verify_identity(issues[sid], sid, all_records[sid])
+        if sid in records:
+            verify(issues[sid], payload(sid, records[sid], type_ids, mapping))
     require(all(link_exists(p, c) for p, c in edges), 'Đối soát cuối thiếu Blocks.')
-    print(f'CHECK đạt: {len(mapping)} issue, {len(edges)} Blocks.')
+    print(f'CHECK đạt: {len(records)} issue nguồn, {len(references)} tham chiếu, {len(edges)} Blocks.')
 
 
 def main():
