@@ -13,6 +13,11 @@ Dependency thực thi S2 được làm rõ ở §3.4; gói W chưa là cạnh Bl
 description, coverage và DAG. Bản review này giữ nhận định trước phân rã; dùng
 estimate/capacity ở backlog khi chốt sprint, không coi các gói W là issue thật.
 
+Bản review dưới đây ghi nhận thiết kế tại ngày 17/11/2026. Các mô tả scaffold
+và phần chưa triển khai cần đọc theo thời điểm đó. Phần đối chiếu main `6b2a2e0`
+ngày 17/12/2026 nằm trong [ticket S2](sprint-2-tickets.md) và
+[kế hoạch §3.5](sprint-plan.md#35-thứ-tự-nhận-việc-và-bàn-giao-sprint-2).
+
 ## 1. Kết luận
 
 FR-01..13 vẫn đúng đề tài, phân công core và góp ý kickoff: C xử lý mạng,

@@ -1,6 +1,6 @@
 # Backlog Jira — nhóm 4
 
-Ngày cập nhật: 18/11/2026. **65 ticket nguồn, 4 Epic; 44 task S1 đã nhập Jira.**
+Ngày cập nhật: 17/12/2026. **65 ticket nguồn, 4 Epic; 44 task S1 đã nhập Jira.**
 Nguồn để đưa lên Jira là hai file Markdown bên dưới. Các mã EXAM-T/EXAM-E là mã
 nội bộ ổn định, không phải key SCRUM thật. Chưa có ngày bắt đầu, sprint ID hay
 accountId ghi trong tài liệu. Assignee được gán trên Jira theo nhãn owner A/B.
@@ -13,6 +13,11 @@ khối lượng đã được cam kết đủ capacity từ việc đã nhập J
 - [Review trước nhập Jira](pre-jira-review.md): lỗi đã sửa, đối chiếu phạm vi/phân công và điều kiện còn thiếu trước commit sprint.
 - [Sprint goal, nhịp ngày và review/demo](sprint-plan.md).
 - [Flow nhập Jira](jira-workflow.md) và [mẫu description](task-template.md).
+
+21 ticket S2 đã được rà lại ngày 17/12/2026, giữ nguyên người phụ trách,
+ước lượng và dependency; chưa nhập hoặc cập nhật S2 trên Jira.
+[Kế hoạch §3.5](sprint-plan.md#35-thứ-tự-nhận-việc-và-bàn-giao-sprint-2)
+ghi thứ tự nhận việc, phần S1 còn thiếu và cách bàn giao giữa hai người.
 
 ## Nguồn và quy tắc chung
 
@@ -55,7 +60,8 @@ T06 cụ thể DB busy/error policy F10, không tự tạo cơ chế retry DB d�
 secret/key, cleanup đúng; hoàn thành mức review áp dụng, tác giả giải thích được module.
 Fixture giúp làm song song, không thay test tích hợp. Mã PT/LT trong metadata
 nghĩa ticket hỗ trợ kiểm chứng, không có nghĩa một ticket làm toàn bộ mã đó PASS.
-Các lệnh/test chưa có phải được bổ sung khi code; toàn bộ sản phẩm vẫn NOT_RUN.
+Khi triển khai, bổ sung các lệnh/test còn thiếu. Kết luận nghiệm thu phải dựa
+trên kết quả chạy thực tế; coverage tĩnh hoặc trạng thái ticket chưa đủ để kết luận PASS.
 
 ## Epic dự kiến
 

@@ -50,6 +50,8 @@ Xem [quy tắc đặt tên](docs/planning/ticket-naming.md) và workflow để g
 description hai sprint, coverage/dependencies/ước lượng và công cụ kiểm offline;
 44 task S1 đã nhập, 21 task S2 còn ở nguồn tài liệu. Phần S1 vượt capacity tuần
 dự kiến được ghi rõ để theo dõi và dự báo tiến độ.
+Xem [thứ tự triển khai và bàn giao Sprint 2](docs/planning/sprint-plan.md#35-thứ-tự-nhận-việc-và-bàn-giao-sprint-2),
+đã rà lại ngày 17/12/2026; 21 ticket S2 hiện chưa đẩy lên Jira.
 Task đã [chia nhỏ theo mẫu tham khảo](docs/planning/backlog-refinement.md),
 estimate hiện tại2–4h và đầy đủ đầu vào/bước thực hiện/tình huống/bàn giao.
 [Review FR và hai sprint](docs/planning/fr-sprint-review.md) đối chiếu coverage,
