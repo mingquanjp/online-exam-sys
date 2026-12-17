@@ -1,12 +1,13 @@
 # Kế hoạch thực hiện hai sprint và demo
 
-Ngày cập nhật: 18/11/2026. **S1 đã nhập Jira; lịch thực tế do nhóm điền trên Jira.**
+Ngày cập nhật: 17/12/2026. **S1 đã nhập Jira; cập nhật S2 lần này chỉ ở tài liệu local.**
 Nhóm chọn mốc review S1 sau 7–8 ngày. Bảng ngày 1–7/8–14 bên dưới là kế hoạch
 ban đầu theo ngày tương đối; cần cập nhật dự báo theo tiến độ thật.
 A: Nguyễn Minh Quân. B: Đặng Hoàng Quân. Core và UI theo chức năng giữ nguyên
 [phân công](../05-implementation-plan-and-task-allocation.md).
 Đã bổ sung review mức sẵn sàng triển khai, ưu tiên Sprint 1 tại §2.4–2.7;
-điều chỉnh bàn giao Sprint 2 tại §3.4. Chưa có chức năng sản phẩm được nghiệm thu.
+điều chỉnh bàn giao Sprint 2 tại §3.4–3.5. Kết quả nghiệm thu từng ticket và
+toàn sprint cần có bằng chứng chạy thực tế, gồm LAN và tải 50 người.
 
 **Cập nhật backlog:** [65 ticket nguồn](backlog.md) đã phân rã theo goal bên dưới,
 estimate hiện tại2–4h/Task;44 candidate S1 và21 candidate S2.
@@ -220,8 +221,8 @@ Các điểm dưới lấy từ hợp đồng 02/03/04 hiện hành, không là 
 | Pagination và automatic refresh đúng owner | W11 A, W12/W16 B; W19/W21 S2 | UI/client flow tự gọi trang qua IPC/C; catalog/list theo cursor và byte budget, item tối đa 5/trang. Không thêm API chart riêng để lộ điểm sớm. |
 | Cold backup và clean restore/runbook | W26 A điều phối, B DB/integrity oracle | S2 dùng server đã dừng sạch, giữ bộ dữ liệu đúng WAL; không thêm online backup service hay resume ca thi sau crash. |
 
-V03 bound config còn cần chốt trước loader như W01; bảng này không tự mở hoặc
-đổi các ngưỡng đã dự toán. Chi tiết audit và inventory mọi lệnh ở
+V03 đã được nhóm duyệt ngày 26/11/2026 tại config/README.md; bảng này không tự mở
+hoặc đổi các ngưỡng đã duyệt. Chi tiết audit và inventory mọi lệnh ở
 [review FR/sprint §9](fr-sprint-review.md#9-audit-phạm-vi-và-stack-với-sprint-plan).
 
 ## 3. Sprint 2 — hoàn thiện phạm vi và chứng minh 50 thí sinh
@@ -236,18 +237,21 @@ không giả toàn bộ S2 vẫn còn nguyên capacity.
 
 ### 3.1. Điều kiện kết thúc sprint
 
-1. Admin quản lý chủ đề/câu qua form, đúng quyền/version/paging; không sửa đề cũ.
+1. Admin quản lý chủ đề/câu qua form và API thật, đúng quyền/version/paging;
+   hoàn thiện phần topic API T15 còn thiếu trước nghiệm thu T29, không sửa đề cũ.
 2. Recovery, reload renderer, logout offline/mất ACK, đổi binding/instance và
    retry/sync đúng; không reset đề/giờ hoặc replay W sang dataset mới.
 3. Practice dùng engine chung và deadline riêng; activity khóa đúng. Kết quả,
    chi tiết/history/chart công bố đúng quyền và đúng thời điểm, không gửi key sai phạm vi.
 4. AC/PT/LT áp dụng có kết quả/evidence; có 50 thí sinh thực hiện nhận đề, save,
    submit, kết quả; steady/burst/mixed/faults và oracle theo tài liệu 04. Không
-   lấy hai UI hoặc 50 TCP nhàn rỗi làm bằng chứng đạt tải.
+   lấy hai UI hoặc 50 TCP nhàn rỗi làm bằng chứng đạt tải. LT-10 gồm login xen
+   steady (T36/T37) và reconnect xen tải (T65/T39), không thay bằng đợt login riêng.
 5. Báo cả C+Node RSS/CPU, BP/queue, latency/số mẫu/error và băng thông/DB thực tế;
    không bỏ các ca lỗi hoặc sửa threshold sau đo để báo pass.
-6. Clean setup/Linux/LAN, migrate/admin/start/shutdown theo runbook tái lập; dữ
-   liệu crash theo K07, không tuyên bố hỗ trợ resume ca thi sau restart server.
+6. Hoàn tất các ca LAN S1 còn chờ bằng chứng. Người còn lại dựng từ checkout
+   sạch trên Linux, chạy migrate/admin/start/shutdown theo runbook; xử lý DB
+   sau crash theo K07. Phiên bản này chưa hỗ trợ tiếp tục ca thi sau server restart.
 7. Không còn lỗi chặn luồng chính, mất/lẫn dữ liệu đã ACK, sai quyền/chấm/deadline
    hoặc crash dưới tải mục tiêu. Lỗi nhỏ còn lại ghi rõ và nhóm đánh giá bàn giao.
    Mỗi người tự giải thích và tái hiện được cơ chế mạng phần mình.
@@ -294,15 +298,55 @@ rồi mới cho A đo tải:
 | Luồng S2 | Đầu vào từ S1 | Cách làm song song / điều kiện nghiệm thu |
 | --- | --- | --- |
 | W17/W18 recovery | Binding/instance, receipt, pending, attempt snapshot và server clock | A triển khai transport/auth, B reconcile/UI theo interface. Không Block hai chiều; ca end-to-end nghiệm thu chung sau hai đầu. |
-| W19 admin form | Bank API/version/catalog/permission S1 | B viết form từ API đã có, không phụ thuộc reconnect xong mới bắt đầu. A hỗ trợ test quyền/paging/seed theo kịch bản B. |
+| W19 admin form | Bank API/version/catalog/permission S1 | B hoàn thiện topic API T15 còn thiếu rồi nghiệm thu form T29; các bước bàn giao ở §3.5. Có thể làm độc lập với recovery. A hỗ trợ kiểm quyền, phân trang và seed. |
 | W20 practice | Generator/save/finalizer/clock/activity đã dùng trong thi | B viết practice.start và UI dùng chung trước; thêm kiểm recovery khi W17/W18 sẵn sàng. Không coi phải đợi toàn recovery mới được viết practice. |
-| W21 history/chart | Projection result/publication S1 | Làm trên bài thi đã có trước, thêm bài practice sau; không chặn mọi history bởi W20. |
+| W21 history/chart | Projection result/publication S1 | T31 có cả backend, cầu nối và UI, dùng lại quyền/công bố S1. Làm lịch sử bài thi trước, thêm luyện tập sau khi W20 sẵn sàng. |
 | W23/W24/W25 load | Driver/bot/oracle nhỏ S1 | Ngày 10 chạy profile thi một phòng trước, không chờ chart/admin hoàn tất. Mixed cần practice, lỗi reconnect cần W17/W18; nghiệm thu toàn W25 vẫn cần đủ kịch bản. |
 | W22 faults / W26 bàn giao | Cap/policy/lock/receipt và evidence từng module | Test theo module khi sẵn sàng, không chờ hết UI. A/B tự sửa phần mình; khung runbook cập nhật dần, không dồn tất cả ngày 13. |
 
 Không chuyển sang Postgres/epoll hoặc tăng cap vì lượt 50 đầu trượt. Trước hết
 đọc metrics queue/commit/hash/TX và dữ liệu oracle để xác định nguyên nhân. Nếu
 S1 carry-over thì ghi rõ phần nào đang chặn ca tải nào và dự báo lại ngay ngày 8.
+
+### 3.5. Thứ tự nhận việc và bàn giao Sprint 2
+
+Đối chiếu main `6b2a2e0` ngày 17/12/2026: giữ 21 ticket, phân công, dependency và
+phạm vi đã chốt; FR, wire, V03 và ngưỡng LT không đổi. Mỗi người giữ một task
+chính, có thể chuẩn bị phần độc lập trước khi nhận đủ đầu vào. Nghiệm thu sau
+khi ghép với đầu ra thật. Cập nhật này chưa đẩy S2 lên Jira hoặc đổi trạng thái ticket.
+
+| Ưu tiên | Minh Quân | Hoàng Quân | Điều kiện bàn giao |
+| --- | --- | --- | --- |
+| 1. Recovery và quản trị | T27 → T62 | Hoàn thiện topic API SCRUM-23/T15 → T29 | T27 kiểm client C/server thật; T62 kiểm main/Electron. T29 có form quản lý cả chủ đề và câu hỏi qua API thật. |
+| 2. Chuẩn bị tải | T32 | T33 | Minh Quân làm lịch gửi, metrics và report; Hoàng Quân làm behavior, seed và verifier trên cùng harness hiện có. |
+| 3. Chức năng và lỗi | T35 | T28 → T30 → T31; T34 → T63 khi đầu vào sẵn | Luyện tập/lịch sử có thể làm phần độc lập trước recovery, ghép kiểm sau. T31 gồm backend và cầu nối; T34/T35 dùng lại tests/hooks, T63 bàn giao quy trình/script backup nguội. |
+| 4. Tải thi chuẩn | T36 + T64 | T37 | Đo và đối soát cùng run ID. T36 kiểm login xen steady; T64 chạy burst save xen cùng run, burst submit/deadline ở ca riêng. |
+| 5. Tải hỗn hợp/recovery | T38 và T65 | T39 | T38 chạy 30 người phòng A, 10 người phòng B, 10 người luyện tập; chủ phòng nằm trong nhóm thi tương ứng. T65 kiểm reconnect, đề M và expiry; T39 đối soát các nhóm theo profile. |
+| 6. Bàn giao | T40 | T41 | Người còn lại dựng lại được theo runbook, chạy seed/demo và đối soát báo cáo; hoàn tất bằng chứng LAN còn thiếu. |
+| 7. Review chung | T42 | T43 | Cùng demo/review/retro một buổi, đánh giá chức năng, recovery, tải và dữ liệu theo bằng chứng. |
+
+Khi bàn giao, cần lưu ý:
+
+- T15 còn thiếu handler `admin.topic.list/create/update` tại snapshot review.
+  Hoàng Quân hoàn thiện trong phần S1 đã nhận. T29 kế thừa màn duyệt ngân hàng
+  PR #37 sau khi ghép main hiện hành, giữ các luồng auth/phòng/bài/kết quả đã merge.
+- T32/T33 dùng chung run ID, seed/profile, bot/group, lịch thao tác và ACK/revision.
+  Mở rộng driver/verifier tools/load hiện có, bỏ giới hạn năm bot/timeout probe
+  ngắn, giữ heartbeat/read và lịch save theo 04. T33 kiểm công cụ bằng fixture
+  và ca tích hợp nhỏ; các lượt đo đầy đủ thuộc T36/T38/T64/T65. Behavior luyện
+  tập chuẩn bị theo contract, kiểm thực khi ghép T30 ở T38/T39. Tái sử dụng test/hooks
+  để kiểm lỗi và công cụ SQLite để backup nguội, giữ một harness và stack hiện tại.
+- LT-01 hai UI LAN và ca 50 bot dùng account/run rõ ràng. Đăng nhập UI trùng user
+  sẽ revoke bot; đăng nhập để đo auth xen tải không được tạo thêm activity ngoài 50.
+  LT-10 gồm login xen steady (T36/T37) và reconnect xen tải (T65/T39). Khi còn hạn,
+  đo save của nhóm không bị gián đoạn; sau deadline, T65 kiểm dữ liệu/trạng thái
+  chốt và từ chối save mới đến muộn. Chốt nhóm và số slot kỳ vọng trước khi chạy.
+- Ngưỡng latency/RAM/số mẫu theo 04 là mục tiêu kiểm chứng của nhóm. Giữ
+  9000/8820/5400-1800-1800 theo đúng profile; báo kết quả thực tế và nguyên nhân
+  nếu chưa đạt, không tự hạ ngưỡng hoặc bỏ ca sau đo. T37/T39 ghép oracle với số đo
+  cùng run ID để kết luận; các ngưỡng này không phải số thầy ấn định hoặc kết quả đã đạt.
+
+Chi tiết nghiệp vụ, giao thức và kiểm tải theo 01–05 và [ticket S2](sprint-2-tickets.md).
 
 ## 4. Điều hành hằng ngày để giữ tiến độ
 
