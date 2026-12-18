@@ -17,25 +17,37 @@ DRAIN_SECONDS = 5
 BARRIER_SECONDS = .1
 
 
-def make_plan(profile, seed, dataset='S'):
+def make_plan(profile, seed, dataset='S', *, bots=None, auth_load=False):
     """Sinh phase đúng một lần; nhóm khỏe và denominator cố định trước khi gửi."""
     if profile not in PROFILES or dataset not in ('S', 'M'):
         raise ValueError('invalid profile/dataset')
-    bots = []
+    groups = PROFILES[profile]
+    if bots is not None:
+        if profile != 'steady50' or type(bots) is not int or bots not in (5, 20, 50):
+            raise ValueError('ramp requires steady50 and 5/20/50 bots')
+        groups = {'exam': bots}
+    if auth_load and profile != 'steady50':
+        raise ValueError('auth load requires steady50')
+    peers = []
     generator = random.Random(seed)
-    for group, count in PROFILES[profile].items():
+    for group, count in groups.items():
         for _ in range(count):
-            bots.append({'bot_id': len(bots) + 1, 'group': group,
-                         'phase_seconds': generator.random() * SLOT_SECONDS})
+            peers.append({'bot_id': len(peers) + 1, 'group': group,
+                          'phase_seconds': generator.random() * SLOT_SECONDS})
     saves = 180
     if profile == 'login-burst':
         saves = 0
-    return {'profile': profile, 'seed': seed, 'dataset': dataset,
+    plan = {'profile': profile, 'seed': seed, 'dataset': dataset,
             'steady_seconds': STEADY_SECONDS, 'slot_seconds': SLOT_SECONDS,
             'drain_seconds': DRAIN_SECONDS, 'saves_per_bot': saves,
-            'expected_saves': len(bots) * saves,
-            'groups': {name: count * saves for name, count in PROFILES[profile].items()},
-            'bots': bots}
+            'expected_saves': len(peers) * saves,
+            'groups': {name: count * saves for name, count in groups.items()},
+            'ramp_up': profile == 'steady50' and len(peers) != 50,
+            'bots': peers}
+    if auth_load:
+        plan['auth_load'] = {'account_count': 10, 'timeout_seconds': 60,
+                             'offsets': list(range(30, STEADY_SECONDS, 10))}
+    return plan
 
 
 def percentile(values):
@@ -64,11 +76,13 @@ class Schedule:
         if (not math.isfinite(self.duration) or not math.isfinite(self.interval)
                 or self.duration <= 0 or self.interval <= 0):
             raise ValueError('invalid schedule')
-        self.preview = self.duration != STEADY_SECONDS or self.interval != SLOT_SECONDS
+        self.preview = (self.duration != STEADY_SECONDS or self.interval != SLOT_SECONDS
+                        or plan.get('ramp_up', False))
         self.barrier = asyncio.Barrier(len(plan['bots']))
         self.ready_count = 0
         self.deadlines = []
         self.t0 = None
+        self.started = asyncio.Event()
         self.records = []
         self.bursts = []
 
@@ -117,6 +131,7 @@ class Schedule:
                 await self.barrier.abort()
                 raise ValueError('remaining time expired during setup barrier')
         await self.barrier.wait()
+        self.started.set()
 
     async def run_bot(self, bot, save, read, *, remaining_ms):
         """Gọi callback save/read của T33; heartbeat dùng request API chung.

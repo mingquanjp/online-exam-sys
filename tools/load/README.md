@@ -315,3 +315,106 @@ npm run build:native
 python3.11 -m unittest discover -s tools/load -p 'test_*.py' -v
 node --test apps/business/tests/load-metrics.test.mjs apps/business/tests/log.test.mjs
 ```
+
+## Chuẩn bị ca steady/login Linux–LAN — SCRUM-62
+
+Phần này dùng lại driver/scheduler, sampler và report SCRUM-58. Không thay
+seed hay verifier của SCRUM-59. Nhánh SCRUM-62 dựa trên PR #55; ghép provider
+trước khi nghiệm thu. Ca ngắn qua server thật chỉ kiểm công cụ, chưa là LT đạt.
+
+### Trình tự và tài khoản
+
+1. Dùng server Linux test và máy tạo tải riêng trên LAN; ghi CPU/RAM/OS,
+   commit của hai máy, Node/SQLite, cấu hình, seed và NIC/block device thật.
+   Build C/Node cùng revision; bật `EXAM_LOAD_RUN_ID` trên server test.
+2. Chạy LT-01 bằng **hai Electron**, tài khoản riêng: create/join/start,
+   lấy đề, lưu, nộp và xem kết quả. Hai máy đăng nhập thành công chưa đủ LT-01.
+   Kết thúc phòng/giải phóng activity trước lượt bot; không mở UI bằng user bot.
+3. Seed DB test mới theo hướng dẫn seed, không reset DB đang chạy. Seed S
+   hiện có 50 USER; LT-10 cần **thêm 10 USER thử riêng** được đăng ký trước
+   cửa sổ đo qua API hiện có, cùng mật khẩu USER test để dùng prompt của driver.
+   Không dùng ADMIN làm nhóm auth, không chia 50 USER thành 40 thi + 10 auth.
+   SCRUM-59 bàn giao seed/behavior/verifier đủ cho ca chính thức.
+4. Chạy tăng tải 5 → 20 → 50, mỗi lượt kết thúc sạch trước lượt sau. Chờ ít
+   nhất 60 giây từ lần auth cuối trước lượt kế tiếp để rate limit không lẫn ca.
+   Không tăng timeout/cap ngoài đặc tả, giảm scrypt hoặc thay thời lượng bài
+   để làm số đo đạt.
+
+`--bots 5`, `--bots 20`, `--bots 50` dùng với `--profile steady50`.
+File `--accounts` phải đúng số USER đã chọn; mỗi USER một TCP. Các lượt 5/20
+giữ lịch 900 s, lần lượt 900/3600 saves; report `preview: true`, chưa áp gate
+nghiệm thu 50 người. Không truyền `--bots` vẫn giữ 50 người/9000 saves.
+Timeout login là 60 s cả lúc setup, rồi trả về timeout lệnh thường (mặc định 5 s).
+Setup/login/lấy đề nằm ngoài steady; barrier yêu cầu bài còn ít nhất 905 s
+tại T0, không đủ thì run lỗi, không gia hạn deadline.
+
+### Lệnh chạy và dữ liệu cần giữ
+
+Tạo file account JSON chỉ chứa username test; chuẩn bị manifest theo mẫu ở trên.
+Các biến dưới là địa chỉ/đường dẫn công khai do người chạy điền; mật khẩu vẫn
+nhập prompt, không đưa vào argv, report hoặc Git.
+
+```sh
+# Xem trước workload; không kết nối server hoặc đọc danh sách tài khoản.
+python3.11 tools/load/driver.py --profile steady50 --bots 50 --seed 42 \
+  --auth-accounts /absolute/test/auth-only-10.json --plan-only \
+  --output test-results/load-plan.json
+
+# LT-02: lượt steady độc lập. Đổi 50 thành 5/20 và file accounts khi tăng tải.
+python3.11 tools/load/driver.py --host "$SERVER_IP" --port 5550 \
+  --profile steady50 --bots 50 --dataset S --seed 42 --run-id "$RUN_ID" \
+  --accounts "$EXAM_ACCOUNTS" --manifest "$MANIFEST" \
+  --output "test-results/$RUN_ID/driver.json"
+
+# LT-09: lượt 50 login riêng, không tạo phòng; dùng run ID mới.
+python3.11 tools/load/driver.py --host "$SERVER_IP" --port 5550 \
+  --profile login-burst --seed 42 --run-id "$RUN_ID" \
+  --accounts "$EXAM_ACCOUNTS" --manifest "$MANIFEST" \
+  --output "test-results/$RUN_ID/driver.json"
+
+# LT-10: một lượt steady khác, thêm login xen tải từ 10 USER riêng.
+python3.11 tools/load/driver.py --host "$SERVER_IP" --port 5550 \
+  --profile steady50 --bots 50 --dataset S --seed 42 --run-id "$RUN_ID" \
+  --accounts "$EXAM_ACCOUNTS" --auth-accounts "$AUTH_ACCOUNTS" \
+  --manifest "$MANIFEST" --output "test-results/$RUN_ID/driver.json"
+```
+
+LT-10 có **87 login**: giây 30, 40, …, 890 tính từ T0. Luân phiên 10 USER;
+cùng username cách 100 s, phù hợp rate 5/phút/username, IP 5/s burst 50.
+Mỗi lượt mở TCP/hello rồi login với timeout 60 s; đọc `state.get` để xác nhận
+USER không có activity, sau đó đóng TCP. Tên tài khoản được đối chiếu không
+phân biệt hoa/thường trước kết nối để tránh đổi binding của bot thi.
+Login chậm không dời lịch save hay lịch auth tiếp theo; slot trễ bị ghi MISSED,
+không gửi bù. Login có thể hoàn tất sau cửa sổ steady nếu đã gửi trước hạn;
+driver chờ deadline hữu hạn của request, không kéo dài lịch 900 s.
+
+Report `auth_load` giữ số dự kiến/thực gửi/ACK/lỗi, percentile và lag; `auth_slots`
+giữ kết quả từng lượt và kiểm activity. Lỗi login, UNKNOWN, activity không rỗng
+hoặc thiếu lượt đều làm run FAIL. Trace auth/hello/state có nhãn riêng;
+`steady` chỉ đếm `answer.save` của nhóm thi. Không lấy login burst LT-09 thay LT-10.
+
+Chạy sampler **tại server Linux** theo lệnh ở phần trên từ trước warmup đến sau
+drain, rồi dùng `report.py` ghép trace/resources cùng run ID. Giữ nguyên raw
+report; ghi peak RSS C+Node (mục tiêu S ≤256 MiB), CPU từng process, queue peak,
+DB/disk/NIC và tình trạng thiếu/drop trace. Không coi lưu lượng NIC là payload
+ứng dụng. Đối chiếu số liệu trước warmup/sau drain qua các lượt, không kết luận
+leak chỉ vì allocator giữ cache.
+
+### Điều kiện hoàn tất còn chờ tích hợp
+
+- Chạy các LT chính **3 lượt** theo 04 §8; mỗi lượt mới dùng run ID riêng,
+   DB test được chuẩn bị có kiểm soát và cấu hình/seed được ghi lại. Dừng sạch,
+   khởi động lại server test với `EXAM_LOAD_RUN_ID` tương ứng lượt mới; đổi
+   riêng `--run-id` ở driver không đổi nhãn trace của server đang chạy.
+- LT-02/LT-10: đủ 9000 logical saves/900 s trong bài 1200 s, read mỗi 5 s,
+  ping mỗi 10 s; p95≤250 ms, p99≤1 s, không mất/lẫn ACK, missed slot hay lỗi
+  BUSY/timeout bất ngờ. LT-09: 50 login hoàn tất ≤60 s, báo p50/p95/max và auth queue.
+- Ghép behavior/seed/oracle SCRUM-59; SCRUM-63 đối soát ACK/revision/receipt,
+  điểm, quyền và activity theo cùng run ID trên DB đã dừng sạch. Driver PASS
+  không tự đổi `acceptance` thành PASS; thiếu oracle/LAN/tài nguyên ghi đúng giới hạn.
+- Burst save phối hợp SCRUM-72: cùng run ID, ít nhất 20 đợt, mẫu burst tách khỏi
+  9000 steady. Phát đề, burst submit và deadline thuộc SCRUM-72; reconnect xen
+  tải thuộc SCRUM-73. Không kéo các ca đó vào một phép đo login.
+
+Chỉ lưu báo cáo nghiệm thu dài đã lọc credential tại `docs/verification/<run-id>/`
+khi thực sự có lượt chạy; chưa tạo file kết quả rỗng hoặc ghi PASS trước.

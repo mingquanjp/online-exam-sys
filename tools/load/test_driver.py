@@ -12,9 +12,12 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
-from driver import Bot, run, summarize
+from driver import Bot, auth_during_steady, login_probe, run, summarize
+from schedule import Schedule, make_plan
+from report import apply_schedule_report
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,6 +44,8 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
             while True:
                 size = struct.unpack('!I', await reader.readexactly(4))[0]
                 request = json.loads(await reader.readexactly(size))
+                if self.mode == 'hello-slow' and request['type'] == 'sys.hello':
+                    await asyncio.sleep(.08)
                 if self.mode == 'timeout':
                     await reader.read()
                     return
@@ -56,6 +61,21 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
                     reply['request_id'] = '0' * 32
                 if self.mode == 'auth-error' and request['type'] == 'auth.login':
                     reply.update(ok=False, error={'code': 'INVALID_CREDENTIALS'})
+                if request['type'] == 'auth.login' and request['body']['username'].startswith('auth'):
+                    if self.mode == 'auth-load-error':
+                        reply.update(ok=False, error={'code': 'RATE_LIMITED'})
+                    elif self.mode == 'auth-load-eof':
+                        return
+                if request['type'] == 'state.get':
+                    reply['body'] = {'activity': {'kind': 'NONE', 'room_id': None, 'attempt_id': None},
+                                     'user': {'user_id': '1', 'role': 'USER'}}
+                    if self.mode == 'auth-active':
+                        reply['body']['activity'] = {'kind': 'ROOM', 'room_id': '1'}
+                if (self.mode == 'auth-slow' and request['type'] == 'auth.login'
+                        and request['body']['username'].startswith('auth')):
+                    await asyncio.sleep(.16)
+                if self.mode == 'setup-slow' and request['type'] == 'auth.login':
+                    await asyncio.sleep(.16)
                 if self.mode in ('expected-error', 'expected-unknown') and request['type'] == 'answer.save':
                     reply.update(ok=False, effect='NONE', body=None, error={'code': 'BUSY'})
                     if self.mode == 'expected-unknown':
@@ -99,6 +119,108 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
         report = await run('127.0.0.1', self.port, ['user1'], 'fixture', timeout=.1)
         self.assertEqual(report['status'], 'FAIL')
         self.assertEqual(report['summary']['network_attempts'], 0)
+
+    async def test_auth_load_is_independent_and_does_not_hide_active_accounts(self):
+        """Auth chậm không đổi lịch save; activity sai vẫn làm cả run FAIL."""
+        for mode in ['auth-slow', 'auth-active', 'auth-load-error', 'auth-load-eof']:
+            self.mode = mode
+            plan = make_plan('steady50', 42, bots=5, auth_load=True)
+            plan['bots'] = plan['bots'][:1]
+            plan['auth_load']['offsets'] = [.01, .06, .11]
+            schedule = Schedule(plan, duration=.24, interval=.04)
+
+            async def behavior(bot, context):
+                """Chỉ kiểm điều phối trên NET fixture, không giả lập oracle bài thi."""
+                async def save(index):
+                    await bot.request('answer.save', {}, operation_id=secrets.token_hex(16))
+                async def read():
+                    await bot.request('state.get', {})
+                await schedule.run_bot(bot, save, read, remaining_ms=10000)
+
+            report = await run('127.0.0.1', self.port, ['exam_user'], 'private-fixture',
+                               timeout=.1, schedule=schedule, behavior=behavior,
+                               auth_accounts=[f'auth_{index}' for index in range(10)])
+            self.assertEqual(report['steady']['logical_operations'], 6)
+            self.assertEqual(report['steady']['outcomes'], {'ACK': 6})
+            self.assertEqual(report['auth_load']['logical_operations'], 3)
+            self.assertNotIn('private-fixture', json.dumps(report))
+            if mode != 'auth-slow':
+                self.assertEqual(report['auth_load']['status'], 'FAIL')
+                self.assertEqual(report['status'], 'FAIL')
+                if mode == 'auth-load-eof':
+                    self.assertEqual(report['auth_load']['outcomes'], {'UNKNOWN': 3})
+                elif mode == 'auth-load-error':
+                    self.assertEqual(report['auth_load']['errors'], {'RATE_LIMITED': 3})
+                else:
+                    self.assertEqual(report['auth_load']['outcomes'], {'ACK': 3})
+            else:
+                self.assertEqual(report['status'], 'PASS', report['schedule'])
+                self.assertEqual(report['auth_load']['status'], 'PASS')
+                logins = [row for row in report['trace'] if row.get('phase') == 'auth-load']
+                self.assertLess(logins[1]['start_mono'], logins[0]['end_mono'])
+                self.assertEqual(report['acceptance']['AC-16'], 'NOT_RUN')
+                report['auth_slots'].pop()
+                self.assertEqual(apply_schedule_report(report, schedule)['auth_load']['status'], 'FAIL')
+                self.assertEqual(report['auth_load']['expected'], 3)
+
+    async def test_setup_hash_wait_uses_auth_timeout_not_command_timeout(self):
+        """Login chậm hơn budget lệnh thường vẫn được đợi; sau auth trở lại bình thường."""
+        self.mode = 'setup-slow'
+        async def behavior(bot, context):
+            self.assertEqual(bot.timeout, .1)
+            await login_probe(bot, context)
+        report = await run('127.0.0.1', self.port, ['exam_user'], 'fixture', timeout=.1, behavior=behavior)
+        self.assertEqual(report['status'], 'PASS')
+
+    async def test_auth_accounts_overlap_rejected_before_connect(self):
+        """Username normalize giống server, tránh login đổi binding của bot thi."""
+        plan = make_plan('steady50', 1, bots=5, auth_load=True)
+        schedule = Schedule(plan)
+        accounts = [f'exam_{index}' for index in range(5)]
+        with self.assertRaises(ValueError):
+            await run('127.0.0.1', self.port, accounts, 'fixture', schedule=schedule,
+                      auth_accounts=['EXAM_0', *[f'auth_{index}' for index in range(9)]])
+        self.assertEqual(self.peak, 0)
+
+    async def test_auth_worker_cancelled_when_setup_never_reaches_t0(self):
+        """Lỗi trước barrier phải trả report, không chờ task auth vô hạn."""
+        plan = make_plan('steady50', 1, bots=5, auth_load=True)
+        plan['bots'] = plan['bots'][:1]
+        schedule = Schedule(plan, duration=.1, interval=.05)
+        async def fail(bot, context):
+            raise RuntimeError('fixture before T0')
+        report = await asyncio.wait_for(run(
+            '127.0.0.1', self.port, ['exam_user'], 'fixture', schedule=schedule,
+            behavior=fail, auth_accounts=[f'auth_{index}' for index in range(10)]), 2)
+        self.assertEqual(report['status'], 'FAIL')
+        self.assertEqual(report['auth_load']['recorded_slots'], 0)
+        self.assertIsNone(schedule.t0)
+
+    async def test_auth_load_without_scheduler_handoff_returns_failure(self):
+        """Consumer quên gọi lịch không được làm worker auth chờ Event mãi."""
+        plan = make_plan('steady50', 1, bots=5, auth_load=True)
+        plan['bots'] = plan['bots'][:1]
+        schedule = Schedule(plan, duration=.1, interval=.05)
+        report = await asyncio.wait_for(run(
+            '127.0.0.1', self.port, ['exam_user'], 'fixture', schedule=schedule,
+            auth_accounts=[f'auth_{index}' for index in range(10)]), 2)
+        self.assertEqual(report['status'], 'FAIL')
+        self.assertEqual(report['auth_load']['recorded_slots'], 0)
+
+    async def test_hello_cannot_shift_auth_send_past_steady_end(self):
+        """Hello trễ phải ghi missed, không tính login ngoài cửa sổ là xen tải."""
+        self.mode = 'hello-slow'
+        plan = make_plan('steady50', 1, bots=5, auth_load=True)
+        plan['auth_load']['offsets'] = [0]
+        schedule = Schedule(plan, duration=.04, interval=.02)
+        schedule.t0 = time.monotonic()
+        schedule.started.set()
+        slots, trace = [], []
+        await auth_during_steady('127.0.0.1', self.port, [f'auth_{i}' for i in range(10)],
+                                 'fixture', 1, trace, schedule, slots)
+        self.assertEqual(slots[0]['status'], 'MISSED')
+        self.assertIn(slots[0]['code'], ('STEADY_ENDED', 'SCHEDULER_LATE'))
+        self.assertFalse(any(row['type'] == 'auth.login' for row in trace))
 
 
     async def test_caught_request_failure_still_fails_run(self):
