@@ -141,6 +141,42 @@ counter này để chẩn đoán; không ACK giả, không đổi kết quả ng
 Kiểm thử: `npm run check:native` gồm `logging.bounded` và stderr flood trong
 `transport.reactor`. Các test chỉ dùng thư mục tạm, file/pipe và TCP loopback.
 
+## Kiểm lỗi bridge trên Linux — SCRUM-61
+
+Tái sử dụng các suite hiện có; chỉ chạy trên port, process và DB tạm:
+
+```sh
+npm run configure:native
+npm run build:native
+npm run check:native
+npm run test:launcher
+npm run test:business
+node --test apps/business/tests/bp-input.test.mjs apps/business/tests/bp-output.test.mjs apps/business/tests/dispatcher.test.mjs apps/business/tests/auth-service.test.mjs
+```
+
+- `transport.reactor`: cap byte/frame, slow reader, timeout **15 giây thật** và
+  ping của peer khỏe; clock điều khiển vẫn dùng cho kiểm biên chính xác.
+- `transport.bp-routing`: pool 112 response reservation, close không trả vé
+  sớm, response cũ không sang target mới, trả vé một lần, terminal ACK sau revoke.
+- Launcher: pipe đầy vẫn ping được; mở lại đầu đọc bằng SIGUSR1 chỉ trong fixture,
+  giữ correlation; BP malformed/EOF/length vượt cap sau ready dừng cả instance.
+  Client C thật nhận `UNKNOWN` khi request đã gửi nhưng BP hỏng trước phản hồi.
+- Lifecycle: parent crash khi child còn DB, launcher thứ hai bị khóa; sau cleanup
+  giữ nguyên inode lockfile. Ca này in PID/PPID/RSS/CPU time của đúng C và Node
+  trước crash. Đây là một snapshot, không phải RSS peak hoặc benchmark CPU.
+  Các ca shutdown/kill kiểm child đã được launcher wait/reap và khóa được thả.
+- Business: BP input/output và dispatcher kiểm control cap, partial/EOF,
+  transaction kết thúc trước drain, timer/control vẫn chạy khi stdout đang chờ.
+  Auth test điều khiển callback hash để kiểm kết quả muộn; auth qua TCP dùng
+  entry Node/scrypt/SQLite thật trong `test:business`.
+
+Các response cố định, padding, stream chặn callback và tín hiệu mở cổng đọc là
+fixture kiểm ranh giới; không thay nghiệm thu nghiệp vụ hoặc tải 49/50 người.
+Không hứa timer tiếp tục khi Node chết: instance dừng theo 03 §18.4.
+Đối soát lỗi commit/crash/receipt tổng quát thuộc T34; recovery Electron và
+instance fence cần kiểm lại với T27/T62 đã merge trước khi kết luận toàn T35.
+Chạy lại trên Linux và macOS; không lấy kết quả Docker loopback làm kết quả LAN.
+
 ## Bàn giao routing và credit (SCRUM-40)
 
 - Launcher nhận `ready` trước khi tạo reactor. Sau mỗi `reactor_step`,
