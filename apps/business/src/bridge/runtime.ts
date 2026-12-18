@@ -1,3 +1,5 @@
+import { enableLoadMetrics, disableLoadMetrics, loadMetric, loadPeak } from './load-metrics.js';
+import { PasswordQueue } from '../auth/password-queue.js';
 import { randomBytes } from 'node:crypto';
 import { closeSync, fstatSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
@@ -41,6 +43,7 @@ export function serveBusiness(configPath: string): void {
   let requestedShutdown = false;
   let finished = false;
   let lockInherited = false;
+  let metricTimer: NodeJS.Timeout | undefined;
 
   /** @brief Dọn tài nguyên một lần; không tạo stopped khi lỗi startup/BP/EOF. */
   function fail(): void {
@@ -48,6 +51,10 @@ export function serveBusiness(configPath: string): void {
       return;
     }
     finished = true;
+    clearInterval(metricTimer);
+    if (db !== undefined) {
+      disableLoadMetrics(db);
+    }
     clearTimeout(startupTimer);
     clearTimeout(drainTimer);
     input?.stop();
@@ -86,6 +93,8 @@ export function serveBusiness(configPath: string): void {
         return;
       }
       if (db?.isOpen) {
+        clearInterval(metricTimer);
+        disableLoadMetrics(db);
         db.close();
         if (requestedShutdown) {
           output!.enqueue(encodeBpOutput({ bridge_v: 1, kind: 'stopped' }));
@@ -134,13 +143,28 @@ export function serveBusiness(configPath: string): void {
     const startupDeadline = startedAt + config.business_startup_timeout_ms;
     startupTimer = setTimeout(fail, Math.max(1, startupDeadline - performance.now()));
     log = new LogQueue(process.stderr);
-    output = new BpOutputQueue(process.stdout, fail);
+    output = new BpOutputQueue(process.stdout, fail, (bytes) => {
+      if (db !== undefined) {
+        loadPeak(db, 'node_output_bytes', bytes);
+      }
+    });
     input = new BpInput(process.stdin, (message, bytes) => {
       if (dispatcher === undefined) {
         if (message.kind !== 'init' || message.server_config_path !== configPath) {
           throw new Error('Expected matching init');
         }
         db = openDatabase(config.database_path);
+        const peak = enableLoadMetrics(db, log!, process.env.EXAM_LOAD_RUN_ID);
+        if (/^[0-9a-f]{32}$/.test(process.env.EXAM_LOAD_RUN_ID ?? '')) {
+          let expected = performance.now() + 1000;
+          metricTimer = setInterval(() => {
+            const now = performance.now();
+            loadMetric(db!, 'event_loop_lag_us', Math.floor(Math.max(0, now - expected) * 1000));
+            loadMetric(db!, 'log_dropped', log!.stats.dropped_log);
+            expected = now + 1000;
+          }, 1000);
+          metricTimer.unref();
+        }
         const results = new PublishedResults(db);
         const operations = new OperationsRepository(db);
         let sampledAt = -Infinity;
@@ -183,6 +207,10 @@ export function serveBusiness(configPath: string): void {
         const submissions = new AttemptSubmit(db, new AttemptFinalizer(db), dispatcher.timers,
           (userId, type, resourceId) => rooms!.canReadReceipt(userId, type, resourceId));
         auth = new AuthService(dispatcher, {
+          passwords: new PasswordQueue({}, (waiting, running) => {
+            peak('auth_waiting', waiting);
+            peak('auth_running', running);
+          }),
           admitRegistration: () => allowsNewWrite('auth.register'),
           presenceChanged: (userId) => rooms!.presenceChanged(userId),
           handleBusiness: (request, user) => {

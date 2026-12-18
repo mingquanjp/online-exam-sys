@@ -1,3 +1,4 @@
+import { loadMetric, loadPeak, withLoadRequest } from './load-metrics.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { DeadlineTimers } from '../domain/deadline-timers.js';
 import { READ_TYPES, WRITE_TYPES, type RequestDto } from '../validation/envelope.js';
@@ -114,6 +115,7 @@ export class BusinessDispatcher {
     }
     held.frames++;
     held.bytes += bytes;
+    loadPeak(this.db, 'node_input_bytes', this.normal.bytes + this.control.bytes);
     this.queue.push({ message, bytes });
     if (message.kind === 'shutdown') {
       this.accepting = false;
@@ -169,6 +171,8 @@ export class BusinessDispatcher {
     if (this.output.enqueue(frame) !== 'accepted') {
       throw new Error('Reserved response output unavailable');
     }
+    withLoadRequest(this.db, { connection_id: context.connection_id, generation: context.generation,
+      request_id: request.request_id }, () => loadMetric(this.db, 'node_response'));
     this.pending.delete(this.key(pending));
     this.normal.frames--;
     this.normal.bytes -= held.bytes;
@@ -296,7 +300,10 @@ export class BusinessDispatcher {
           if (work.pending.context.closed || this.stopping) {
             this.complete(work.pending, requestError('INTERNAL_ERROR'));
           } else {
-            const result: unknown = work.complete();
+            const result: unknown = withLoadRequest(this.db, {
+              connection_id: work.pending.context.connection_id, generation: work.pending.context.generation,
+              request_id: work.pending.request.request_id,
+            }, work.complete);
             if (result !== undefined) {
               throw new Error('Completion must be synchronous');
             }
@@ -371,7 +378,12 @@ export class BusinessDispatcher {
     this.pending.set(this.key(pending), pending);
     try {
       if (this.hooks.request !== undefined) {
-        const result: unknown = this.hooks.request(pending, this);
+        const result: unknown = withLoadRequest(this.db, {
+          connection_id: context.connection_id, generation: context.generation, request_id: request.request_id,
+        }, () => {
+          loadMetric(this.db, 'node_dispatch');
+          return this.hooks.request!(pending, this);
+        });
         if (result !== undefined) {
           throw new Error('Handler must be synchronous');
         }

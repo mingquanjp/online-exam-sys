@@ -13,6 +13,12 @@
     {"name":"uppercase-request","valid":false,"severity":"INFO","event":"request_finished","metadata":{"request_id":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}},
     {"name":"queue-over-bound","valid":false,"severity":"INFO","event":"queue_pressure","metadata":{"queue_bytes":8388609}},
     {"name":"unknown-event","valid":false,"severity":"INFO","event":"FAKE_SECRET","metadata":{}},
-    {"name":"unknown-severity","valid":false,"severity":"FAKE_SECRET","event":"business_error","metadata":{}}
+    {"name":"unknown-severity","valid":false,"severity":"FAKE_SECRET","event":"business_error","metadata":{}},
+    {"name":"load-metric","valid":true,"severity":"INFO","event":"load_metric","metadata":{"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","stage":"commit_done","mono_us":12345678,"value":0}},
+    {"name":"metric-stage-unknown","valid":false,"severity":"INFO","event":"load_metric","metadata":{"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","stage":"raw-secret","mono_us":12345678,"value":0}},
+    {"name":"metric-run-invalid","valid":false,"severity":"INFO","event":"load_metric","metadata":{"run_id":"not-a-run","stage":"commit_done","mono_us":12345678,"value":0}},
+    {"name":"metric-negative","valid":false,"severity":"INFO","event":"load_metric","metadata":{"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","stage":"commit_done","mono_us":12345678,"value":-1}},
+    {"name":"metric-missing-value","valid":false,"severity":"INFO","event":"load_metric","metadata":{"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","stage":"commit_done","mono_us":12345678}},
+    {"name":"metric-on-normal-event","valid":false,"severity":"INFO","event":"process_started","metadata":{"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","stage":"commit_done","mono_us":12345678,"value":0}}
   ]
 }
