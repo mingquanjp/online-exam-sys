@@ -167,3 +167,9 @@ nghiệp vụ: C vẫn quyết định 5s/65s như trước. Watchdog dừng chi
 queued chạy muộn sau khi main đã trả NONE.
 
 Kiểm tra và giới hạn ở [evidence](../../../../docs/planning/scrum-41-desktop-bridge-evidence.md).
+
+SCRUM-53 đã bổ sung tự reconnect/resume trong client C; xem
+[hướng dẫn client](../../../../src/client/README.md#reconnectresume--scrum-53).
+Các giới hạn recovery của main nêu trên tiếp tục xử lý ở T62; CONNECTED chưa có
+nghĩa bài đã đồng bộ. Main cần đọc lại local.status để lấy instance/user, rồi
+đồng bộ state và pending trước khi mở thao tác thi.

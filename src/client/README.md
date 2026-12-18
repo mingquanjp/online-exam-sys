@@ -1,4 +1,4 @@
-# Client C — SCRUM-19
+# Client C — SCRUM-19 / SCRUM-53
 
 `exam-client --config <client.json>` nạp V03 và chạy một vòng `poll` cho stdin,
 stdout và TCP. stdout chỉ có framed IPC; diagnostic cố định, không payload bí mật,
@@ -52,7 +52,38 @@ INVALID_ARGUMENT rồi đóng; effect của request đầu vẫn giữ UNKNOWN n
 Logout chặn lệnh mới ngay, xác nhận server chỉ khi nhận `logged_out:true`; offline/
 timeout trả lỗi tương ứng rồi xóa token, đóng TCP và báo LOGOUT. `session.revoked`
 hoặc lỗi phiên terminal xóa token, yêu cầu login; server instance đổi sau hello
-cũng yêu cầu xác thực/sync lại. Chưa có tự reconnect/resume trong ticket này.
+cũng yêu cầu xác thực/sync lại.
+
+## Reconnect/resume — SCRUM-53
+
+Sau lỗi TCP hoặc timeout, client trả kết quả cuối cho các IPC đang bay, dọn RX/TX
+của stream cũ rồi tự nối lại đúng endpoint. Không tích lũy lệnh offline hoặc tự
+replay mutation đã trả UNKNOWN. Token được giữ trong RAM C để phục hồi phiên.
+
+`RECONNECTING` là lúc chờ timer; mỗi lần thử vẫn đi qua CONNECTING → HANDSHAKING.
+Khoảng chờ cơ sở 500/1000/2000/4000/8000/10000 ms, sau đó giữ 10000 ms, jitter
+±20% bằng libsodium. Một đợt tối đa 120000 ms, gồm cả connect/hello/resume; lỗi
+lặp không gia hạn. Vòng poll vẫn xử lý IPC. Hết budget về DISCONNECTED, người
+dùng có thể gọi local.connect lại; lệnh này không được tạo socket song song khi
+một đợt reconnect đang chạy.
+
+Hello cùng instance và còn token thì C gửi auth.resume nội bộ, đợi tối đa
+request_timeout_ms (mặc định 5000 ms), auth ở PENDING. Resume thành công nhận
+`{user,idle_ttl_ms}`, giữ nguyên token và phát local.auth_changed reason RESUME;
+không phát lại response của local.connect cũ. Mất ACK có thể dùng lại token trên
+TCP mới. RATE_LIMITED/BUSY tôn trọng retry_after_ms và budget còn lại.
+
+Instance đổi: xóa token, báo SERVER_CHANGED/REAUTH_REQUIRED, không gửi token cũ.
+SESSION_INVALID/EXPIRED/REPLACED hoặc session.revoked dừng resume, dọn token và
+yêu cầu login. Logout intent, shutdown, EOF stdin sạch cũng dừng tự nối. Lỗi
+mạng chỉ dọn stream; không xác nhận server đã revoke, rollback hay nộp bài.
+Mỗi lần mở socket tăng generation; readiness cũ chỉ dùng khi cả fd/generation
+còn khớp. Generation/binding epoch phía server tiếp tục dùng code auth/BP đã có.
+
+Consumer đọc local.status để lấy snapshot user/instance mới nhất, rồi state.get
+và room.get/attempt.get để đồng bộ. local.connection_changed chỉ chứa transport
+và reason; CONNECTED chỉ xác nhận transport, chưa xác nhận resume hoặc sync bài.
+Electron quản lý pending/reload/logout đầy đủ ở T62, đồng bộ bài ở T28.
 
 ## Kiểm tra và bàn giao
 
@@ -74,6 +105,22 @@ Regression cap IPC làm đầy pipe kernel để main chưa đọc kịp: bốn 
 vượt 256 KiB làm bridge dừng lỗi. Test `slow_main` giữ kiểm giới hạn số frame.
 
 Electron spawn/preload/pending registry đã nối ở
-[SCRUM-41/T50](../../apps/desktop/src/main/README.md); reconnect/backoff/resume thuộc
-T27, recovery/logout fault đầy đủ T62. Chưa nghiệm thu toàn AC-24/25, LAN hai máy hoặc tải 50 thí sinh.
+[SCRUM-41/T50](../../apps/desktop/src/main/README.md); reconnect/backoff/resume C
+thuộc SCRUM-53/T27, recovery/logout fault đầy đủ T62. Chưa nghiệm thu toàn
+AC-24/25, LAN hai máy hoặc tải 50 thí sinh.
+
+Regression `transport.client` dùng pipe/TCP thật và clock fixture để kiểm backoff,
+budget, timeout/mất ACK resume, lỗi phiên, instance, logout và frame dở. Ca tích hợp
+sau dùng client/server C, Node và SQLite thật trên DB tạm; relay TCP chỉ ngắt luồng,
+không giả response nghiệp vụ:
+
+```sh
+npm run build:business
+python3 tests/business_test.py --binary build/dev/bin/exam-server -v BusinessTests.test_real_c_client_reconnect_preserves_exam_and_fences_sessions
+```
+
+Ca này đối chiếu activity/attempt/items/đáp án/deadline sau reconnect; kiểm login
+thay phiên, presence của binding mới, restart sau khi phòng đã kết thúc (giữ K07)
+và logout không tự nối lại. Kiểm binding/generation cũ và auth callback dùng thêm
+`npm run test:auth --workspace @exam/business`. Không thay nghiệm thu recovery UI/LAN.
 Bằng chứng và giới hạn ở [SCRUM-19](../../docs/planning/scrum-19-client-evidence.md).
