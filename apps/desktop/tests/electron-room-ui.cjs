@@ -437,11 +437,17 @@ app.whenReady().then(async () => {
   assert.deepEqual(secondSubmit.body, firstSubmit.body);
   assert.notEqual(secondSubmit.request_id, firstSubmit.request_id);
   step = 'SCRUM-54 mất ACK nộp và hiển thị kết quả đã chốt';
-  relay.disconnect();
+  // FINALIZED có thể cập nhật DOM trước khi ACK bị mất. Đợi màn offline trước khi cho nối lại.
+  relay.disconnect(true);
+  await waitFor(() => member.bridge.status.transport !== 'CONNECTED');
+  await checkpoint(member, 'Đang kết nối máy chủ…');
+  relay.resume();
+  await waitFor(() => member.bridge.status.transport === 'CONNECTED' && member.bridge.status.auth === 'AUTHENTICATED');
   await checkpoint(member, 'Đã nộp bài.');
   assert.equal(submissionsOnWire.length, 2);
   assert.equal(submissions(), 1);
   const submitted = await member.bridge.request('attempt.get', { attempt_id: b.body.my_attempt_id });
+  assert.equal(submitted.ok, true, submitted.error?.code);
   assert.equal(submitted.body.attempt.state, 'FINALIZED');
   assert.equal(submitted.body.attempt.finalize_reason, 'EARLY_SUBMIT');
   assert.equal(submitted.body.attempt.result_available, false, 'early submission must not reveal results');
