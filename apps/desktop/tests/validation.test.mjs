@@ -11,6 +11,19 @@ const contents = { mainFrame: frame };
 const event = { sender: contents, senderFrame: frame };
 const request = (type = 'local.status', body = {}) => ({ v: 1, kind: 'request', request_id: 'a'.repeat(32), type, operation_id: null, body });
 
+test('S-013 kiểm filter, cursor và chỉ đưa trường dùng để duyệt qua preload', () => {
+  const filters = { topic_id: null, difficulty: 'EASY', active: false, after_id: null };
+  assert.deepEqual(commandBody('admin.question.list', filters), { ...filters, limit: 20 });
+  assert.throws(() => commandBody('admin.question.list', { ...filters, role: 'ADMIN' }));
+  const row = { question_id: '9007199254740993', topic_id: '2', difficulty: 'EASY', prompt: 'Câu hỏi', active: true };
+  const response = { ...request('admin.question.list'), ok: true, effect: 'NONE', replayed: false, error: null,
+    body: { items: [{ ...row, options: { A: 'a', B: 'b', C: 'c', D: 'd' }, correct_option: 'A', version: 1 }],
+      has_more: true, next_after: row.question_id } };
+  assert.deepEqual(publicReply(response).body, { items: [row], has_more: true, next_after: row.question_id });
+  assert.throws(() => publicReply({ ...response, effect: 'APPLIED' }));
+  assert.throws(() => publicReply({ ...response, body: { ...response.body, next_after: null } }));
+});
+
 test('IPC bài thi kiểm cursor và chỉ nhận snapshot công khai', () => {
   const input = { attempt_id: '7', after_position: 0 };
   assert.deepEqual(commandBody('attempt.items', input), input);

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { ClientStatus, CurrentState } from '../../shared/desktop-api';
 import { AuthForm, authError } from './auth-form';
 import { Exam } from './exam';
+import { QuestionBank } from './question-bank';
 import { Rooms } from './rooms';
 import authArt from './assets/auth-art.svg';
 import './styles.css';
@@ -53,6 +54,7 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [confirm, setConfirm] = useState(false);
+  const [bankOpen, setBankOpen] = useState(false);
   const [examOpen, setExamOpen] = useState(false);
   const [unconfirmedAttempt, setUnconfirmedAttempt] = useState<string | null>(null);
   const connected = status.transport === 'CONNECTED';
@@ -144,9 +146,25 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
   } else if (snapshot?.activity.kind === 'PRACTICE') {
     activity = `Bạn đang có lượt luyện tập #${snapshot.activity.attempt_id}.`;
   }
-  return <main className="account-page">
+  const header =
     <header className="account-header"><a className="brand" href="#main">◈ <span>Online Exam</span></a>
-      <button className="secondary" onClick={() => setConfirm(true)}>Đăng xuất</button></header>
+      <div className="account-actions">
+        {status.user?.role === 'ADMIN' && !bankOpen && <button className="secondary" disabled={!connected}
+          onClick={() => setBankOpen(true)}>Ngân hàng câu hỏi</button>}
+        {status.user?.role === 'ADMIN' && bankOpen && <button className="secondary"
+          onClick={() => setBankOpen(false)}>Về hoạt động</button>}
+        <button className="secondary" onClick={() => setConfirm(true)}>Đăng xuất</button>
+      </div></header>;
+  if (status.user?.role === 'ADMIN' && bankOpen) {
+    return <main className="account-page">
+      {header}
+      {connected && <QuestionBank api={window.desktop} />}
+      {!connected && <p id="main" className="notice" role="status">{connectionText(status)}</p>}
+      {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
+    </main>;
+  }
+  return <main className="account-page">
+    {header}
     <section className="account-card account-summary" id="main" aria-labelledby="account-title">
       <span className="eyebrow">TÀI KHOẢN CỦA BẠN</span>
       <h1 id="account-title">Xin chào, {status.user?.display_name}</h1>

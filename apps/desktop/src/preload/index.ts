@@ -25,6 +25,7 @@ const desktopAPI: DesktopAPI = Object.freeze({
   getAttempt: (input: Parameters<DesktopAPI['getAttempt']>[0]) => ipcRenderer.invoke(CHANNELS.getAttempt, input),
   listAttemptItems: (input: Parameters<DesktopAPI['listAttemptItems']>[0]) => ipcRenderer.invoke(CHANNELS.listAttemptItems, input),
   listCatalog: (input: Parameters<DesktopAPI['listCatalog']>[0]) => ipcRenderer.invoke(CHANNELS.listCatalog, input),
+  listAdminQuestions: (input: Parameters<DesktopAPI['listAdminQuestions']>[0]) => ipcRenderer.invoke(CHANNELS.listAdminQuestions, input),
   listRooms: (input: Parameters<DesktopAPI['listRooms']>[0]) => ipcRenderer.invoke(CHANNELS.listRooms, input),
   getRoom: (input: Parameters<DesktopAPI['getRoom']>[0]) => ipcRenderer.invoke(CHANNELS.getRoom, input),
   getResult: (input: Parameters<DesktopAPI['getResult']>[0]) => ipcRenderer.invoke(CHANNELS.getResult, input),

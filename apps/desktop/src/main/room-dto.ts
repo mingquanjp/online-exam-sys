@@ -1,5 +1,6 @@
 import { boolean, enumeration, exactKeys, id, integer, invalid, nullableId, optionalInteger, text } from '../../../business/src/validation/schema.js';
 import { parseRoomConfig } from '../../../business/src/validation/room-config.js';
+import { catalogListBody } from '../../../business/src/validation/question-reads.js';
 import type { RoomSummary, User } from '../shared/desktop-api.js';
 
 export const ROOM_READS = ['catalog.list', 'room.list', 'room.get'] as const;
@@ -9,21 +10,16 @@ const MAX_TIME = Number.MAX_SAFE_INTEGER;
 
 /** @brief Kiểm các API phòng có tên cố định; dùng cùng schema cấu hình với server. */
 export function roomCommand(type: string, value: unknown): Record<string, unknown> {
-  if (type === 'catalog.list' || type === 'room.list') {
-    const keys = ['after_id'];
-    if (type === 'room.list') {
-      keys.push('state');
+  if (type === 'catalog.list') {
+    return catalogListBody(value);
+  }
+  if (type === 'room.list') {
+    const row = exactKeys(value, ['after_id', 'state'], ['limit']);
+    let state = null;
+    if (row.state !== null) {
+      state = enumeration(row.state, STATES, 'state');
     }
-    const row = exactKeys(value, keys, ['limit']);
-    const result: Record<string, unknown> = { after_id: nullableId(row.after_id, 'after_id'),
-      limit: optionalInteger(row, 'limit', 20, 1, 20) };
-    if (type === 'room.list') {
-      result.state = null;
-      if (row.state !== null) {
-        result.state = enumeration(row.state, STATES, 'state');
-      }
-    }
-    return result;
+    return { after_id: nullableId(row.after_id, 'after_id'), limit: optionalInteger(row, 'limit', 20, 1, 20), state };
   }
   if (type === 'room.create' || type === 'room.configure') {
     const fields = ['name', 'config'];
@@ -83,7 +79,7 @@ function publicRoom(value: unknown, user: (value: unknown) => User): RoomSummary
 }
 
 /** @brief Chỉ nhận trang có cursor tiến đúng chiều và trỏ hàng cuối thực sự được trả. */
-function pageRows(row: Record<string, unknown>, field: 'room_id' | 'topic_id') {
+export function pageRows(row: Record<string, unknown>, field: 'room_id' | 'topic_id' | 'question_id') {
   if (!Array.isArray(row.items) || row.items.length > 20) {
     invalid('items');
   }
@@ -94,7 +90,7 @@ function pageRows(row: Record<string, unknown>, field: 'room_id' | 'topic_id') {
     const current = BigInt(id(items[index][field], field));
     if (index > 0) {
       const previous = BigInt(id(items[index - 1][field], field));
-      if ((field === 'room_id' && current >= previous) || (field === 'topic_id' && current <= previous)) {
+      if ((field === 'room_id' && current >= previous) || (field !== 'room_id' && current <= previous)) {
         invalid('items');
       }
     }

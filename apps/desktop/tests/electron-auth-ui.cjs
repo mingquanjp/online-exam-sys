@@ -420,8 +420,43 @@ app.whenReady().then(async () => {
     await waitFor(() => has('Xin chào, Người dùng thứ hai'));
     await waitFor(() => has('Bạn chưa tham gia phòng thi'));
     assert.equal(await has('Thí sinh UI'), false);
+    if (!recovery) {
+      step = 'S-013 quyền USER và ADMIN qua TCP thật';
+      assert.equal(await has('Ngân hàng câu hỏi'), false);
+      const denied = await window.webContents.executeJavaScript(
+        `window.desktop.listAdminQuestions({topic_id:null,difficulty:null,active:null,after_id:null})`);
+      assert.equal(denied.error.code, 'FORBIDDEN');
+      step = 'S-013 đăng xuất USER và kết nối lại';
+      await click('Đăng xuất');
+      await waitFor(() => window.webContents.executeJavaScript(`document.querySelector('dialog')?.open === true`));
+      await click('Xác nhận đăng xuất');
+      await waitFor(() => has(logoutText));
+      await waitFor(() => window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].some(x=>x.textContent.trim()==='Kết nối lại' && !x.disabled)`));
+      await click('Kết nối lại');
+      await waitFor(() => has('Đã kết nối máy chủ'));
+      step = 'S-013 đăng nhập ADMIN và tải danh sách';
+      await fill({ username: 'seed_admin', password: 'fixture-admin-pass' });
+      await click('Đăng nhập');
+      await waitFor(() => has('Ngân hàng câu hỏi'));
+      await click('Ngân hàng câu hỏi');
+      await waitFor(() => window.webContents.executeJavaScript(
+        `document.querySelectorAll('.bank-table tbody tr').length === 12`));
+      step = 'S-013 lọc câu dễ và hiển thị ở cửa sổ nhỏ';
+      await window.webContents.executeJavaScript(`(() => {
+        const difficulty = document.querySelectorAll('.bank-filters select')[1];
+        difficulty.value = 'EASY';
+        difficulty.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await waitFor(() => window.webContents.executeJavaScript(
+        `document.querySelectorAll('.bank-table tbody tr').length === 4`));
+      window.setContentSize(760, 520);
+      await window.webContents.executeJavaScript(`new Promise(done => requestAnimationFrame(done))`);
+      assert.equal(await window.webContents.executeJavaScript('document.documentElement.scrollWidth <= innerWidth'), true);
+      await click('Về hoạt động');
+      await waitFor(() => has('Xin chào, Seed Admin'));
+    }
     const log = readFileSync(resolve(directory, 'log/exam.log'), 'utf8');
-    assert.doesNotMatch(log, /ui-fixture-pass|ui-fixture-other|incorrect-password/);
+    assert.doesNotMatch(log, /ui-fixture-pass|ui-fixture-other|incorrect-password|fixture-admin-pass/);
   }
   if (recovery) {
     await checkRecovery({ ClientBridge, executable, config });
