@@ -7,6 +7,7 @@
 #include "exam/validation.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -196,15 +197,10 @@ static void test_rotation(const char *directory) {
         LogWriter *writer = log_writer_create(directory);
         CHECK(writer);
         const LogRecord record = {.severity = LOG_WARN, .event = LOG_QUEUE_PRESSURE};
-        /* trylock có thể drop khi worker khởi động; thử lại tối đa hữu hạn. */
-        bool accepted = false;
-        for (unsigned tries = 0; tries < 1000 && !accepted; tries++) {
-            accepted = log_emit(writer, &record);
-        }
-        CHECK(accepted);
+        CHECK(log_emit(writer, &record));
         LogStats stats;
         log_writer_close(writer, &stats);
-        CHECK(stats.written == 1 && stats.sink_errors == 0);
+        CHECK(stats.written == 1 && stats.dropped_log == 0 && stats.sink_errors == 0);
     }
     for (size_t i = 0; i < LOG_FILE_COUNT; i++) {
         if (i == 0) {
@@ -336,6 +332,61 @@ static void test_read_budget(const char *directory) {
     puts("PASS: short-read budget <= 64 KiB, boundary EINTR and next-turn remainder");
 }
 
+typedef struct {
+    LogWriter *writer;
+    int notify_fd;
+} ContendedEmit;
+
+/**
+ * @brief Báo đã bắt đầu rồi gọi producer thật; Y/N cho biết enqueue có nhận dòng.
+ * @param[in] context Input borrowed tới khi caller join, không đóng notify_fd tại đây.
+ * @return NULL sau khi gửi kết quả enqueue qua pipe.
+ */
+static void *emit_contended(void *context) {
+    ContendedEmit *input = context;
+    CHECK(write(input->notify_fd, "S", 1) == 1);
+    const LogRecord record = {.severity = LOG_INFO, .event = LOG_REQUEST_FINISHED};
+    char result = 'N';
+    if (log_emit(input->writer, &record)) {
+        result = 'Y';
+    }
+    CHECK(write(input->notify_fd, &result, 1) == 1);
+    return NULL;
+}
+
+/** @brief Queue còn chỗ: producer chờ mutex rồi nhận log, không drop do tranh chấp RAM. */
+static void test_queue_contention(const char *directory) {
+    LogWriter *writer = log_writer_create(directory);
+    CHECK(writer);
+    log_test_pause(writer, true);
+    pthread_mutex_t *mutex = log_test_queue_mutex(writer);
+    CHECK(pthread_mutex_lock(mutex) == 0);
+    int fds[2];
+    CHECK(pipe(fds) == 0);
+    ContendedEmit input = {.writer = writer, .notify_fd = fds[1]};
+    pthread_t producer;
+    CHECK(pthread_create(&producer, NULL, emit_contended, &input) == 0);
+    char result;
+    CHECK(read(fds[0], &result, 1) == 1 && result == 'S');
+    /* Với trylock cũ, producer trả N ngay dù queue rỗng. Mutex mới phải chờ. */
+    struct pollfd notification = {.fd = fds[0], .events = POLLIN};
+    int completed_while_locked = poll(&notification, 1, 100);
+    CHECK(pthread_mutex_unlock(mutex) == 0);
+    CHECK(pthread_join(producer, NULL) == 0);
+    CHECK(completed_while_locked == 0);
+    CHECK(read(fds[0], &result, 1) == 1 && result == 'Y');
+    close(fds[0]);
+    close(fds[1]);
+    LogStats stats;
+    log_writer_close(writer, &stats);
+    CHECK(stats.written == 1 && stats.dropped_log == 0 && stats.sink_errors == 0);
+    CHECK(stats.held_records == 0 && stats.held_bytes == 0);
+    char path[512];
+    snprintf(path, sizeof path, "%s/exam.log", directory);
+    CHECK(unlink(path) == 0);
+    puts("PASS: contended RAM queue waits, accepts once and drains without drops");
+}
+
 /** @brief Dữ liệu file/pipe chỉ ở thư mục thử, không đụng config/DB thật. */
 int main(void) {
     char directory[] = "/tmp/exam-log-test-XXXXXX";
@@ -346,6 +397,7 @@ int main(void) {
     test_sink_failure();
     test_shared_vectors(directory);
     test_read_budget(directory);
+    test_queue_contention(directory);
     CHECK(rmdir(directory) == 0);
     return 0;
 }

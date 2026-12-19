@@ -133,11 +133,12 @@ static bool safe_record(const cJSON *root, const char *source) {
     return !run && !stage && !mono && !value;
 }
 
-/** @brief Copy dòng đã kiểm vào ring; trylock để producer không chờ worker/disk.
- * @note Slot worker đang ghi vẫn nằm trong count/held_bytes cho tới write xong.
+/** @brief Copy dòng đã kiểm vào ring dưới mutex; không bỏ log chỉ vì worker đang cập nhật queue.
+ * @note Có thể chờ mutex RAM; worker không giữ mutex khi làm I/O file.
+ * Slot worker đang ghi vẫn nằm trong count/held_bytes cho tới write xong.
  */
 static bool enqueue(LogWriter *writer, const char *bytes, size_t length) {
-    if (atomic_load(&writer->failed) || pthread_mutex_trylock(&writer->mutex) != 0) {
+    if (atomic_load(&writer->failed) || pthread_mutex_lock(&writer->mutex) != 0) {
         atomic_fetch_add(&writer->dropped, 1);
         return false;
     }
@@ -313,7 +314,7 @@ fail_paths:
  * @brief Dựng metadata JSONL bằng cJSON/UTC chuẩn; không serialize DTO nghiệp vụ.
  * @param[in,out] writer Queue chung, gọi trên luồng producer.
  * @param[in] record Metadata borrowed, không giữ pointer sau khi trả về.
- * @return true nếu đã copy vào ring; false nếu sai metadata/bận/đầy/sink lỗi.
+ * @return true nếu đã copy vào ring; false nếu sai metadata/đầy/sink lỗi hoặc lỗi mutex.
  */
 bool log_emit(LogWriter *writer, const LogRecord *record) {
     /* Chặn chuỗi quá dài trước cJSON_AddString để caller không gây cấp phát theo payload. */
@@ -392,7 +393,7 @@ LogStats log_writer_stats(LogWriter *writer) {
  * @brief Ngừng producer trước khi gọi; join bảo đảm không free slot worker đang dùng.
  * @param[in,out] writer Writer được tiêu thụ và free, caller không dùng lại.
  * @param[out] out Nhận counter cuối nếu khác NULL.
- * @note Chỉ shutdown được chờ worker; luồng reactor không gọi close trong lúc phục vụ.
+ * @note Chỉ drain/join worker ở shutdown; reactor không gọi close trong lúc phục vụ.
  */
 void log_writer_close(LogWriter *writer, LogStats *out) {
     pthread_mutex_lock(&writer->mutex);
@@ -490,6 +491,15 @@ void log_stderr_drain(LogStderr *reader, int fd, LogWriter *writer) {
 }
 
 #ifdef EXAM_LOG_TESTING
+/**
+ * @brief Cho test giữ mutex queue để tái hiện tranh chấp.
+ * @param[in] writer Writer còn sống, không đóng khi mutex đang được mượn.
+ * @return Mutex borrowed; caller lock/unlock cùng thread và trả trước close.
+ */
+pthread_mutex_t *log_test_queue_mutex(LogWriter *writer) {
+    return &writer->mutex;
+}
+
 /** @brief Thay syscall chỉ trong test, không thêm indirection vào bản production. */
 void log_test_read_with(ssize_t (*read_fn)(int, void *, size_t)) {
     if (read_fn) {

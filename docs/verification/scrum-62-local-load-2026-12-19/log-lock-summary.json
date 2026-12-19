@@ -1,0 +1,1600 @@
+{
+  "scope": "Local preflight on one physical Mac; Linux Docker server and macOS NET bots; not formal LAN acceptance",
+  "build": {
+    "branch": "feature/SCRUM-62-steady-load-validation",
+    "head": "257b6d1e1edd92788519e0abf0d34823debd66ad",
+    "merged_main": "7208960f0aec5b606fef0a8756eba67e180dd23e",
+    "source_sha256": "cd5633631f40d8a51ccc1c47afd2aec953f9f8d00c01bc4c0f2c343220cb7e19",
+    "working_tree_dirty": true,
+    "topology": "macOS host -> Docker published loopback -> Linux; same physical computer; not LAN",
+    "change": "pthread_mutex_lock for RAM log queue; cap and writer unchanged; dirty working snapshot",
+    "final_comment_updates": "After load build, only Doxygen/comments and documentation were refined; native suites rerun on final source on both platforms."
+  },
+  "acceptance": {
+    "LAN": "NOT_RUN",
+    "LT-01-two-Electron-on-two-machines": "NOT_RUN",
+    "three-LAN-repetitions": "NOT_RUN",
+    "server_trace": "PASS",
+    "SCRUM-62": "INCOMPLETE",
+    "local_load_and_trace": "PASS"
+  },
+  "runs": [
+    {
+      "run_id": "dec8eb7f807a34b2db493ad3cecd0e54",
+      "bots": 50,
+      "auth": false,
+      "profile": "login-burst",
+      "status": "PASS",
+      "helper_exit": 0,
+      "started_at": "2026-12-19T15:42:53.096901+00:00",
+      "elapsed_ms": 4658.865250181407,
+      "steady": null,
+      "auth_burst": {
+        "status": "PASS",
+        "n": 50,
+        "barrier_skew_ms": 1.372791826725006,
+        "completion_ms": 4630.824291612953
+      },
+      "auth_load": null,
+      "slot_summary": {
+        "status": "NOT_RUN",
+        "preview": false,
+        "expected": 0,
+        "recorded": 0,
+        "outcomes": {},
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "expected_background": {},
+        "background": {}
+      },
+      "summary": {
+        "logical_operations": 200,
+        "network_attempts": 200,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 200
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 3.066666889935732,
+          "p95": 3695.5299167893827,
+          "p99": 4446.207541041076,
+          "max": 4629.9094166606665
+        },
+        "attempt_rtt_ms": {
+          "p50": 3.066666889935732,
+          "p95": 3695.5299167893827,
+          "p99": 4446.207541041076,
+          "max": 4629.9094166606665
+        }
+      },
+      "auth_latency_ms": {
+        "p50": 2311.5702499635518,
+        "p95": 4446.207541041076,
+        "p99": 4629.9094166606665,
+        "max": 4629.9094166606665
+      },
+      "oracle": {
+        "status": "NOT_APPLICABLE",
+        "integrity_check": "ok",
+        "groups": []
+      },
+      "database_counts": {
+        "attempts": 0,
+        "user_activity": 0,
+        "answers": 0,
+        "operations": 0
+      },
+      "items_payload_bytes": [],
+      "resources": {
+        "status": "PASS",
+        "samples": 71,
+        "missed_samples": 0,
+        "peak_total_rss_mib": 132.53125,
+        "peak_cpu_percent": {
+          "C": 1.9984596032938249,
+          "Node": 100.8720690048998
+        },
+        "peak_process_rss_mib": {
+          "C": 3.015625,
+          "Node": 129.890625
+        },
+        "peak_database_bytes": 528384,
+        "peak_wal_bytes": 0,
+        "min_disk_free_bytes": 442866794496
+      },
+      "server_metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 100,
+        "coverage": {
+          "net_frame": 100,
+          "bp_enqueue": 100,
+          "bp_sent": 100,
+          "node_dispatch": 100,
+          "node_response": 100,
+          "bp_response": 100,
+          "tcp_enqueue": 100
+        },
+        "expected_commits": 0,
+        "correlated_commits": 0,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 635,
+          "Node:node_input_bytes": 13492,
+          "C:bp_tx_bytes": 13222,
+          "C:tcp_tx_bytes": 384,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 24519,
+          "Node:log_dropped": 0
+        },
+        "intervals_ms": {
+          "C:net_frame->bp_enqueue": {
+            "n": 100,
+            "p50": 0.01,
+            "p95": 0.069,
+            "p99": 0.152,
+            "max": 0.184
+          },
+          "C:bp_enqueue->bp_sent": {
+            "n": 100,
+            "p50": 0.866,
+            "p95": 1.476,
+            "p99": 2.497,
+            "max": 2.509
+          },
+          "C:bp_response->tcp_enqueue": {
+            "n": 100,
+            "p50": 0.012,
+            "p95": 0.022,
+            "p99": 0.091,
+            "max": 0.122
+          },
+          "Node:node_dispatch->node_response": {
+            "n": 100,
+            "p50": 0.485,
+            "p95": 4152.831,
+            "p99": 4527.391,
+            "max": 4618.105
+          }
+        },
+        "tcp_peak_scope": "largest per-connection TX buffer; not sum of all peers"
+      },
+      "raw_sha256": {
+        "driver.json": "09d3aa0f8bac7090ed0e6ead41257b33304f236ca404f066d4536de9dbb308ef",
+        "combined.json": "ed31ce728efb08e3fd78096795b686780520cc61cd9fe25fed5de74d84466ec1",
+        "resources.json": "bd7e8a2b89918b5c81da00a2cb3338f861b0a9f44314b03d8b33e11bfc5be99f",
+        "oracle.json": "4f7bf8d468899d0ff93922af065935b0c06807dcb4d11b09a9b4229f5ffc74d4",
+        "server.json": "16db0904531cbdeb6078666dc30f8cf002475e191b0be1bd233a6c561350dfcb",
+        "raw/test.sqlite3": "8308f0e94d909fc4782952659ebc75a63206f7f6a17eec81d25b09beea7771f6"
+      }
+    },
+    {
+      "run_id": "19ed28e01e08e48a0c71769606f59223",
+      "bots": 50,
+      "auth": false,
+      "profile": "login-burst",
+      "status": "PASS",
+      "helper_exit": 0,
+      "started_at": "2026-12-19T15:45:10.005228+00:00",
+      "elapsed_ms": 5436.0087919048965,
+      "steady": null,
+      "auth_burst": {
+        "status": "PASS",
+        "n": 50,
+        "barrier_skew_ms": 1.5719160437583923,
+        "completion_ms": 5402.109374757856
+      },
+      "auth_load": null,
+      "slot_summary": {
+        "status": "NOT_RUN",
+        "preview": false,
+        "expected": 0,
+        "recorded": 0,
+        "outcomes": {},
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "expected_background": {},
+        "background": {}
+      },
+      "summary": {
+        "logical_operations": 200,
+        "network_attempts": 200,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 200
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 3.5106251016259193,
+          "p95": 4461.589958984405,
+          "p99": 5205.001458059996,
+          "max": 5401.1782496236265
+        },
+        "attempt_rtt_ms": {
+          "p50": 3.5106251016259193,
+          "p95": 4461.589958984405,
+          "p99": 5205.001458059996,
+          "max": 5401.1782496236265
+        }
+      },
+      "auth_latency_ms": {
+        "p50": 2822.3266671411693,
+        "p95": 5205.001458059996,
+        "p99": 5401.1782496236265,
+        "max": 5401.1782496236265
+      },
+      "oracle": {
+        "status": "NOT_APPLICABLE",
+        "integrity_check": "ok",
+        "groups": []
+      },
+      "database_counts": {
+        "attempts": 0,
+        "user_activity": 0,
+        "answers": 0,
+        "operations": 0
+      },
+      "items_payload_bytes": [],
+      "resources": {
+        "status": "PASS",
+        "samples": 71,
+        "missed_samples": 0,
+        "peak_total_rss_mib": 132.36328125,
+        "peak_cpu_percent": {
+          "C": 1.004597750636185,
+          "Node": 101.04754700896055
+        },
+        "peak_process_rss_mib": {
+          "C": 3.265625,
+          "Node": 129.72265625
+        },
+        "peak_database_bytes": 528384,
+        "peak_wal_bytes": 0,
+        "min_disk_free_bytes": 442646577152
+      },
+      "server_metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 100,
+        "coverage": {
+          "net_frame": 100,
+          "bp_enqueue": 100,
+          "bp_sent": 100,
+          "node_dispatch": 100,
+          "node_response": 100,
+          "bp_response": 100,
+          "tcp_enqueue": 100
+        },
+        "expected_commits": 0,
+        "correlated_commits": 0,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 635,
+          "Node:node_input_bytes": 13492,
+          "C:bp_tx_bytes": 9990,
+          "C:tcp_tx_bytes": 384,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 6776,
+          "Node:log_dropped": 0
+        },
+        "intervals_ms": {
+          "C:net_frame->bp_enqueue": {
+            "n": 100,
+            "p50": 0.009,
+            "p95": 0.064,
+            "p99": 0.139,
+            "max": 0.148
+          },
+          "C:bp_enqueue->bp_sent": {
+            "n": 100,
+            "p50": 0.652,
+            "p95": 1.311,
+            "p99": 2.153,
+            "max": 2.301
+          },
+          "C:bp_response->tcp_enqueue": {
+            "n": 100,
+            "p50": 0.014,
+            "p95": 0.038,
+            "p99": 0.056,
+            "max": 0.114
+          },
+          "Node:node_dispatch->node_response": {
+            "n": 100,
+            "p50": 3.14,
+            "p95": 4924.631,
+            "p99": 5291.869,
+            "max": 5390.83
+          }
+        },
+        "tcp_peak_scope": "largest per-connection TX buffer; not sum of all peers"
+      },
+      "raw_sha256": {
+        "driver.json": "f4ec6c2598072d5aeba8c0c743c62b1b18f992a3bea79382ab9683291a892e88",
+        "combined.json": "1695395109e62a3926debdfc43ac5ab02d5c83dd858cbf4f6ea39be6ebd8a570",
+        "resources.json": "fb74389e656f19b43552b6b4de0c8af583081592b9344aadaae153119c341429",
+        "oracle.json": "4f7bf8d468899d0ff93922af065935b0c06807dcb4d11b09a9b4229f5ffc74d4",
+        "server.json": "d22c444c99011ece032b449af84249d24841178f99af689bb7e7696a5b70c19e",
+        "raw/test.sqlite3": "40127f535725f982da06ebfebce9b564be0feac5f24f5f416fc5f2580d148940"
+      }
+    },
+    {
+      "run_id": "954864c7cf38d519969f3e0ba621b155",
+      "bots": 50,
+      "auth": false,
+      "profile": "login-burst",
+      "status": "PASS",
+      "helper_exit": 0,
+      "started_at": "2026-12-19T15:47:25.794935+00:00",
+      "elapsed_ms": 5133.9176669716835,
+      "steady": null,
+      "auth_burst": {
+        "status": "PASS",
+        "n": 50,
+        "barrier_skew_ms": 0.6902087479829788,
+        "completion_ms": 5099.840458948165
+      },
+      "auth_load": null,
+      "slot_summary": {
+        "status": "NOT_RUN",
+        "preview": false,
+        "expected": 0,
+        "recorded": 0,
+        "outcomes": {},
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null
+        },
+        "expected_background": {},
+        "background": {}
+      },
+      "summary": {
+        "logical_operations": 200,
+        "network_attempts": 200,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 200
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 4.696291405707598,
+          "p95": 4127.593457698822,
+          "p99": 4913.072541356087,
+          "max": 5099.18574988842
+        },
+        "attempt_rtt_ms": {
+          "p50": 4.696291405707598,
+          "p95": 4127.593457698822,
+          "p99": 4913.072541356087,
+          "max": 5099.18574988842
+        }
+      },
+      "auth_latency_ms": {
+        "p50": 2659.1080417856574,
+        "p95": 4913.072541356087,
+        "p99": 5099.18574988842,
+        "max": 5099.18574988842
+      },
+      "oracle": {
+        "status": "NOT_APPLICABLE",
+        "integrity_check": "ok",
+        "groups": []
+      },
+      "database_counts": {
+        "attempts": 0,
+        "user_activity": 0,
+        "answers": 0,
+        "operations": 0
+      },
+      "items_payload_bytes": [],
+      "resources": {
+        "status": "PASS",
+        "samples": 71,
+        "missed_samples": 0,
+        "peak_total_rss_mib": 132.5859375,
+        "peak_cpu_percent": {
+          "C": 1.0021679810680295,
+          "Node": 101.92512742640807
+        },
+        "peak_process_rss_mib": {
+          "C": 3.25390625,
+          "Node": 129.83203125
+        },
+        "peak_database_bytes": 528384,
+        "peak_wal_bytes": 0,
+        "min_disk_free_bytes": 442645151744
+      },
+      "server_metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 100,
+        "coverage": {
+          "net_frame": 100,
+          "bp_enqueue": 100,
+          "bp_sent": 100,
+          "node_dispatch": 100,
+          "node_response": 100,
+          "bp_response": 100,
+          "tcp_enqueue": 100
+        },
+        "expected_commits": 0,
+        "correlated_commits": 0,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 635,
+          "Node:node_input_bytes": 13492,
+          "C:bp_tx_bytes": 12952,
+          "C:tcp_tx_bytes": 384,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 8133,
+          "Node:log_dropped": 0
+        },
+        "intervals_ms": {
+          "C:net_frame->bp_enqueue": {
+            "n": 100,
+            "p50": 0.013,
+            "p95": 0.053,
+            "p99": 0.094,
+            "max": 0.118
+          },
+          "C:bp_enqueue->bp_sent": {
+            "n": 100,
+            "p50": 0.766,
+            "p95": 2.112,
+            "p99": 2.125,
+            "max": 2.131
+          },
+          "C:bp_response->tcp_enqueue": {
+            "n": 100,
+            "p50": 0.014,
+            "p95": 0.044,
+            "p99": 0.069,
+            "max": 0.125
+          },
+          "Node:node_dispatch->node_response": {
+            "n": 100,
+            "p50": 1.037,
+            "p95": 4614.189,
+            "p99": 4989.268,
+            "max": 5082.922
+          }
+        },
+        "tcp_peak_scope": "largest per-connection TX buffer; not sum of all peers"
+      },
+      "raw_sha256": {
+        "driver.json": "21ce7aeac6abecbf1b9dd2bc1eeaa11c4f58527b1694e737f2b308a0c06417f1",
+        "combined.json": "96f57f921789b737c668651711e3f3e7ebd57df9beb35a6e3c5a84c3f61458b6",
+        "resources.json": "a9b587b1d06d466ed6457fd551ca4248fe3872787dc87981042f74698103aa0b",
+        "oracle.json": "4f7bf8d468899d0ff93922af065935b0c06807dcb4d11b09a9b4229f5ffc74d4",
+        "server.json": "1abfce8e5a21a6d7547c7a8f7c19914c845941b18791cabdd27cc01650c0f202",
+        "raw/test.sqlite3": "cd49e37515fa0aad1c405bd4362a42084f0cc81452c5e3b30b70c9e687267c46"
+      }
+    },
+    {
+      "run_id": "917c2bd305aa43514c8301317301732e",
+      "bots": 5,
+      "auth": false,
+      "profile": "steady50",
+      "status": "PASS",
+      "helper_exit": 0,
+      "started_at": "2026-12-19T15:49:41.250575+00:00",
+      "elapsed_ms": 901009.7490828484,
+      "steady": {
+        "status": "PASS",
+        "logical_operations": 900,
+        "network_attempts": 900,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 900
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 6.46762503311038,
+          "p95": 12.526166159659624,
+          "p99": 60.814457945525646,
+          "max": 240.81966700032353
+        },
+        "attempt_rtt_ms": {
+          "p50": 6.46762503311038,
+          "p95": 12.526166159659624,
+          "p99": 60.814457945525646,
+          "max": 240.81966700032353
+        },
+        "latency_gate": "NOT_RUN",
+        "groups": {
+          "exam": {
+            "logical_operations": 900,
+            "network_attempts": 900,
+            "retries": 0,
+            "outcomes": {
+              "ACK": 900
+            },
+            "errors": {},
+            "logical_latency_ms": {
+              "p50": 6.46762503311038,
+              "p95": 12.526166159659624,
+              "p99": 60.814457945525646,
+              "max": 240.81966700032353
+            },
+            "attempt_rtt_ms": {
+              "p50": 6.46762503311038,
+              "p95": 12.526166159659624,
+              "p99": 60.814457945525646,
+              "max": 240.81966700032353
+            },
+            "expected": 900,
+            "status": "PASS",
+            "latency_gate": "NOT_RUN"
+          }
+        }
+      },
+      "auth_burst": null,
+      "auth_load": null,
+      "slot_summary": {
+        "status": "PASS",
+        "preview": true,
+        "expected": 900,
+        "recorded": 900,
+        "outcomes": {
+          "DONE": 900
+        },
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": 1.1376379989087582,
+          "p95": 1.3894741423428059,
+          "p99": 2.836518455296755,
+          "max": 118.36472619324923
+        },
+        "expected_background": {
+          "read": 900,
+          "ping": 450
+        },
+        "background": {
+          "read:DONE": 900,
+          "ping:DONE": 450
+        }
+      },
+      "summary": {
+        "logical_operations": 2327,
+        "network_attempts": 2327,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 2327
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 4.080624785274267,
+          "p95": 11.301582679152489,
+          "p99": 58.94079199060798,
+          "max": 623.4113750979304
+        },
+        "attempt_rtt_ms": {
+          "p50": 4.080624785274267,
+          "p95": 11.301582679152489,
+          "p99": 58.94079199060798,
+          "max": 623.4113750979304
+        }
+      },
+      "auth_latency_ms": {
+        "p50": 302.434915676713,
+        "p95": 623.4113750979304,
+        "p99": 623.4113750979304,
+        "max": 623.4113750979304
+      },
+      "oracle": {
+        "status": "PASS",
+        "run_id": "917c2bd305aa43514c8301317301732e",
+        "failures": [],
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "group_id": 1,
+            "kind": "EXAM",
+            "room_id": 1,
+            "checked": {
+              "attempts": 5,
+              "snapshot_items": 150,
+              "latest_save_acks": 150
+            },
+            "failures": []
+          }
+        ]
+      },
+      "database_counts": {
+        "attempts": 5,
+        "user_activity": 0,
+        "answers": 150,
+        "operations": 912
+      },
+      "items_payload_bytes": [
+        32996,
+        33067,
+        33135,
+        33008,
+        32950
+      ],
+      "resources": {
+        "status": "PASS",
+        "samples": 931,
+        "missed_samples": 0,
+        "peak_total_rss_mib": 74.7109375,
+        "peak_cpu_percent": {
+          "C": 7.914869962646598,
+          "Node": 66.89998726215845
+        },
+        "peak_process_rss_mib": {
+          "C": 3.140625,
+          "Node": 71.5703125
+        },
+        "peak_database_bytes": 937984,
+        "peak_wal_bytes": 4128272,
+        "min_disk_free_bytes": 442198994944
+      },
+      "server_metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 1872,
+        "coverage": {
+          "net_frame": 1872,
+          "bp_enqueue": 1872,
+          "bp_sent": 1872,
+          "node_dispatch": 1872,
+          "node_response": 1872,
+          "bp_response": 1872,
+          "tcp_enqueue": 1872
+        },
+        "expected_commits": 912,
+        "correlated_commits": 912,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 5663,
+          "Node:node_input_bytes": 1345,
+          "C:bp_tx_bytes": 1205,
+          "C:tcp_tx_bytes": 5541,
+          "Node:auth_waiting": 4,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 34209,
+          "Node:log_dropped": 0
+        },
+        "intervals_ms": {
+          "C:net_frame->bp_enqueue": {
+            "n": 1872,
+            "p50": 0.084,
+            "p95": 0.187,
+            "p99": 0.62,
+            "max": 30.113
+          },
+          "C:bp_enqueue->bp_sent": {
+            "n": 1872,
+            "p50": 0.068,
+            "p95": 0.715,
+            "p99": 1.939,
+            "max": 9.362
+          },
+          "C:bp_response->tcp_enqueue": {
+            "n": 1872,
+            "p50": 0.033,
+            "p95": 0.083,
+            "p99": 0.163,
+            "max": 1.113
+          },
+          "Node:node_dispatch->node_response": {
+            "n": 1872,
+            "p50": 1.604,
+            "p95": 7.045,
+            "p99": 18.714,
+            "max": 613.228
+          },
+          "Node:node_dispatch->commit_done": {
+            "n": 912,
+            "p50": 3.432,
+            "p95": 7.393,
+            "p99": 20.697,
+            "max": 97.458
+          }
+        },
+        "tcp_peak_scope": "largest per-connection TX buffer; not sum of all peers"
+      },
+      "raw_sha256": {
+        "driver.json": "1d9412949555aac03b78e9dfdaa08736564ca150e66567659c571b4215520c7a",
+        "combined.json": "893713a43af249f2acdee1cf2b1736a7ce1e07779f1651fb1e103de42044fdda",
+        "resources.json": "2b099ed66e6f6e7cc70b07d5c47217f563969acbb4cbc785300479e88c31ad11",
+        "oracle.json": "bbd4eeb2e4f0afcfdd5f983363ec52bfc8472f7a7aadeec30ec5fd282d282bdd",
+        "server.json": "043dd59c935a10e68594b224468f9ce142ec3a99cb4b585a720f8f14d732c5fd",
+        "raw/test.sqlite3": "15933ec2b3f38a32d6a43efa57aa9bfc0f385713a3d7ba3c3a900ee118a33af3"
+      }
+    },
+    {
+      "run_id": "187e47894985bd9b578468a974293be1",
+      "bots": 20,
+      "auth": false,
+      "profile": "steady50",
+      "status": "PASS",
+      "helper_exit": 0,
+      "started_at": "2026-12-19T16:06:16.509366+00:00",
+      "elapsed_ms": 902271.1663749069,
+      "steady": {
+        "status": "PASS",
+        "logical_operations": 3600,
+        "network_attempts": 3600,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 3600
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 5.7708751410245895,
+          "p95": 9.518750011920929,
+          "p99": 11.320499703288078,
+          "max": 51.953583024442196
+        },
+        "attempt_rtt_ms": {
+          "p50": 5.7708751410245895,
+          "p95": 9.518750011920929,
+          "p99": 11.320499703288078,
+          "max": 51.953583024442196
+        },
+        "latency_gate": "NOT_RUN",
+        "groups": {
+          "exam": {
+            "logical_operations": 3600,
+            "network_attempts": 3600,
+            "retries": 0,
+            "outcomes": {
+              "ACK": 3600
+            },
+            "errors": {},
+            "logical_latency_ms": {
+              "p50": 5.7708751410245895,
+              "p95": 9.518750011920929,
+              "p99": 11.320499703288078,
+              "max": 51.953583024442196
+            },
+            "attempt_rtt_ms": {
+              "p50": 5.7708751410245895,
+              "p95": 9.518750011920929,
+              "p99": 11.320499703288078,
+              "max": 51.953583024442196
+            },
+            "expected": 3600,
+            "status": "PASS",
+            "latency_gate": "NOT_RUN"
+          }
+        }
+      },
+      "auth_burst": null,
+      "auth_load": null,
+      "slot_summary": {
+        "status": "PASS",
+        "preview": true,
+        "expected": 3600,
+        "recorded": 3600,
+        "outcomes": {
+          "DONE": 3600
+        },
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": 1.1279587633907795,
+          "p95": 1.2065493501722813,
+          "p99": 1.2705964036285877,
+          "max": 9.792556520551443
+        },
+        "expected_background": {
+          "read": 3600,
+          "ping": 1800
+        },
+        "background": {
+          "read:DONE": 3600,
+          "ping:DONE": 1800
+        }
+      },
+      "summary": {
+        "logical_operations": 9302,
+        "network_attempts": 9302,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 9302
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 4.2075421661138535,
+          "p95": 8.99583287537098,
+          "p99": 14.399041887372732,
+          "max": 1803.3738327212632
+        },
+        "attempt_rtt_ms": {
+          "p50": 4.2075421661138535,
+          "p95": 8.99583287537098,
+          "p99": 14.399041887372732,
+          "max": 1803.3738327212632
+        }
+      },
+      "auth_latency_ms": {
+        "p50": 940.3697499074042,
+        "p95": 1717.8745409473777,
+        "p99": 1803.3738327212632,
+        "max": 1803.3738327212632
+      },
+      "oracle": {
+        "status": "PASS",
+        "run_id": "187e47894985bd9b578468a974293be1",
+        "failures": [],
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "group_id": 1,
+            "kind": "EXAM",
+            "room_id": 1,
+            "checked": {
+              "attempts": 20,
+              "snapshot_items": 600,
+              "latest_save_acks": 600
+            },
+            "failures": []
+          }
+        ]
+      },
+      "database_counts": {
+        "attempts": 20,
+        "user_activity": 0,
+        "answers": 600,
+        "operations": 3642
+      },
+      "items_payload_bytes": [
+        33052,
+        32995,
+        32982,
+        33003,
+        33044,
+        33089,
+        32914,
+        32924,
+        33058,
+        32993,
+        33050,
+        33032,
+        33053,
+        33055,
+        32988,
+        33006,
+        33085,
+        33042,
+        33062,
+        33016
+      ],
+      "resources": {
+        "status": "PASS",
+        "samples": 931,
+        "missed_samples": 0,
+        "peak_total_rss_mib": 80.66796875,
+        "peak_cpu_percent": {
+          "C": 4.0022657786506555,
+          "Node": 95.31539716217999
+        },
+        "peak_process_rss_mib": {
+          "C": 3.25390625,
+          "Node": 77.4140625
+        },
+        "peak_database_bytes": 2240512,
+        "peak_wal_bytes": 4140632,
+        "min_disk_free_bytes": 442829922304
+      },
+      "server_metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 7482,
+        "coverage": {
+          "net_frame": 7482,
+          "bp_enqueue": 7482,
+          "bp_sent": 7482,
+          "node_dispatch": 7482,
+          "node_response": 7482,
+          "bp_response": 7482,
+          "tcp_enqueue": 7482
+        },
+        "expected_commits": 3642,
+        "correlated_commits": 3642,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 5703,
+          "Node:node_input_bytes": 5392,
+          "C:bp_tx_bytes": 5083,
+          "C:tcp_tx_bytes": 5579,
+          "Node:auth_waiting": 19,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 7113,
+          "Node:log_dropped": 0
+        },
+        "intervals_ms": {
+          "C:net_frame->bp_enqueue": {
+            "n": 7482,
+            "p50": 0.089,
+            "p95": 0.15,
+            "p99": 0.192,
+            "max": 11.569
+          },
+          "C:bp_enqueue->bp_sent": {
+            "n": 7482,
+            "p50": 0.089,
+            "p95": 1.071,
+            "p99": 1.848,
+            "max": 5.581
+          },
+          "C:bp_response->tcp_enqueue": {
+            "n": 7482,
+            "p50": 0.039,
+            "p95": 0.091,
+            "p99": 0.118,
+            "max": 1.082
+          },
+          "Node:node_dispatch->node_response": {
+            "n": 7482,
+            "p50": 1.904,
+            "p95": 6.117,
+            "p99": 7.224,
+            "max": 1792.599
+          },
+          "Node:node_dispatch->commit_done": {
+            "n": 3642,
+            "p50": 2.908,
+            "p95": 6.102,
+            "p99": 7.119,
+            "max": 41.659
+          }
+        },
+        "tcp_peak_scope": "largest per-connection TX buffer; not sum of all peers"
+      },
+      "raw_sha256": {
+        "driver.json": "55c19d8286e8dbdc02b30ce9a265b3096dc7fe29349b808d33132547623fac40",
+        "combined.json": "b153d3feac0e455981542245b24a3ccb28dc711220c1cf87355484af8e919c7f",
+        "resources.json": "ef8b8bb82c36e374df41511ea68489dc914f9c2e6c555aa9d1182c7448999c5f",
+        "oracle.json": "a3e46980bbc85dd858061c3ed9e5338205acd6599ff297edea07ea18f5a9ba2a",
+        "server.json": "ab92b5ac63ff6a72f1ac85c1ff7754cf4ab8c9158c97adfb58299397aa69698e",
+        "raw/test.sqlite3": "1ebbc7c16e7a88d54b8eb2383f229baf4262a05be4d244fc1efc6a2394fa5b83"
+      }
+    },
+    {
+      "run_id": "cee8c155f2a99cc5df8e0ddcbe2775e1",
+      "bots": 50,
+      "auth": false,
+      "profile": "steady50",
+      "status": "PASS",
+      "helper_exit": 0,
+      "started_at": "2026-12-19T16:22:52.105340+00:00",
+      "elapsed_ms": 905095.7283331081,
+      "steady": {
+        "status": "PASS",
+        "logical_operations": 9000,
+        "network_attempts": 9000,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 9000
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 4.985082894563675,
+          "p95": 9.162624832242727,
+          "p99": 12.708458118140697,
+          "max": 82.73224998265505
+        },
+        "attempt_rtt_ms": {
+          "p50": 4.985082894563675,
+          "p95": 9.162624832242727,
+          "p99": 12.708458118140697,
+          "max": 82.73224998265505
+        },
+        "latency_gate": "PASS",
+        "groups": {
+          "exam": {
+            "logical_operations": 9000,
+            "network_attempts": 9000,
+            "retries": 0,
+            "outcomes": {
+              "ACK": 9000
+            },
+            "errors": {},
+            "logical_latency_ms": {
+              "p50": 4.985082894563675,
+              "p95": 9.162624832242727,
+              "p99": 12.708458118140697,
+              "max": 82.73224998265505
+            },
+            "attempt_rtt_ms": {
+              "p50": 4.985082894563675,
+              "p95": 9.162624832242727,
+              "p99": 12.708458118140697,
+              "max": 82.73224998265505
+            },
+            "expected": 9000,
+            "status": "PASS",
+            "latency_gate": "PASS"
+          }
+        }
+      },
+      "auth_burst": null,
+      "auth_load": null,
+      "slot_summary": {
+        "status": "PASS",
+        "preview": false,
+        "expected": 9000,
+        "recorded": 9000,
+        "outcomes": {
+          "DONE": 9000
+        },
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": 1.0966453701257706,
+          "p95": 1.1958582326769829,
+          "p99": 1.3237004168331623,
+          "max": 21.36794524267316
+        },
+        "expected_background": {
+          "read": 9000,
+          "ping": 4500
+        },
+        "background": {
+          "read:DONE": 9000,
+          "ping:DONE": 4500
+        }
+      },
+      "summary": {
+        "logical_operations": 23252,
+        "network_attempts": 23252,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 23252
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 4.238250199705362,
+          "p95": 8.733292110264301,
+          "p99": 26.619333308190107,
+          "max": 4239.417999982834
+        },
+        "attempt_rtt_ms": {
+          "p50": 4.238250199705362,
+          "p95": 8.733292110264301,
+          "p99": 26.619333308190107,
+          "max": 4239.417999982834
+        }
+      },
+      "auth_latency_ms": {
+        "p50": 2142.479790840298,
+        "p95": 4071.8552502803504,
+        "p99": 4239.417999982834,
+        "max": 4239.417999982834
+      },
+      "oracle": {
+        "status": "PASS",
+        "run_id": "cee8c155f2a99cc5df8e0ddcbe2775e1",
+        "failures": [],
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "group_id": 1,
+            "kind": "EXAM",
+            "room_id": 1,
+            "checked": {
+              "attempts": 50,
+              "snapshot_items": 1500,
+              "latest_save_acks": 1500
+            },
+            "failures": []
+          }
+        ]
+      },
+      "database_counts": {
+        "attempts": 50,
+        "user_activity": 0,
+        "answers": 1500,
+        "operations": 9102
+      },
+      "items_payload_bytes": [
+        33031,
+        33054,
+        33030,
+        33028,
+        32970,
+        33055,
+        33026,
+        32909,
+        32950,
+        33043,
+        32978,
+        33068,
+        32968,
+        33090,
+        33054,
+        33086,
+        33032,
+        33006,
+        32970,
+        32998,
+        33079,
+        33010,
+        33028,
+        33150,
+        33009,
+        33073,
+        32980,
+        33079,
+        32998,
+        32946,
+        33034,
+        33033,
+        33032,
+        33007,
+        33046,
+        32981,
+        33086,
+        33052,
+        33010,
+        32960,
+        33008,
+        33043,
+        33024,
+        32916,
+        33057,
+        33116,
+        33055,
+        32972,
+        32949,
+        32977
+      ],
+      "resources": {
+        "status": "PASS",
+        "samples": 931,
+        "missed_samples": 0,
+        "peak_total_rss_mib": 131.9609375,
+        "peak_cpu_percent": {
+          "C": 7.997319226046659,
+          "Node": 100.77958245214546
+        },
+        "peak_process_rss_mib": {
+          "C": 3.140625,
+          "Node": 129.4453125
+        },
+        "peak_database_bytes": 4796416,
+        "peak_wal_bytes": 4157112,
+        "min_disk_free_bytes": 442779717632
+      },
+      "server_metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 18702,
+        "coverage": {
+          "net_frame": 18702,
+          "bp_enqueue": 18702,
+          "bp_sent": 18702,
+          "node_dispatch": 18702,
+          "node_response": 18702,
+          "bp_response": 18702,
+          "tcp_enqueue": 18702
+        },
+        "expected_commits": 9102,
+        "correlated_commits": 9102,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 84383,
+          "Node:node_input_bytes": 13492,
+          "C:bp_tx_bytes": 12733,
+          "C:tcp_tx_bytes": 7292,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 10784,
+          "Node:log_dropped": 0
+        },
+        "intervals_ms": {
+          "C:net_frame->bp_enqueue": {
+            "n": 18702,
+            "p50": 0.063,
+            "p95": 0.129,
+            "p99": 0.177,
+            "max": 3.432
+          },
+          "C:bp_enqueue->bp_sent": {
+            "n": 18702,
+            "p50": 0.115,
+            "p95": 1.539,
+            "p99": 3.017,
+            "max": 19.363
+          },
+          "C:bp_response->tcp_enqueue": {
+            "n": 18702,
+            "p50": 0.041,
+            "p95": 0.108,
+            "p99": 0.147,
+            "max": 3.359
+          },
+          "Node:node_dispatch->node_response": {
+            "n": 18702,
+            "p50": 2.368,
+            "p95": 5.851,
+            "p99": 7.408,
+            "max": 4231.3
+          },
+          "Node:node_dispatch->commit_done": {
+            "n": 9102,
+            "p50": 2.362,
+            "p95": 5.943,
+            "p99": 7.35,
+            "max": 45.698
+          }
+        },
+        "tcp_peak_scope": "largest per-connection TX buffer; not sum of all peers"
+      },
+      "raw_sha256": {
+        "driver.json": "c6a2f3e501f81ad1e31cac344989a15e022dc1ef7d0c78765915358e4b0c6f84",
+        "combined.json": "a374cb36205f1abff121c7d1a780b28135eaa13be3e2c60b8f4b0a0183508b47",
+        "resources.json": "6349ba239e0a38c62d63f321c5196957070548d1d48aca89a2eab33f4f8a0a6b",
+        "oracle.json": "4e6f69a74a46a1d72a9b29f8492a5bc9477181028dd8c66182531bd3ecae991c",
+        "server.json": "0c7d66e91be3d618927ae98f742da640bbd209064abcc49d024d3461ae885bc9",
+        "raw/test.sqlite3": "5cfa51977d10546ef475b801971904992ff142e1dde7c47f468050bb35b58657"
+      }
+    },
+    {
+      "run_id": "3bae31085a2529de777c0fbaac2b46e2",
+      "bots": 50,
+      "auth": true,
+      "profile": "steady50",
+      "status": "PASS",
+      "helper_exit": 0,
+      "started_at": "2026-12-19T16:39:33.344629+00:00",
+      "elapsed_ms": 905078.6349587142,
+      "steady": {
+        "status": "PASS",
+        "logical_operations": 9000,
+        "network_attempts": 9000,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 9000
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 5.246332846581936,
+          "p95": 9.405917022377253,
+          "p99": 13.530542142689228,
+          "max": 120.22987473756075
+        },
+        "attempt_rtt_ms": {
+          "p50": 5.246332846581936,
+          "p95": 9.405917022377253,
+          "p99": 13.530542142689228,
+          "max": 120.22987473756075
+        },
+        "latency_gate": "PASS",
+        "groups": {
+          "exam": {
+            "logical_operations": 9000,
+            "network_attempts": 9000,
+            "retries": 0,
+            "outcomes": {
+              "ACK": 9000
+            },
+            "errors": {},
+            "logical_latency_ms": {
+              "p50": 5.246332846581936,
+              "p95": 9.405917022377253,
+              "p99": 13.530542142689228,
+              "max": 120.22987473756075
+            },
+            "attempt_rtt_ms": {
+              "p50": 5.246332846581936,
+              "p95": 9.405917022377253,
+              "p99": 13.530542142689228,
+              "max": 120.22987473756075
+            },
+            "expected": 9000,
+            "status": "PASS",
+            "latency_gate": "PASS"
+          }
+        }
+      },
+      "auth_burst": null,
+      "auth_load": {
+        "status": "PASS",
+        "expected": 87,
+        "recorded_slots": 87,
+        "logical_operations": 87,
+        "network_attempts": 87,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 87
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 120.27833284810185,
+          "p95": 140.03308303654194,
+          "p99": 268.1807912886143,
+          "max": 268.1807912886143
+        },
+        "attempt_rtt_ms": {
+          "p50": 120.27833284810185,
+          "p95": 140.03308303654194,
+          "p99": 268.1807912886143,
+          "max": 268.1807912886143
+        },
+        "slot_outcomes": {
+          "DONE": 87
+        },
+        "scheduling_lag_ms": {
+          "p50": 1.1672498658299446,
+          "p95": 1.2332918122410774,
+          "p99": 1.3655000366270542,
+          "max": 1.3655000366270542
+        },
+        "login_send_lag_ms": {
+          "p50": 5.067458841949701,
+          "p95": 8.945041801780462,
+          "p99": 10.603500064462423,
+          "max": 10.603500064462423
+        }
+      },
+      "slot_summary": {
+        "status": "PASS",
+        "preview": false,
+        "expected": 9000,
+        "recorded": 9000,
+        "outcomes": {
+          "DONE": 9000
+        },
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": 1.1048824526369572,
+          "p95": 1.203065738081932,
+          "p99": 1.354872714728117,
+          "max": 25.169851258397102
+        },
+        "expected_background": {
+          "read": 9000,
+          "ping": 4500
+        },
+        "background": {
+          "read:DONE": 9000,
+          "ping:DONE": 4500
+        }
+      },
+      "summary": {
+        "logical_operations": 23513,
+        "network_attempts": 23513,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 23513
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 4.512874875217676,
+          "p95": 9.098208043724298,
+          "p99": 45.25866685435176,
+          "max": 4224.283250048757
+        },
+        "attempt_rtt_ms": {
+          "p50": 4.512874875217676,
+          "p95": 9.098208043724298,
+          "p99": 45.25866685435176,
+          "max": 4224.283250048757
+        }
+      },
+      "auth_latency_ms": {
+        "p50": 125.7999581284821,
+        "p95": 3726.7889590002596,
+        "p99": 4141.574167180806,
+        "max": 4224.283250048757
+      },
+      "oracle": {
+        "status": "PASS",
+        "run_id": "3bae31085a2529de777c0fbaac2b46e2",
+        "failures": [],
+        "auth_only_activity_count": 0,
+        "auth_only_attempt_count": 0,
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "group_id": 1,
+            "kind": "EXAM",
+            "room_id": 1,
+            "checked": {
+              "attempts": 50,
+              "snapshot_items": 1500,
+              "latest_save_acks": 1500
+            },
+            "failures": []
+          }
+        ]
+      },
+      "database_counts": {
+        "attempts": 50,
+        "user_activity": 0,
+        "answers": 1500,
+        "operations": 9102
+      },
+      "items_payload_bytes": [
+        32991,
+        32934,
+        33093,
+        32961,
+        33021,
+        32980,
+        33082,
+        32970,
+        33060,
+        32993,
+        32960,
+        33087,
+        33015,
+        33048,
+        32974,
+        33103,
+        32986,
+        33016,
+        33003,
+        33000,
+        32959,
+        32902,
+        33029,
+        33027,
+        33021,
+        33005,
+        33016,
+        33052,
+        32997,
+        33044,
+        33032,
+        32976,
+        33058,
+        33016,
+        32957,
+        32981,
+        33024,
+        33010,
+        33054,
+        32995,
+        33021,
+        33002,
+        33025,
+        32934,
+        32939,
+        32948,
+        33033,
+        32990,
+        32988,
+        32894
+      ],
+      "resources": {
+        "status": "PASS",
+        "samples": 931,
+        "missed_samples": 0,
+        "peak_total_rss_mib": 145.6328125,
+        "peak_cpu_percent": {
+          "C": 8.01905292565707,
+          "Node": 101.02238059099267
+        },
+        "peak_process_rss_mib": {
+          "C": 3.390625,
+          "Node": 142.2421875
+        },
+        "peak_database_bytes": 4796416,
+        "peak_wal_bytes": 4144752,
+        "min_disk_free_bytes": 442729164800
+      },
+      "server_metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 18876,
+        "coverage": {
+          "net_frame": 18876,
+          "bp_enqueue": 18876,
+          "bp_sent": 18876,
+          "node_dispatch": 18876,
+          "node_response": 18876,
+          "bp_response": 18876,
+          "tcp_enqueue": 18876
+        },
+        "expected_commits": 9102,
+        "correlated_commits": 9102,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 118340,
+          "Node:node_input_bytes": 13501,
+          "C:bp_tx_bytes": 12487,
+          "C:tcp_tx_bytes": 7292,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 37719,
+          "Node:log_dropped": 0
+        },
+        "intervals_ms": {
+          "C:net_frame->bp_enqueue": {
+            "n": 18886,
+            "p50": 0.067,
+            "p95": 0.136,
+            "p99": 0.18,
+            "max": 4.033
+          },
+          "C:bp_enqueue->bp_sent": {
+            "n": 18886,
+            "p50": 0.117,
+            "p95": 1.447,
+            "p99": 2.593,
+            "max": 12.813
+          },
+          "C:bp_response->tcp_enqueue": {
+            "n": 18886,
+            "p50": 0.039,
+            "p95": 0.108,
+            "p99": 0.135,
+            "max": 4.119
+          },
+          "Node:node_dispatch->commit_done": {
+            "n": 9112,
+            "p50": 2.461,
+            "p95": 6.006,
+            "p99": 7.442,
+            "max": 123.538
+          },
+          "Node:node_dispatch->node_response": {
+            "n": 18886,
+            "p50": 2.476,
+            "p95": 6.038,
+            "p99": 11.527,
+            "max": 4203.439
+          }
+        },
+        "tcp_peak_scope": "largest per-connection TX buffer; not sum of all peers"
+      },
+      "raw_sha256": {
+        "driver.json": "fa57213551ca752c3d7aeb2415dfec3c8f5d80d5ada6634015dc34875dfdbfd6",
+        "combined.json": "e87ff3b196a1e0e664d3ed4f7fbdf1667e21f814973dcc0313b74fc69d6399d7",
+        "resources.json": "b9b02b829b12a80d94dbc5472cc13d767aff99cdcdef8ba69d6441a510127116",
+        "oracle.json": "e175a24c565317d7f6ddbeb3cdffa75fff47986b056f6583241dd8c6502feff5",
+        "server.json": "f0c1df7b7ef0a223c339bc63816f7769faf23c2609396b49197a95fcaf6ae3c0",
+        "raw/test.sqlite3": "a4682e707c231dd9661a49f0abeb78fd87f0e03bd621ac29080e34652c9a47a1"
+      }
+    }
+  ],
+  "checks": {
+    "macOS": {
+      "CTest": "10/10 PASS",
+      "load_harness": "38/38 PASS",
+      "Node_log_metrics": "8/8 PASS"
+    },
+    "Linux": {
+      "CTest": "10/10 PASS",
+      "load_harness": "38/38 PASS",
+      "Node_log_metrics": "8/8 PASS"
+    },
+    "queue_contention_regression": {
+      "old_trylock": "EXPECTED_FAIL",
+      "mutex_lock": "PASS"
+    },
+    "whitespace_links": "PASS"
+  },
+  "baseline": {
+    "summary": "summary.json in the same verification directory",
+    "raw": "raw-evidence.tar.gz; retained without changes"
+  },
+  "drop_diagnosis": {
+    "scope": "5 short instrumented reproductions before fix; not performance acceptance",
+    "drops": 108,
+    "trylock_EBUSY": 108,
+    "peak_records": 83,
+    "peak_bytes": 22910
+  }
+}

@@ -118,8 +118,12 @@ kiểm dòng Node, không viết parser JSON hoặc dùng framing BP cho JSONL.
 Ring C giữ tối đa **1024 record / 1 MiB byte dòng**, tính cả slot worker đang
 ghi. Payload storage cấp cố định 1 MiB, thêm khoảng 8 KiB metadata slot và state;
 không gọi đó là tổng RSS. Worker nhả mutex trước open/write/rename/close.
-Producer dùng trylock: bận hoặc đầy thì bỏ log, tăng `dropped_log`, tiếp tục
-socket/đọc stderr. Thứ tự giữ FIFO cho các dòng đã được nhận.
+Producer dùng `pthread_mutex_lock` cho thao tác queue trong RAM: có thể chờ
+worker nhả mutex, không bỏ log chỉ vì mutex bận. Đây không phải enqueue hoàn
+toàn nonblocking hoặc cam kết thời gian chờ cố định. Queue đầy hoặc sink lỗi
+vẫn bỏ log và tăng `dropped_log`; không tăng cap hoặc chờ disk trong vùng khóa.
+Thứ tự giữ FIFO cho các dòng đã được nhận. Minh Quân xác nhận điều chỉnh này
+khi kiểm tải SCRUM-62 vì trylock làm thiếu trace dù queue còn chỗ.
 
 Node có cap riêng cùng mức 1024 record / 1 MiB, gồm buffer còn trong Writable;
 chỉ một write đang bay và chờ `drain` khi write(false). Tổng hai đầu tối đa

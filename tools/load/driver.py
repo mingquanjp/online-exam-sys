@@ -360,8 +360,73 @@ def profile_behavior(groups, workload=None, schedule=None):
     return take_group
 
 
+async def auth_during_steady(host, port, accounts, password, timeout, trace, schedule, records):
+    """Login trên TCP riêng theo T0, không giữ slot hay đổi phiên của nhóm thi.
+
+    Mỗi lượt sở hữu và đóng Bot của nó. Các lượt không chờ ACK lượt trước để
+    tránh giảm tải khi hash chậm; cùng username cách 100 s, timeout login 60 s.
+    """
+    await schedule.started.wait()
+    tasks = []
+    plan = schedule.plan['auth_load']
+
+    async def login(index, row):
+        """Chỉ xác thực và đọc state; không join/create hoặc tự retry login."""
+        account_index = index % len(accounts)
+        bot = Bot(len(schedule.plan['bots']) + account_index + 1, host, port, timeout, trace)
+        bot.group = 'auth_only'
+        bot.measurement = {'phase': 'auth-connect', 'slot': index}
+        try:
+            await bot.connect()
+            now = time.monotonic()
+            if now >= schedule.t0 + schedule.duration:
+                row.update(status='MISSED', code='STEADY_ENDED')
+                return
+            row['login_lag_ms'] = max(0, now - row['scheduled_mono']) * 1000
+            bot.timeout = plan['timeout_seconds']
+            bot.measurement = {'phase': 'auth-load', 'slot': index}
+            await bot.request('auth.login', {'username': accounts[account_index], 'password': password})
+            bot.timeout = timeout
+            bot.measurement = {'phase': 'auth-check', 'slot': index}
+            state = (await bot.request('state.get', {}))['body']
+            if (state['activity'] != {'kind': 'NONE', 'room_id': None, 'attempt_id': None}
+                    or state['user']['role'] != 'USER'):
+                raise ValueError('auth-only account must be an idle USER')
+            row.update(status='DONE', user_id=state['user']['user_id'], activity_none=True)
+        except (Exception, asyncio.CancelledError) as error:
+            row.update(status='ERROR', code=type(error).__name__)
+        finally:
+            row['ended_mono'] = time.monotonic()
+            await bot.close()
+
+    try:
+        for index, offset in enumerate(plan['offsets']):
+            due = schedule.t0 + offset
+            await asyncio.sleep(max(0, due - time.monotonic()))
+            now = time.monotonic()
+            row = {'slot': index, 'scheduled_mono': due, 'lag_ms': max(0, now - due) * 1000,
+                   'status': 'MISSED', 'code': None}
+            records.append(row)
+            # Không phát bù cả đợt nếu generator bị trễ khỏi slot hoặc hết steady.
+            next_due = schedule.t0 + schedule.duration
+            if index + 1 < len(plan['offsets']):
+                next_due = schedule.t0 + plan['offsets'][index + 1]
+            if now >= next_due:
+                row['code'] = 'SCHEDULER_LATE'
+            else:
+                row['status'] = 'RUNNING'
+                tasks.append(asyncio.create_task(login(index, row)))
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_probe,
-              schedule=None, run_id=None, groups=None, workload=None, behavior_timeout=None, require_user=False):
+              schedule=None, run_id=None, groups=None, workload=None, behavior_timeout=None,
+              require_user=False, auth_accounts=None):
     """Runner dùng chung: login mọi bot, chạy behavior rồi cùng cleanup.
 
     Behavior nhận Bot và context seed/random/barrier. Chỉ dùng tài khoản test;
@@ -373,6 +438,17 @@ async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_
         raise ValueError('invalid run ID')
     if schedule is not None and len(accounts) != len(schedule.plan['bots']):
         raise ValueError('account/profile count mismatch')
+    auth_plan = None
+    if schedule is not None:
+        auth_plan = schedule.plan.get('auth_load')
+    if auth_plan is not None:
+        if (auth_accounts is None or len(auth_accounts) != auth_plan['account_count']
+                or any(not isinstance(name, str) or not re.fullmatch('[a-zA-Z0-9_]{3,32}', name)
+                       for name in [*accounts, *auth_accounts])
+                or len({name.lower() for name in [*accounts, *auth_accounts]}) != len(accounts) + len(auth_accounts)):
+            raise ValueError('auth accounts must be distinct from exam accounts')
+    elif auth_accounts is not None:
+        raise ValueError('auth accounts require auth load plan')
     if groups is not None:
         validate_groups({'groups': groups}, len(accounts))
         behavior = profile_behavior(groups, workload, schedule)
@@ -384,6 +460,8 @@ async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_
     start = time.monotonic()
     started_at = datetime.now(timezone.utc).isoformat()
     login_gate = None
+    auth_task = None
+    auth_records = []
     login_burst = schedule is not None and schedule.plan['profile'] == 'login-burst'
     if login_burst:
         login_gate = asyncio.Barrier(len(bots))
@@ -403,8 +481,8 @@ async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_
             if login_gate is not None:
                 await login_gate.wait()
             bot.measurement = {'phase': 'auth', 'group': group}
-            if login_burst:
-                bot.timeout = 60
+            # Setup 50 người cũng đi qua hash queue; timeout lệnh thường 5 s không đủ.
+            bot.timeout = 60
             login = await bot.request('auth.login', {'username': username, 'password': password})
             if not login['ok']:
                 raise RuntimeError('authentication not applied')
@@ -447,8 +525,18 @@ async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_
         # Chỉ những bot auth thành công tham gia barrier, tránh chờ peer đã lỗi.
         barrier = asyncio.Barrier(max(1, sum(state['authenticated'] for state in states)))
         if schedule is None or all(state['authenticated'] for state in states):
+            if auth_plan is not None:
+                auth_task = asyncio.create_task(auth_during_steady(
+                    host, port, auth_accounts, password, timeout, trace, schedule, auth_records))
             await asyncio.gather(*(execute(bot, state) for bot, state in zip(bots, states)))
+            if (auth_task is not None and schedule.t0 is not None
+                    and all(state['status'] == 'PASS' for state in states)):
+                await auth_task
     finally:
+        if auth_task is not None:
+            if not auth_task.done():
+                auth_task.cancel()
+            await asyncio.gather(auth_task, return_exceptions=True)
         await asyncio.gather(*(bot.close() for bot in bots))
     for bot, state in zip(bots, states):
         state['event_frame_bytes'] = bot.event_frame_bytes
@@ -466,6 +554,8 @@ async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_
                         for kind in sorted({row['type'] for row in trace})},
             'acceptance': {'AC-15': 'NOT_RUN', 'AC-16': 'NOT_RUN',
                            'full_exam': 'NOT_RUN', 'database_oracle': 'NOT_RUN'}}
+    if auth_plan is not None:
+        report['auth_slots'] = auth_records
     report['measurements'] = {}
     labels = {(row.get('group'), row.get('phase'), row['type']) for row in trace}
     for group, phase, kind in sorted(labels):
@@ -512,17 +602,22 @@ def main():
     parser.add_argument('--run-id', help='32 lowercase hex shared with EXAM_LOAD_RUN_ID on server')
     parser.add_argument('--plan-only', action='store_true')
     parser.add_argument('--burst-save', action='store_true', help='20 extra save bursts inside steady window')
+    parser.add_argument('--bots', type=int, choices=[5, 20, 50], help='Ramp-up size for steady50; duration unchanged')
+    parser.add_argument('--auth-accounts', type=Path, help='10 distinct auth-only USERs for login during steady')
     args = parser.parse_args()
     try:
         if (args.exam and args.profile is not None) or (args.burst_save and args.profile is None):
             raise ValueError('use --exam legacy or --profile, not both')
+        if args.profile != 'steady50' and (args.bots is not None or args.auth_accounts is not None):
+            raise ValueError('ramp/auth require steady50 profile')
         manifest = None
         if args.manifest is not None:
             manifest = read_manifest(args.manifest)
         plan = None
         schedule = None
         if args.profile in PROFILES:
-            plan = make_plan(args.profile, args.seed, args.dataset)
+            plan = make_plan(args.profile, args.seed, args.dataset, bots=args.bots,
+                             auth_load=args.auth_accounts is not None)
             if args.burst_save:
                 if args.profile == 'login-burst':
                     raise ValueError('save burst requires exam profile')
@@ -554,6 +649,11 @@ def main():
                 'reason': 'Mixed NET run requires the practice.start provider (T30).'}, indent=2) + '\n')
             print('BLOCKED: mixed requires practice.start (T30).', file=sys.stderr)
             return 1
+        auth_accounts = None
+        if args.auth_accounts is not None:
+            auth_accounts = json.loads(args.auth_accounts.read_text())
+            if not isinstance(auth_accounts, list):
+                raise ValueError('invalid auth account list')
         groups = None
         behavior = login_probe
         if args.profile in ('steady50', 'steady49'):
@@ -566,7 +666,7 @@ def main():
         password = getpass.getpass('Test USER password: ')
         report = asyncio.run(run(args.host, args.port, accounts, password, args.timeout, args.seed,
                                 behavior=behavior, schedule=schedule, run_id=args.run_id,
-                                groups=groups, require_user=args.exam))
+                                groups=groups, require_user=args.exam, auth_accounts=auth_accounts))
         if args.exam and args.profile is None:
             report['scope'] = 'five-user NET exam loopback/scenario; no LAN/50-user or DB oracle acceptance'
             report['exam_config'] = EXAM_CONFIG
