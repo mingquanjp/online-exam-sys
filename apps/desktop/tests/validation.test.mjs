@@ -106,3 +106,16 @@ test('main chạy cùng schema vectors và expected DTO sau default', async () =
   const schema = await import('../.test-output/apps/business/src/validation/schema.js');
   checkSchemaVectors(decodeObject, schema);
 });
+
+test('lịch sử và chi tiết chỉ đưa DTO đã công bố, từ chối key lạ và cursor sai', () => {
+  assert.deepEqual(commandBody('history.list', { after_id: '9007199254740993' }),
+    { after_id: '9007199254740993', limit: 20 });
+  assert.throws(() => commandBody('history.list', { after_id: null, user_id: '2' }));
+  assert.throws(() => commandBody('result.items', { attempt_id: '1', after_position: 0, limit: 6 }));
+  const base = { ...request('result.items'), ok: true, effect: 'NONE', replayed: false, error: null };
+  const item = { position: 1, selected_option: 'B', is_correct: false };
+  const page = { attempt_id: '1', items: [item], has_more: true, next_after_position: 1 };
+  assert.deepEqual(publicReply({ ...base, body: page }).body, page);
+  assert.throws(() => publicReply({ ...base, body: { ...page, next_after_position: 2 } }));
+  assert.throws(() => publicReply({ ...base, body: { ...page, items: [{ ...item, correct_option: 'A' }] } }));
+});

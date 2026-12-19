@@ -2,15 +2,7 @@ import { boolean, enumeration, exactKeys, nullableId, optionalInteger } from './
 
 export const DIFFICULTIES = ['EASY', 'MEDIUM', 'HARD'] as const;
 
-/**
- * @brief Kiểm phân trang catalog ở cả Electron main và dispatcher.
- * @param body Body catalog.list từ renderer hoặc TCP.
- * @return Cursor nullable và limit đã áp mặc định.
- */
-export function catalogListBody(body: unknown) {
-  const row = exactKeys(body, ['after_id'], ['limit']);
-  return { after_id: nullableId(row.after_id, 'after_id'), limit: optionalInteger(row, 'limit', 20, 1, 20) };
-}
+export { idPageBody as catalogListBody } from './paging.js';
 
 /**
  * @brief Kiểm các bộ lọc nullable và cursor của danh sách câu hỏi quản trị.

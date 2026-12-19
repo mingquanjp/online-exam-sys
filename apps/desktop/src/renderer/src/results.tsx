@@ -2,13 +2,12 @@ import { useEffect, useState } from 'react';
 import type { PublishedResult, RoomResults, RoomView } from '../../shared/desktop-api';
 import './results.css';
 
-const reasons = { EARLY_SUBMIT: 'Nộp sớm', TIME_EXPIRED: 'Hết thời gian', HOST_END: 'Chủ phòng kết thúc' };
-const dates = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'medium' });
-const decimals = new Intl.NumberFormat('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+import { ResultDetails } from './result-details';
+import { ResultHistoryList, resultReasons as reasons, resultDates as dates, resultDecimals as decimals } from './result-history';
 
 /**
  * @brief Hiển thị S-008 khi bài đã chốt, sau công bố chuyển sang S-011 hoặc S-012.
- * @param room Snapshot phòng của phiên hiện tại, do màn phòng đọc và làm mới.
+ * @param room Snapshot phòng hiện tại, null khi mở bài độc lập từ lịch sử hoặc luyện tập.
  * @param attemptId Bài của chính người dùng; null khi mở bảng điểm chủ phòng.
  * @param released Kết quả có thể đọc theo AttemptMeta hoặc trạng thái ENDED đã xác nhận.
  * @param connected Trạng thái kết nối của phiên hiện tại.
@@ -18,17 +17,21 @@ const decimals = new Intl.NumberFormat('vi-VN', { minimumFractionDigits: 2, maxi
  * @param onRefresh Yêu cầu màn phòng đọc lại snapshot.
  * @param onPersonal Mở điểm cá nhân từ bảng điểm phòng.
  * @param onBoard Mở bảng điểm phòng từ điểm cá nhân; chỉ truyền cho chủ phòng.
+ * @param historyEnabled Có lối mở lịch sử; tắt khi người dùng đã vào kết quả từ lịch sử.
+ * @param backLabel Nhãn quay lại phù hợp với màn gọi.
  */
-export function Results({ room, attemptId, released, connected, remaining, finalizedAt, onBack, onRefresh, onPersonal, onBoard, backLabel = '← Về phòng thi' }: {
-  room: RoomView | null; backLabel?: string; attemptId: string | null; released: boolean; connected: boolean; remaining: number;
+export function Results({ room, attemptId, released, connected, remaining, finalizedAt, onBack, onRefresh, onPersonal, onBoard, historyEnabled = true, backLabel = '← Về phòng thi' }: {
+  room: RoomView | null; historyEnabled?: boolean; backLabel?: string; attemptId: string | null; released: boolean; connected: boolean; remaining: number;
   finalizedAt?: number | null;
-  onBack: () => void; onRefresh: () => void; onPersonal?: () => void; onBoard?: () => void;
+  onBack: () => void; onRefresh?: () => void; onPersonal?: () => void; onBoard?: () => void;
 }) {
   const roomId = room?.room.room_id ?? null;
   const [data, setData] = useState<PublishedResult | RoomResults | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [query, setQuery] = useState('');
+  const [history, setHistory] = useState(false);
+  const [details, setDetails] = useState(false);
 
   useEffect(() => {
     setData(null);
@@ -55,7 +58,7 @@ export function Results({ room, attemptId, released, connected, remaining, final
         }
         const body = reply.body;
         if (reply.ok && body !== null) {
-          if ('result' in body && body.result.attempt_id === attemptId && body.result.room_id === roomId) {
+          if ('result' in body && body.result.attempt_id === attemptId && (roomId === null || body.result.room_id === roomId)) {
             setData(body.result);
             setError('');
             return;
@@ -95,9 +98,9 @@ export function Results({ room, attemptId, released, connected, remaining, final
   let personal: PublishedResult | null = null;
   let board: RoomResults | null = null;
   if (connected && released && data !== null) {
-    if ('score' in data) {
+    if ('score' in data && data.attempt_id === attemptId && (roomId === null || data.room_id === roomId)) {
       personal = data;
-    } else {
+    } else if ('items' in data && attemptId === null && data.room_id === roomId) {
       board = data;
     }
   }
@@ -114,14 +117,19 @@ export function Results({ room, attemptId, released, connected, remaining, final
   const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   const config = room?.room.config;
 
+  if (history) {
+    return <ResultsHistory onBack={() => setHistory(false)} />;
+  }
+
   return <section className="results-page" aria-labelledby="results-title">
     <header className="results-heading">
       <div><button className="link" onClick={onBack}>{backLabel}</button><h1 id="results-title" aria-live="polite">{title}</h1></div>
       <div className="results-actions">
         <button className="secondary" disabled={!connected} onClick={() => {
-          onRefresh();
+          onRefresh?.();
           setRevision((value) => value + 1);
         }}>Làm mới trạng thái</button>
+        {personal && historyEnabled && <button className="secondary" onClick={() => setHistory(true)}>Lịch sử cá nhân</button>}
         {personal && onBoard && <button className="primary" onClick={onBoard}>Bảng kết quả phòng</button>}
         {onPersonal && <button className="primary" onClick={onPersonal}>Kết quả của tôi</button>}
       </div>
@@ -162,11 +170,18 @@ export function Results({ room, attemptId, released, connected, remaining, final
         <p><strong>{personal.score.correct_count} / {personal.score.total_count}</strong></p>
         <progress aria-label="Số câu đúng" value={personal.score.correct_count} max={personal.score.total_count} />
       </article>
-      <article className="results-card"><h2>{room?.room.name ?? 'Luyện tập cá nhân'}</h2>
+      <article className="results-card"><h2>{room?.room.name ?? (personal.kind === 'PRACTICE' ? 'Luyện tập cá nhân' : 'Thi phòng #' + personal.room_id)}</h2>
         <p>Thời điểm chốt: {dates.format(personal.finalized_at)}</p>
         <p>Cách kết thúc: {reasons[personal.finalize_reason]}</p>
       </article>
     </div>}
+
+    {personal && <div className="results-actions">
+      <button className="secondary" aria-expanded={details} onClick={() => setDetails(!details)}>
+        {details ? 'Ẩn chi tiết' : 'Xem lại từng câu'}
+      </button>
+    </div>}
+    {personal && details && <ResultDetails key={personal.attempt_id} attemptId={personal.attempt_id} />}
 
     {board && room && <div className="results-board">
       <article className="results-hero"><span className="results-tag">✓ Đã công bố</span>
@@ -191,4 +206,18 @@ export function Results({ room, attemptId, released, connected, remaining, final
       </article>
     </div>}
   </section>;
+}
+
+
+/**
+ * @brief Xem chi tiết bằng màn điểm hiện có và giữ trang lịch sử khi quay lại.
+ * @param props Callback quay về màn gọi.
+ */
+export function ResultsHistory({ onBack }: { onBack(): void }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  return <>
+    <div hidden={selected !== null}><ResultHistoryList onBack={onBack} onSelect={setSelected} /></div>
+    {selected !== null && <Results key={selected} room={null} attemptId={selected} released connected
+      remaining={0} historyEnabled={false} backLabel="← Về lịch sử" onBack={() => setSelected(null)} />}
+  </>;
 }
