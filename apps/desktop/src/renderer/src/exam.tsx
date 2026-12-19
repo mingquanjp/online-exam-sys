@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AttemptItem, AttemptView, Choice, RoomView, SavedAnswer } from '../../shared/desktop-api';
+import type { AttemptItem, AttemptView, Choice, PendingOperation, RoomView, SavedAnswer } from '../../shared/desktop-api';
 import { Results } from './results';
 import './exam.css';
 
@@ -48,6 +48,9 @@ async function readExam(attemptId: string, active: () => boolean) {
   const request = { attempt_id: attemptId };
   const result = await window.desktop.getAttempt(request);
   if (!result.ok || result.body?.attempt.attempt_id !== attemptId || !active()) {
+    if (result.error?.code === 'LOCAL_OPERATION_PENDING') {
+      return null;
+    }
     throw new Error('Attempt unavailable');
   }
   const { attempt, answers } = result.body;
@@ -75,11 +78,30 @@ async function readExam(attemptId: string, active: () => boolean) {
   return { attempt, answers, items, deadline };
 }
 
-/** @brief Màn S-007 dùng phiên đã xác thực, giữ lựa chọn hiện tại riêng với ACK đã commit. */
-export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về hoạt động', publication }: {
+type ExamProps = {
   attemptId: string; onBack: () => void; connected?: boolean; backLabel?: string;
   publication?: { room: RoomView; remaining: number; onRefresh: () => void; onBoard?: () => void };
-}) {
+};
+
+/**
+ * @brief Đóng lượt đọc/sửa cũ khi mất kết nối; mở lại bài từ snapshot sau khi nối lại.
+ * @param props Bài hiện hành, trạng thái kết nối và thông tin phòng do màn cha cấp.
+ */
+export function Exam({ connected = true, backLabel = 'Về hoạt động', ...props }: ExamProps) {
+  if (!connected) {
+    return <main className="account-page"><section className="account-card">
+      <p role="status">Mất kết nối. Đang chờ đồng bộ lại bài làm.</p>
+      <button className="secondary" onClick={props.onBack}>{backLabel}</button>
+    </section></main>;
+  }
+  return <ExamSession key={props.attemptId} {...props} backLabel={backLabel} />;
+}
+
+/**
+ * @brief Hiển thị dữ liệu server và ý định riêng cho một bài trong phiên hiện hành.
+ * @param props ID bài và điều hướng được giữ trong một lượt kết nối.
+ */
+function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
   const [exam, setExam] = useState<(AttemptView & { items: AttemptItem[]; deadline: number }) | null>(null);
   const [reload, setReload] = useState(0);
   const [error, setError] = useState(false);
@@ -91,7 +113,10 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
   const [drafts, setDrafts] = useState(new Map<number, Draft>());
   const desired = useRef(new Map<number, Choice>());
   const flight = useRef(new Set<number>());
-  const alive = useRef(false);
+  const generation = useRef(0);
+  const [retryable, setRetryable] = useState<PendingOperation[]>([]);
+  const [retrying, setRetrying] = useState(false);
+  const [retryNotice, setRetryNotice] = useState('');
   const [showSubmit, setShowSubmit] = useState(false);
   const [submitPhase, setSubmitPhase] = useState<SubmitPhase>('idle');
   const submitLocked = useRef(false);
@@ -100,69 +125,121 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
     exam?.attempt.state === 'FINALIZED' || submitPhase === 'submitted');
 
   useEffect(() => {
-    alive.current = true;
-    let disposed = false;
+    const version = ++generation.current;
+    const current = () => generation.current === version;
+    let watchedPending: string | null = null;
     const api = window.desktop;
-    void api.getPendingOperations().then(async ({ items }) => {
-      if (disposed) {
-        return;
+    const unsubscribePending = api.onPendingChanged(() => {
+      if (current() && watchedPending !== null) {
+        void api.getPendingOperations().then(({ items }) => {
+          if (current() && watchedPending !== null &&
+              watchedPending !== JSON.stringify(examOperations(items, attemptId))) {
+            watchedPending = null;
+            refresh();
+          }
+        }).catch(() => {});
       }
-      // ID phòng và bài có thể trùng số; chỉ đối soát receipt của thao tác bài thi.
-      const pending = items.filter((item) => item.resource_id === attemptId &&
-        (item.type === 'answer.save' || item.type === 'attempt.submit'));
-      const unresolvedOps = [];
-      let confirmedSubmit = false;
-      for (const item of pending) {
-        if (disposed) {
+    });
+    const unsubscribeDomain = api.onDomainChanged((event) => {
+      if (current() && event.type === 'attempt.changed' && event.body.attempt_id === attemptId) {
+        refresh();
+      }
+    });
+
+    /** @brief So receipt trước rồi đọc snapshot mới, lặp lại nếu pending đổi trong lượt đọc. */
+    async function sync(): Promise<void> {
+      while (current()) {
+        const { items } = await api.getPendingOperations();
+        if (!current()) {
           return;
         }
-        if (item.status === 'UNKNOWN' && item.operation_id !== null) {
-          const reply = await api.getExamReceipt({ operation_id: item.operation_id });
-          if (reply.ok && reply.body?.found) {
-            confirmedSubmit ||= reply.body.receipt?.type === 'attempt.submit';
-            continue;
+        const pending = examOperations(items, attemptId);
+        const unresolved: PendingOperation[] = [];
+        const withoutReceipt: PendingOperation[] = [];
+        for (const item of pending) {
+          if (!current()) {
+            return;
+          }
+          if (item.status === 'UNKNOWN' && item.operation_id !== null) {
+            const reply = await api.getExamReceipt({ operation_id: item.operation_id });
+            if (reply.ok && reply.body?.found) {
+              continue;
+            }
+            if (reply.ok && reply.body?.found === false) {
+              withoutReceipt.push(item);
+            }
+          }
+          unresolved.push(item);
+        }
+        if (!current()) {
+          return;
+        }
+        const view = await readExam(attemptId, current);
+        if (view === null) {
+          continue;
+        }
+        if (!current()) {
+          return;
+        }
+        const expectedPending = JSON.stringify(unresolved);
+        if (unresolved.some((item) => item.status === 'PENDING')) {
+          watchedPending = expectedPending;
+        }
+        const latest = await api.getPendingOperations();
+        if (!current()) {
+          return;
+        }
+        if (expectedPending !== JSON.stringify(examOperations(latest.items, attemptId))) {
+          watchedPending = null;
+          continue;
+        }
+        const pendingSaves = unresolved.filter((item) => item.type === 'answer.save');
+        const open = view.attempt.state === 'OPEN';
+        const savedRows = new Map(view.answers.map((answer) => [answer.position, answer]));
+        const checks = new Map<number, Draft>();
+        for (const item of pendingSaves) {
+          if (open && item.position !== null && choices.includes(item.selected_option as Choice)) {
+            checks.set(item.position, { choice: item.selected_option as Choice, state: 'unknown' });
           }
         }
-        unresolvedOps.push(item);
-      }
-      if (disposed) {
-        return;
-      }
-      const view = await readExam(attemptId, () => !disposed);
-      if (disposed) {
-        return;
-      }
-      const unresolved = new Map<number, Draft>();
-      for (const item of unresolvedOps) {
-        if (view.attempt.state === 'OPEN' && item.type === 'answer.save' && item.position !== null &&
-            choices.includes(item.selected_option as Choice)) {
-          unresolved.set(item.position, { choice: item.selected_option as Choice, state: 'unknown' });
+        let candidates: PendingOperation[] = [];
+        if (view.attempt.writable) {
+          candidates = withoutReceipt.filter((item) => {
+            if (item.type === 'attempt.submit') {
+              return pendingSaves.length === 0;
+            }
+            return item.position !== null && item.base_revision === (savedRows.get(item.position)?.revision ?? 0);
+          });
         }
+        savedNow.current = savedRows;
+        setSaved(savedRows);
+        setDrafts(checks);
+        setRetryable(candidates);
+        setClock(performance.now());
+        setExam(view);
+        if (view.attempt.finalize_reason === 'EARLY_SUBMIT') {
+          submitLocked.current = true;
+          setSubmitPhase('submitted');
+        } else if (open && (unknownWithoutId.current || unresolved.some((item) => item.type === 'attempt.submit'))) {
+          submitLocked.current = true;
+          setSubmitPhase('unknown');
+        } else {
+          submitLocked.current = false;
+          setSubmitPhase('idle');
+        }
+        return;
       }
-      savedNow.current = new Map(view.answers.map((answer) => [answer.position, answer]));
-      setSaved(savedNow.current);
-      setDrafts(unresolved);
-      setClock(performance.now());
-      setExam(view);
-      if (confirmedSubmit || view.attempt.finalize_reason === 'EARLY_SUBMIT') {
-        submitLocked.current = true;
-        setSubmitPhase('submitted');
-      } else if (view.attempt.state !== 'FINALIZED' && (unknownWithoutId.current ||
-          unresolvedOps.some((item) => item.type === 'attempt.submit'))) {
-        submitLocked.current = true;
-        setSubmitPhase('unknown');
-      } else {
-        submitLocked.current = false;
-        setSubmitPhase('idle');
-      }
-    }).catch(() => {
-      if (!disposed) {
+    }
+
+    void sync().catch(() => {
+      if (current()) {
         setError(true);
       }
     });
     return () => {
-      disposed = true;
-      alive.current = false;
+      generation.current++;
+      unsubscribePending();
+      unsubscribeDomain();
     };
   }, [attemptId, reload]);
 
@@ -183,9 +260,10 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
       return;
     }
     // Các save đã nhận ACK, gồm cả lựa chọn được xếp sau ACK cũ. Main kiểm lại registry trước khi gửi.
+    const version = generation.current;
     setSubmitPhase('sending');
     void window.desktop.submitAttempt({ attempt_id: attemptId }).then((reply) => {
-      if (!alive.current) {
+      if (generation.current !== version) {
         return;
       }
       if (reply.ok && reply.body?.attempt_id === attemptId) {
@@ -206,7 +284,7 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
         setSubmitPhase('rejected');
       }
     }).catch(() => {
-      if (alive.current) {
+      if (generation.current === version) {
         unknownWithoutId.current = true;
         setSubmitPhase('unknown');
       }
@@ -215,7 +293,7 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
 
   /** @brief Gửi từng revision. Click nhanh chỉ đổi ý định chờ, ACK cũ cập nhật đúng lựa chọn đã gửi. */
   async function choose(at: number, choice: Choice): Promise<void> {
-    if (!connected || submitLocked.current || exam === null || !exam.attempt.writable || performance.now() >= exam.deadline ||
+    if (retrying || submitLocked.current || exam === null || !exam.attempt.writable || performance.now() >= exam.deadline ||
         drafts.get(at)?.state === 'unknown' || drafts.get(at)?.state === 'rejected') {
       return;
     }
@@ -224,13 +302,14 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
     if (flight.current.has(at)) {
       return;
     }
+    const version = generation.current;
     flight.current.add(at);
     let previous = savedNow.current.get(at);
     let next = choice;
     let failed: Draft | null = null;
     try {
       while (next !== previous?.selected_option) {
-        if (!alive.current) {
+        if (generation.current !== version) {
           return;
         }
         if (performance.now() >= exam.deadline) {
@@ -240,7 +319,7 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
         const reply = await window.desktop.saveAnswer({
           attempt_id: attemptId, position: at, selected_option: next, expected_revision: previous?.revision ?? 0,
         });
-        if (!alive.current) {
+        if (generation.current !== version) {
           return;
         }
         if (!reply.ok) {
@@ -264,9 +343,9 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
     } catch {
       failed = { choice: desired.current.get(at) ?? next, state: 'unknown' };
     } finally {
-      flight.current.delete(at);
-      desired.current.delete(at);
-      if (alive.current) {
+      if (generation.current === version) {
+        flight.current.delete(at);
+        desired.current.delete(at);
         const outcome = failed;
         setDrafts((rows) => {
           const updated = new Map(rows);
@@ -283,14 +362,48 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
 
   /** @brief Đọc lại bài và revision sau lỗi; registry còn UNKNOWN thì vẫn khóa câu tương ứng. */
   function refresh(): void {
+    generation.current++;
+    flight.current.clear();
+    desired.current.clear();
     setExam(null);
+    setShowSubmit(false);
+    setRetryable([]);
+    setRetrying(false);
     setError(false);
     setReload((value) => value + 1);
   }
 
+  /**
+   * @brief Xác nhận lại ý định cũ. Main giữ operation ID và body, UI chỉ đọc lại kết quả mới.
+   * @param item Thao tác chưa có biên nhận, đã được đối chiếu với snapshot.
+   */
+  async function retry(item: PendingOperation): Promise<void> {
+    if (retrying || exam === null || !exam.attempt.writable || performance.now() >= exam.deadline ||
+        item.operation_id === null || !retryable.includes(item) || flight.current.size !== 0) {
+      return;
+    }
+    const version = generation.current;
+    setRetrying(true);
+    setRetryNotice('');
+    try {
+      const reply = await window.desktop.retryExam({ operation_id: item.operation_id });
+      if (version === generation.current && !reply.ok) {
+        setRetryNotice('Chưa xác nhận được thao tác. Hãy kiểm tra trạng thái đã lưu.');
+      }
+    } catch {
+      if (version === generation.current) {
+        setRetryNotice('Chưa xác nhận được thao tác. Hãy kiểm tra kết nối.');
+      }
+    } finally {
+      if (version === generation.current) {
+        refresh();
+      }
+    }
+  }
+
   /** @brief Khóa lựa chọn mới ngay khi xác nhận, giữ các save đang chạy đến khi có kết quả. */
   function confirmSubmit(): void {
-    if (!connected || submitLocked.current || exam === null || !exam.attempt.writable || performance.now() >= exam.deadline) {
+    if (retrying || submitLocked.current || exam === null || !exam.attempt.writable || performance.now() >= exam.deadline) {
       return;
     }
     submitLocked.current = true;
@@ -299,7 +412,7 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
   }
 
   if (publication && showingResults) {
-    return <Results room={publication.room} attemptId={attemptId} connected={connected}
+    return <Results room={publication.room} attemptId={attemptId} connected
       released={publication.room.room.state === 'ENDED' || exam?.attempt.result_available === true}
       remaining={publication.remaining} finalizedAt={exam?.attempt.finalized_at}
       onRefresh={publication.onRefresh} onBack={onBack} onBoard={publication.onBoard} />;
@@ -314,10 +427,10 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
   const item = exam.items[position - 1];
   const draft = drafts.get(position);
   const confirmed = saved.get(position);
-  const selected = draft?.choice ?? confirmed?.selected_option;
+  const selected = draft?.state === 'saving' ? draft.choice : confirmed?.selected_option;
   const seconds = Math.max(0, Math.ceil((exam.deadline - clock) / 1000));
   const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  const locked = !connected || !exam.attempt.writable || seconds === 0 || submitPhase !== 'idle';
+  const locked = retrying || !exam.attempt.writable || seconds === 0 || submitPhase !== 'idle';
   const saving = [...drafts.values()].some((row) => row.state === 'saving');
   const submitting = submitPhase === 'waiting' || submitPhase === 'sending';
   const blank = exam.attempt.total_count - new Set([...saved.keys(), ...drafts.keys()]).size;
@@ -346,7 +459,10 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
   if (draft?.state === 'saving') {
     status = `Đang lưu · ${draft.choice}`;
   } else if (draft?.state === 'unknown') {
-    status = 'Chưa xác nhận lưu. Đồng bộ để kiểm tra lựa chọn đã lưu.';
+    status = 'Chưa xác nhận lưu lựa chọn ' + draft.choice + '.';
+    if (confirmed) {
+      status += ' Máy chủ đã lưu · ' + confirmed.selected_option;
+    }
   } else if (draft?.state === 'rejected') {
     status = 'Máy chủ chưa lưu lựa chọn mới. Đồng bộ trước khi chọn lại.';
   } else if (confirmed) {
@@ -361,6 +477,17 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
     </header>
     <div className="exam-content">
       <p className="exam-status" data-state={draft?.state ?? (confirmed ? 'saved' : '')} role="status">{status}</p>
+      {retryNotice && <p className="notice" role="status">{retryNotice}</p>}
+      {retryable.length > 0 && seconds > 0 && <section className="notice" aria-label="Thao tác chưa xác nhận">
+        {retryable.map((item) => {
+          let label = 'Xác nhận gửi lại lệnh nộp';
+          if (item.type === 'answer.save') {
+            label = 'Xác nhận lưu lại câu ' + item.position + ' · ' + item.selected_option;
+          }
+          return <button key={item.request_id} className="secondary" disabled={retrying || saving || submitting}
+            onClick={() => void retry(item)}>{label}</button>;
+        })}
+      </section>}
       {submitStatus && <p className="notice" role="status">{submitStatus}</p>}
       {seconds === 0 && exam.attempt.state === 'OPEN' && submitPhase !== 'submitted' &&
         <p className="notice" role="status">Đã hết thời gian. Đồng bộ lại để kiểm tra trạng thái chốt bài.</p>}
@@ -408,11 +535,22 @@ export function Exam({ attemptId, onBack, connected = true, backLabel = 'Về ho
       <button className="secondary" disabled={position === exam.attempt.total_count}
         onClick={() => setPosition(position + 1)}>Câu tiếp theo</button>
       {(drafts.size > 0 || seconds === 0 || submitPhase === 'save-blocked' || submitPhase === 'unknown' || submitPhase === 'rejected') &&
-        <button className="secondary" disabled={saving || submitting} onClick={refresh}>Đồng bộ lại</button>}
-      <button className="secondary exam-back" disabled={saving || submitting} onClick={onBack}>{backLabel}</button>
+        <button className="secondary" disabled={retrying || saving || submitting} onClick={refresh}>Đồng bộ lại</button>}
+      <button className="secondary exam-back" disabled={retrying || saving || submitting} onClick={onBack}>{backLabel}</button>
       <button className="primary" disabled={locked} onClick={() => setShowSubmit(true)}>Nộp bài của tôi</button>
     </nav>
     {showSubmit && <SubmitDialog saved={saved.size} unresolved={drafts.size} blank={blank} total={exam.attempt.total_count}
       timedOut={seconds === 0} room={exam.attempt.room_id !== null} onCancel={() => setShowSubmit(false)} onConfirm={confirmSubmit} />}
   </main>;
+}
+
+/**
+ * @brief Lấy pending bài thi hiện tại; ID phòng có thể trùng ID bài.
+ * @param items Registry public của phiên hiện hành.
+ * @param attemptId Bài mà màn hình đang đọc.
+ * @returns Các lệnh lưu/nộp cùng ID bài.
+ */
+function examOperations(items: PendingOperation[], attemptId: string): PendingOperation[] {
+  return items.filter((item) => item.resource_id === attemptId &&
+    (item.type === 'answer.save' || item.type === 'attempt.submit'));
 }

@@ -2,7 +2,7 @@ import { ROOM_WRITES } from './room-dto.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { ClientConfig } from '../../../business/src/config/config.js';
-import { exactKeys, enumeration, integer, text, id, ValidationError } from '../../../business/src/validation/schema.js';
+import { exactKeys, enumeration, integer, text, id, hexId, ValidationError } from '../../../business/src/validation/schema.js';
 import type { ClientStatus, ExamReceipt, PendingOperation, Reply, BankReceipt } from '../shared/desktop-api.js';
 import { ACCOUNT_READS, COMMANDS, AUTH_STATES, TRANSPORTS, commandBody, publicUser, publicReply, type Command } from './client-dto.js';
 import { IpcInput, IpcOutput, encodeIpc, drainDiagnostics } from './client-stream.js';
@@ -16,6 +16,7 @@ interface Pending {
   resolve: ((reply: Reply) => void) | null;
   timer: NodeJS.Timeout;
   receiptFor?: Pending;
+  retryOf?: Pending;
 }
 
 export interface BridgeOptions {
@@ -100,6 +101,31 @@ export class ClientBridge {
   }
 
   /**
+   * @brief Gửi lại đúng thao tác bài thi UNKNOWN sau khi người dùng xác nhận trên snapshot mới.
+   * @param input Chỉ nhận ID thao tác; main lấy lại body gốc từ metadata, không nhận lựa chọn mới.
+   * @returns ACK hoặc lỗi nếu pending đã đổi, mất quyền hoặc sai kết quả.
+   */
+  retryExam(input: unknown): Promise<Reply> {
+    const body = exactKeys(input, ['operation_id']);
+    const operationId = hexId(body.operation_id, 'operation_id');
+    const retry = [...this.pending.values()].find((p) => p.item.operation_id === operationId &&
+      p.item.status === 'UNKNOWN' && p.epoch === this.epoch && p.userId === this.state.user?.user_id &&
+      p.item.server_instance_id === this.state.server_instance_id);
+    if (retry && this.state.transport === 'CONNECTED' && this.state.auth === 'AUTHENTICATED') {
+      const item = retry.item;
+      if (item.type === 'answer.save') {
+        return this.send('answer.save', { attempt_id: item.resource_id, position: item.position,
+          selected_option: item.selected_option, expected_revision: item.base_revision }, retry);
+      }
+      if (item.type === 'attempt.submit') {
+        return this.send('attempt.submit', { attempt_id: item.resource_id }, retry);
+      }
+    }
+    return Promise.resolve(localFailure({ type: 'operation.get', request_id: randomBytes(16).toString('hex'),
+      operation_id: operationId }, 'LOCAL_OPERATION_PENDING'));
+  }
+
+  /**
    * @brief Nhận một ý định đã qua source guard; main cấp IPC/op ID, không chờ renderer giữ Promise.
    * @param type Lệnh đã khai báo trong whitelist.
    * @param value Input được kiểm theo lệnh trước khi chuyển cho C.
@@ -108,6 +134,11 @@ export class ClientBridge {
    * @note API nội bộ, không xuất type hoặc envelope tùy ý qua preload. Không tự retry/replay.
    */
   request(type: Command, value: unknown, receiptScope?: 'exam' | 'bank'): Promise<Reply> {
+    return this.send(type, value, undefined, receiptScope);
+  }
+
+  /** @brief Dùng chung đường gửi IPC; retry chỉ nhận từ registry nội bộ. */
+  private send(type: Command, value: unknown, retry?: Pending, receiptScope?: 'exam' | 'bank'): Promise<Reply> {
     enumeration(type, COMMANDS, 'type');
     const roomWrite = ROOM_WRITES.includes(type as (typeof ROOM_WRITES)[number]);
     const ref = { request_id: randomBytes(16).toString('hex'), operation_id: null as string | null, type };
@@ -127,7 +158,7 @@ export class ClientBridge {
     }
     const examWrite = type === 'answer.save' || type === 'attempt.submit';
     if (examWrite || roomWrite || bankWrite) {
-      ref.operation_id = randomBytes(16).toString('hex');
+      ref.operation_id = retry?.item.operation_id ?? randomBytes(16).toString('hex');
     }
     if (this.failed || this.exited || this.state.bridge !== 'READY' || (this.closing && type !== 'local.shutdown')) {
       return Promise.resolve(localFailure(ref, 'LOCAL_BRIDGE_CLOSED'));
@@ -146,7 +177,7 @@ export class ClientBridge {
     }
     // Chừa một lượt đọc receipt khi cả 32 slot đang giữ thao tác cần đối soát.
     const limit = type === 'operation.get' ? 33 : 32;
-    if (this.pending.size >= limit) {
+    if (this.pending.size >= limit && retry === undefined) {
       if (type === 'auth.logout') {
         // Không còn slot để gửi logout: đóng child/TCP, không bỏ qua ý định thoát phiên local.
         this.fail('LOCAL_BRIDGE_CLOSED');
@@ -164,8 +195,9 @@ export class ClientBridge {
     if (bankWrite && items.some((item) => item.operation_id !== null && item.type.startsWith('admin.'))) {
       return Promise.resolve(localFailure(ref, 'LOCAL_OPERATION_PENDING'));
     }
-    if (examWrite && items.some((item) => item.resource_id === body.attempt_id &&
-        (item.type === 'attempt.submit' || (type === 'attempt.submit' && item.type === 'answer.save')))) {
+    if (examWrite && items.some((item) => item.request_id !== retry?.item.request_id && item.resource_id === body.attempt_id &&
+        (item.type === 'attempt.submit' || (item.type === 'answer.save' &&
+          (type === 'attempt.submit' || item.position === body.position))))) {
       return Promise.resolve(localFailure(ref, 'LOCAL_OPERATION_PENDING'));
     }
     let receiptFor: Pending | undefined;
@@ -199,6 +231,7 @@ export class ClientBridge {
       if (type === 'answer.save') {
         item.position = body.position as number;
         item.selected_option = body.selected_option as string;
+        item.base_revision = body.expected_revision as number;
       }
       if (type === 'admin.topic.update') {
         item.resource_id = body.topic_id as string;
@@ -209,7 +242,10 @@ export class ClientBridge {
         item.resource_id = (body.room_id as string | undefined) ?? null;
       }
       const p: Pending = { item, userId: this.state.user?.user_id ?? null, epoch: this.epoch,
-        writeVersion: this.writeVersion, forwarded: false, resolve, receiptFor, timer: setTimeout(() => this.fail('LOCAL_TIMEOUT'), timeout) };
+        writeVersion: this.writeVersion, forwarded: false, resolve, receiptFor, retryOf: retry, timer: setTimeout(() => this.fail('LOCAL_TIMEOUT'), timeout) };
+      if (retry !== undefined) {
+        this.pending.delete(retry.item.request_id);
+      }
       this.pending.set(item.request_id, p);
       if (item.operation_id !== null) {
         this.writeVersion++;
@@ -323,7 +359,7 @@ export class ClientBridge {
       this.finish(p, localFailure(p.item, 'FORBIDDEN'));
       return;
     }
-    if (reply.type === 'state.get' && p.writeVersion !== this.writeVersion) {
+    if ((reply.type === 'state.get' || reply.type === 'attempt.get') && p.writeVersion !== this.writeVersion) {
       // Pending đổi giữa lượt đọc: caller phải đọc registry + state mới trước mở sửa.
       this.finish(p, localFailure(p.item, 'LOCAL_OPERATION_PENDING'));
       return;
@@ -364,8 +400,9 @@ export class ClientBridge {
           throw new Error('IPC bank receipt correlation');
         }
       }
-      this.pending.delete(tracked.request_id);
-      this.writeVersion++;
+      if (this.pending.delete(tracked.request_id)) {
+        this.writeVersion++;
+      }
     }
     if (reply.ok && reply.type === 'local.connect') {
       const instance = reply.body!.server_instance_id as string;
@@ -507,7 +544,15 @@ export class ClientBridge {
       p.item.status = 'UNKNOWN';
     } else {
       this.pending.delete(p.item.request_id);
+      // Lỗi trước khi server kiểm bài/receipt chưa kết luận được thao tác gốc đã ghi hay chưa.
+      const code = reply.error?.code ?? '';
+      const obsolete = code === 'REVISION_CONFLICT' || code === 'DEADLINE_EXCEEDED' || code === 'ATTEMPT_FINALIZED';
+      if (p.retryOf && p.epoch === this.epoch && !reply.ok && !obsolete) {
+        const original = p.retryOf;
+        this.pending.set(original.item.request_id, original);
+      }
     }
+    p.retryOf = undefined;
     resolve?.(reply);
     if (!p.item.type.startsWith('local.')) {
       this.options.onChanged('pending');
