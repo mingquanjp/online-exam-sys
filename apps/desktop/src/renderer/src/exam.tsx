@@ -272,7 +272,7 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
           if (current === null) {
             return null;
           }
-          return { ...current, attempt: { ...current.attempt, ...finalized, writable: false } };
+          return { ...current, attempt: { ...current.attempt, ...finalized, writable: false, result_available: current.attempt.room_id === null } };
         });
         setSubmitPhase('submitted');
       } else if (reply.effect === 'UNKNOWN' || reply.ok) {
@@ -411,6 +411,10 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
     setSubmitPhase('waiting');
   }
 
+  if (!publication && exam?.attempt.room_id === null && exam.attempt.state === 'FINALIZED' && exam.attempt.result_available) {
+    return <Results room={null} attemptId={attemptId} released connected remaining={0}
+      onBack={onBack} onRefresh={refresh} backLabel="← Về hoạt động" />;
+  }
   if (publication && showingResults) {
     return <Results room={publication.room} attemptId={attemptId} connected
       released={publication.room.room.state === 'ENDED' || exam?.attempt.result_available === true}
