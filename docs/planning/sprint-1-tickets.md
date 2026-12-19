@@ -1964,6 +1964,8 @@ Thành viên: Nguyễn Minh Quân và Đặng Hoàng Quân. Reviewer là ngườ
 
 **Phạm vi:** Định dạng timestamp/severity/correlation IDs, line 1 KiB, queue 1 MiB, dropped counter và rotation 5×10 MiB theo destination đã chọn. C đọc stderr child qua poll; Node/module phát log theo cùng quy tắc lọc. Không xây logging framework.
 
+**Làm rõ khi kiểm tải SCRUM-62:** I/O file thuộc worker; enqueue có thể chờ mutex queue RAM, không cam kết thời gian chờ cố định. Giữ cap và cách đếm drop theo [hợp đồng logger](../../src/server/bridge/README.md#log-và-stderr--scrum-37).
+
 **Các bước thực hiện:**
 
 1. Định dạng timestamp/severity/correlation IDs, line 1 KiB, queue 1 MiB, dropped counter và rotation 5×10 MiB theo destination đã chọn.

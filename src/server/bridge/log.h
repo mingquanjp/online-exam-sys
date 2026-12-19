@@ -49,6 +49,7 @@ typedef struct {
  * Lỗi pthread/cấp phát trả NULL. Lỗi sink được báo qua stats, không qua stdout.
  * Không chạy đồng thời hai writer vào cùng directory. Emit/drain/close thuộc
  * cùng luồng producer (launcher/reactor); worker không gọi lại reactor/DB.
+ * Enqueue có thể chờ mutex RAM; mutex không được giữ trong I/O file.
  */
 LogWriter *log_writer_create(const char *directory);
 bool log_emit(LogWriter *writer, const LogRecord *record);
@@ -76,7 +77,10 @@ typedef struct {
 void log_stderr_drain(LogStderr *reader, int fd, LogWriter *writer);
 
 #ifdef EXAM_LOG_TESTING
+#include <pthread.h>
 #include <sys/types.h>
+/* Chỉ test: mutex borrowed; giữ writer sống và unlock trước close. */
+pthread_mutex_t *log_test_queue_mutex(LogWriter *writer);
 /* Chỉ test: dừng worker trước syscall, để kiểm cap khi sink chưa tiến triển. */
 void log_test_pause(LogWriter *writer, bool paused);
 /* Chỉ test: điều khiển short read/EINTR; NULL khôi phục read hệ thống. */

@@ -660,8 +660,10 @@ và giới hạn theo tài liệu 04. Lỗi logging không cho phép ACK trướ
 
 SCRUM-37 dùng một thread C chung chỉ ghi/rotate file; reactor vẫn sở hữu toàn
 bộ socket trên một luồng. Node phát JSONL metadata qua stderr pipe riêng, C
-drain trong cùng poll với TCP rồi enqueue có cap, không chờ disk. Hợp đồng,
-counter và vòng đời tại [bridge logger](../src/server/bridge/README.md#log-và-stderr--scrum-37).
+drain trong cùng poll với TCP rồi enqueue có cap. Enqueue có thể chờ mutex
+queue trong RAM; worker nhả mutex trước I/O file. Không cam kết thời gian chờ
+mutex cố định. Xem [hợp đồng logger](../src/server/bridge/README.md#log-và-stderr--scrum-37)
+về counter và vòng đời.
 
 ## 11. Khởi động, tắt và lỗi máy chủ
 

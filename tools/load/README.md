@@ -347,9 +347,16 @@ node --test apps/business/tests/load-metrics.test.mjs apps/business/tests/log.te
 
 ## Chuẩn bị ca steady/login Linux–LAN — SCRUM-62
 
-Phần này dùng lại driver/scheduler, sampler và report SCRUM-58. Không thay
-seed hay verifier của SCRUM-59. Nhánh SCRUM-62 dựa trên PR #55; ghép provider
-trước khi nghiệm thu. Ca ngắn qua server thật chỉ kiểm công cụ, chưa là LT đạt.
+Phần này dùng lại driver/scheduler, sampler và report SCRUM-58, đã ghép
+behavior nhóm, seed và verifier SCRUM-59 từ main. `run` nhận `groups`,
+`schedule` và `auth_accounts`: một runner giữ cả nhóm thi và lịch login
+riêng. Ca ngắn qua server thật chỉ kiểm tích hợp, chưa là nghiệm thu tải/LAN.
+
+[Lượt kiểm local ngày 19/12/2026](../../docs/verification/scrum-62-local-load-2026-12-19/README.md)
+đã chạy đủ 900 giây với 5/20/50 bot và 50 bot có login xen tải; ba đợt 50 login
+riêng đều hoàn tất. Sau sửa mutex queue log RAM, bảy lượt chạy lại đạt tải,
+DB và trace; C/Node cùng ghi nhận 0 log drop. LAN/hai Electron chưa chạy, nên
+SCRUM-62 vẫn chưa đủ nghiệm thu. Bảng trước/sau và giới hạn ở tài liệu trên.
 
 ### Trình tự và tài khoản
 
@@ -363,7 +370,7 @@ trước khi nghiệm thu. Ca ngắn qua server thật chỉ kiểm công cụ, 
    hiện có 50 USER; LT-10 cần **thêm 10 USER thử riêng** được đăng ký trước
    cửa sổ đo qua API hiện có, cùng mật khẩu USER test để dùng prompt của driver.
    Không dùng ADMIN làm nhóm auth, không chia 50 USER thành 40 thi + 10 auth.
-   SCRUM-59 bàn giao seed/behavior/verifier đủ cho ca chính thức.
+   Giữ cách seed/đăng ký hiện có; không sửa DB trực tiếp để thêm USER.
 4. Chạy tăng tải 5 → 20 → 50, mỗi lượt kết thúc sạch trước lượt sau. Chờ ít
    nhất 60 giây từ lần auth cuối trước lượt kế tiếp để rate limit không lẫn ca.
    Không tăng timeout/cap ngoài đặc tả, giảm scrypt hoặc thay thời lượng bài
@@ -429,7 +436,14 @@ DB/disk/NIC và tình trạng thiếu/drop trace. Không coi lưu lượng NIC l
 ứng dụng. Đối chiếu số liệu trước warmup/sau drain qua các lượt, không kết luận
 leak chỉ vì allocator giữ cache.
 
-### Điều kiện hoàn tất còn chờ tích hợp
+### Kiểm tích hợp và điều kiện hoàn tất
+
+Regression `test_profile_integration.py` dùng server C/Node/SQLite thật: hai
+phòng 2+3 bot cùng scheduler, xen ba login bằng USER riêng rồi nộp/kết thúc.
+Sau khi dừng server, verifier SCRUM-59 kiểm ACK/revision/receipt/fingerprint,
+snapshot và điểm; kiểm riêng cả 10 USER auth không có attempt hoặc activity.
+Ca S và cấu hình 100 câu M đều giữ nhãn `preview`, không áp gate latency hay
+coi lịch rút ngắn là 9000 saves/900 s.
 
 - Chạy các LT chính **3 lượt** theo 04 §8; mỗi lượt mới dùng run ID riêng,
    DB test được chuẩn bị có kiểm soát và cấu hình/seed được ghi lại. Dừng sạch,
@@ -438,7 +452,7 @@ leak chỉ vì allocator giữ cache.
 - LT-02/LT-10: đủ 9000 logical saves/900 s trong bài 1200 s, read mỗi 5 s,
   ping mỗi 10 s; p95≤250 ms, p99≤1 s, không mất/lẫn ACK, missed slot hay lỗi
   BUSY/timeout bất ngờ. LT-09: 50 login hoàn tất ≤60 s, báo p50/p95/max và auth queue.
-- Ghép behavior/seed/oracle SCRUM-59; SCRUM-63 đối soát ACK/revision/receipt,
+- SCRUM-63 đối soát ACK/revision/receipt,
   điểm, quyền và activity theo cùng run ID trên DB đã dừng sạch. Driver PASS
   không tự đổi `acceptance` thành PASS; thiếu oracle/LAN/tài nguyên ghi đúng giới hạn.
 - Burst save phối hợp SCRUM-72: cùng run ID, ít nhất 20 đợt, mẫu burst tách khỏi

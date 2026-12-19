@@ -5,6 +5,11 @@ Ngày tự kiểm: 08/12/2026. Nguồn: [EXAM-T46](sprint-1-tickets.md#exam-t46)
 Base `main`: `8d5bbe2`; nhánh `feature/SCRUM-37-bounded-logging`.
 Minh Quân triển khai; cần Hoàng Quân review chéo trước merge.
 
+Lưu ý lịch sử: bản SCRUM-37 dưới đây dùng trylock. Khi kiểm tải SCRUM-62,
+Minh Quân đồng ý đổi sang `pthread_mutex_lock` cho queue RAM để tránh mất trace
+do tranh chấp mutex; cap và worker ghi file giữ nguyên. Xem hành vi hiện tại
+tại [bridge README](../../src/server/bridge/README.md#log-và-stderr--scrum-37).
+
 ## Đầu ra và lựa chọn kỹ thuật
 
 - [Logger C](../../src/server/bridge/log.c) dùng một pthread cho file I/O và
