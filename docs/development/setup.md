@@ -240,6 +240,38 @@ npm run check kiểm tra desktop và business cùng lúc.
 Server C runtime spawn Node executable và compiled business entry bằng argv
 trực tiếp, giữ khóa DB và pipe theo config/README. Build business trước serve.
 
+### Sao lưu và khôi phục DB thử nghiệm (SCRUM-71)
+
+1. Kết thúc các phòng đang chạy và kiểm tra mọi bài đã đóng. Dừng server bằng
+   `SIGTERM` và đợi tiến trình thoát với mã 0.
+2. Chuẩn bị thư mục đích và một config khôi phục có `database_path` trỏ tới
+   file mới. Các thư mục chứa DB và archive cần quyền ghi để launcher lấy khóa.
+3. Từ thư mục repo, chạy sau khi build native và business:
+
+   ```sh
+   build/dev/bin/exam-server --backup /tmp/exam-backups/sprint.sqlite3 --config /tmp/exam-fixture/server.json
+   build/dev/bin/exam-server --restore /tmp/exam-backups/sprint.sqlite3 --config /tmp/exam-fixture/restore.json
+   sha256sum /tmp/exam-backups/sprint.sqlite3 /tmp/exam-fixture/restored.sqlite3
+   ```
+
+   Ví dụ trên giả định `restore.json` dùng `/tmp/exam-fixture/restored.sqlite3`.
+   Hai lệnh in SHA-256 khi thành công. Hai giá trị phải khớp với kết quả
+   `sha256sum` trước khi chạy server bằng `--config /tmp/exam-fixture/restore.json`
+   để đọc lại điểm và receipt.
+
+Launcher dùng cùng khóa DB với server và lấy thêm khóa cho archive. Cả hai
+lệnh từ chối khi nguồn còn `-wal`, `-shm` hoặc `-journal`, hoặc khi đích đã
+tồn tại. Giữ nguyên file `.lock` giữa các lần chạy. Nếu còn file phụ SQLite,
+giữ chúng cùng DB để xử lý bằng quy trình dừng hoặc phục hồi của SQLite.
+[SQLite WAL](https://sqlite.org/wal.html#the_wal_file)
+
+Lệnh sao lưu dùng API backup của SQLite và từ chối dữ liệu có phòng RUNNING
+hoặc bài OPEN. Bản sao và bản khôi phục đều được kiểm schema, toàn vẹn và khóa
+ngoại trước khi công bố. Nếu khôi phục một bản hợp lệ vẫn chứa bài OPEN, bước
+startup tiếp tục áp dụng K07. Chạy lại ca đối soát TCP và DB thử nghiệm bằng
+`npm run test:cold-backup`.
+[Node SQLite API](https://nodejs.org/download/release/v24.15.0/docs/api/sqlite.html)
+
 ## 7. Thư mục và cấu hình
 
 | Vị trí | Trách nhiệm |
