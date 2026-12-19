@@ -3,6 +3,7 @@ import { clockNow, type ClockNow } from './clock.js';
 
 interface DeadlineEntry {
   deadline: bigint;
+  wakeAt: bigint;
   onDue: (() => void) | null;
 }
 
@@ -39,15 +40,33 @@ export class DeadlineTimers {
    * @brief Đăng ký/thay lịch sau COMMIT, trước command tiếp theo; không tự tính hoặc gia hạn deadline.
    * @param ref ROOM cho hạn chờ/thi, PRACTICE cho bài luyện tập; ID nội bộ đã validate.
    * @param deadline Hạn monotonic đã xác định bởi use case.
-   * @param onDue Callback đồng bộ chạy qua dispatcher, phải đọc lại state và tự sở hữu transaction.
+   * @param onDue Callback đồng bộ qua dispatcher; null chỉ giữ hạn để xét write, chưa gắn xử lý khi hết giờ.
+   * Callback phải đọc lại state và tự sở hữu transaction; RoomService đã nối xử lý hạn thi.
    * @note Không gọi trong transaction; rollback giữ lịch trước đó. onDue không là bằng chứng commit.
    */
-  register(ref: ActivityRef, deadline: bigint, onDue: () => void): void {
+  register(ref: ActivityRef, deadline: bigint, onDue: (() => void) | null): void {
     this.requireIdleTransaction();
     if (this.stopped) {
       throw new Error('Deadline timers stopped');
     }
-    this.entries.set(`${ref.kind}:${ref.id}`, { deadline, onDue });
+    this.entries.set(`${ref.kind}:${ref.id}`, { deadline, wakeAt: deadline, onDue });
+    this.armWakeup();
+  }
+
+  /**
+   * @brief Hẹn thử chốt lại sau lỗi DB, giữ nguyên deadline để tiếp tục khóa write quá hạn.
+   * @param ref Resource đã có lịch; caller chỉ dùng khi transaction đã rollback an toàn.
+   * @param wakeAt Mốc monotonic thử lại, không phải hạn nghiệp vụ mới.
+   * @param onDue Callback đồng bộ qua dispatcher như register.
+   */
+  retry(ref: ActivityRef, wakeAt: bigint, onDue: () => void): void {
+    this.requireIdleTransaction();
+    const key = `${ref.kind}:${ref.id}`;
+    const entry = this.entries.get(key);
+    if (this.stopped || entry === undefined) {
+      throw new Error('Retry requires an active deadline');
+    }
+    this.entries.set(key, { deadline: entry.deadline, wakeAt, onDue });
     this.armWakeup();
   }
 
@@ -69,7 +88,7 @@ export class DeadlineTimers {
   runDue(): number {
     this.requireIdleTransaction();
     const now = this.now().mono_ms;
-    const due = [...this.entries].filter(([, entry]) => entry.onDue !== null && entry.deadline <= now)
+    const due = [...this.entries].filter(([, entry]) => entry.onDue !== null && entry.wakeAt <= now)
       .sort(([, left], [, right]) => {
         if (left.deadline < right.deadline) {
           return -1;
@@ -122,8 +141,8 @@ export class DeadlineTimers {
     }
     let nearest: bigint | undefined;
     for (const entry of this.entries.values()) {
-      if (entry.onDue !== null && (nearest === undefined || entry.deadline < nearest)) {
-        nearest = entry.deadline;
+      if (entry.onDue !== null && (nearest === undefined || entry.wakeAt < nearest)) {
+        nearest = entry.wakeAt;
       }
     }
     if (nearest === undefined) {

@@ -197,7 +197,7 @@ xác minh automation, nên nhóm cập nhật trạng thái thủ công theo wor
 | Tài liệu | Đối chiếu nguồn/link và `git diff --check`. Nếu sửa ticket, chạy `python3 tools/jira/prepare_backlog.py`. |
 | C | `cmake --preset dev`, `cmake --build --preset dev --parallel`, `ctest --preset dev`; thêm ca chức năng/lỗi theo AC khi triển khai. Hiện CTest chỉ có hai smoke test --version. |
 | TypeScript/desktop/business | `npm run check`; business runtime nền có `npm run check:business`. Thay đổi UI cần thử luồng UI thực. |
-| Công cụ Jira | `python3 -m unittest discover -s tools/jira -p 'test_*sprint1.py' -v` và các mode offline liên quan. Fake Jira không chứng minh API thật. |
+| Công cụ Jira | `python3 -m unittest discover -s tools/jira -p 'test_*sprint*.py' -v` và các mode offline liên quan. Fake Jira không chứng minh API thật. |
 | Network/DB/tải | Dùng ca theo ticket và 03/04; ghi command, run ID, môi trường và kết quả. Test ứng dụng chưa có phải được bổ sung, không lấy probe thành phần làm nghiệm thu 50 người. |
 
 Chạy kiểm theo thay đổi; không bắt PR chỉ sửa câu chữ build toàn bộ app. Trước

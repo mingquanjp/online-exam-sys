@@ -12,21 +12,32 @@ export function bindDesktopIpc(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, b
   source: () => { contents: WebContents; url: string } | null): () => void {
   const routes: Record<string, (input: unknown) => unknown> = {
     [CHANNELS.connect]: () => bridge.connect(),
-    [CHANNELS.status]: async () => {
-      if (bridge.status.bridge === 'READY') {
-        await bridge.request('local.status', {});
-      }
-      return bridge.status;
-    },
+    [CHANNELS.status]: () => bridge.refreshStatus(),
     [CHANNELS.register]: (input) => bridge.request('auth.register', input),
+    [CHANNELS.currentState]: () => bridge.request('state.get', {}),
     [CHANNELS.login]: (input) => bridge.request('auth.login', input),
     [CHANNELS.logout]: () => bridge.request('auth.logout', {}),
     [CHANNELS.saveAnswer]: (input) => bridge.request('answer.save', input),
+    [CHANNELS.submitAttempt]: (input) => bridge.request('attempt.submit', input),
+    [CHANNELS.getExamReceipt]: (input) => bridge.request('operation.get', input),
+    [CHANNELS.getAttempt]: (input) => bridge.request('attempt.get', input),
+    [CHANNELS.listAttemptItems]: (input) => bridge.request('attempt.items', input),
     [CHANNELS.listCatalog]: (input) => bridge.request('catalog.list', input),
     [CHANNELS.listAdminQuestions]: (input) => bridge.request('admin.question.list', input),
+    [CHANNELS.listRooms]: (input) => bridge.request('room.list', input),
+    [CHANNELS.getRoom]: (input) => bridge.request('room.get', input),
+    [CHANNELS.getResult]: (input) => bridge.request('result.get', input),
+    [CHANNELS.getRoomResults]: (input) => bridge.request('room.results', input),
+    [CHANNELS.createRoom]: (input) => bridge.request('room.create', input),
+    [CHANNELS.configureRoom]: (input) => bridge.request('room.configure', input),
+    [CHANNELS.joinRoom]: (input) => bridge.request('room.join', input),
+    [CHANNELS.leaveRoom]: (input) => bridge.request('room.leave', input),
+    [CHANNELS.cancelRoom]: (input) => bridge.request('room.cancel', input),
+    [CHANNELS.startRoom]: (input) => bridge.request('room.start', input),
+    [CHANNELS.endRoom]: (input) => bridge.request('room.end', input),
     [CHANNELS.pending]: () => bridge.getPendingOperations(),
   };
-  const noArguments: readonly string[] = [CHANNELS.connect, CHANNELS.status, CHANNELS.logout, CHANNELS.pending];
+  const noArguments: readonly string[] = [CHANNELS.connect, CHANNELS.status, CHANNELS.currentState, CHANNELS.logout, CHANNELS.pending];
   for (const [channel, handle] of Object.entries(routes)) {
     ipc.handle(channel, (event: IpcMainInvokeEvent, input: unknown) => {
       try {

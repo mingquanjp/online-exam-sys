@@ -14,6 +14,14 @@ export interface ClientStatus {
   bridge: 'STARTING' | 'READY' | 'CLOSED';
 }
 
+export interface CurrentState {
+  user: User;
+  activity: { kind: 'NONE' | 'ROOM' | 'PRACTICE'; room_id: string | null; attempt_id: string | null };
+  server_time_ms: number;
+}
+
+export type StateReply = Omit<Reply, 'body'> & { body: CurrentState | null };
+
 export interface PendingOperation {
   request_id: string;
   operation_id: string | null;
@@ -43,19 +51,91 @@ export interface SaveAnswer {
   expected_revision: number;
 }
 
-export type Difficulty = 'EASY' | 'MEDIUM' | 'HARD';
-
-export interface CatalogFilter {
-  after_id: string | null;
-  limit?: number;
+export type Choice = SaveAnswer['selected_option'];
+export type SavedAnswer = Pick<SaveAnswer, 'position' | 'selected_option'> & { revision: number; saved_at: number };
+export type FinalizeReason = 'EARLY_SUBMIT' | 'TIME_EXPIRED' | 'HOST_END';
+export interface PublishedResult {
+  attempt_id: string;
+  kind: 'EXAM' | 'PRACTICE';
+  room_id: string | null;
+  finalized_at: number;
+  finalize_reason: FinalizeReason;
+  score: { correct_count: number; total_count: number; score_text: string };
+}
+export interface RoomResults {
+  room_id: string;
+  items: { user: User; result: PublishedResult }[];
+}
+export interface SubmittedAttempt {
+  attempt_id: string;
+  state: 'FINALIZED';
+  finalized_at: number;
+  finalize_reason: FinalizeReason;
+}
+export type ExamReceipt = { type: 'answer.save'; body: SavedAnswer & { attempt_id: string } }
+  | { type: 'attempt.submit'; body: SubmittedAttempt };
+export interface AttemptView {
+  attempt: { attempt_id: string; room_id: string | null; total_count: number; remaining_ms: number; writable: boolean;
+    state: 'OPEN' | 'FINALIZED'; finalized_at: number | null; finalize_reason: FinalizeReason | null; result_available: boolean };
+  answers: SavedAnswer[];
+}
+export interface AttemptItem {
+  position: number;
+  topic_name: string;
+  difficulty: 'EASY' | 'MEDIUM' | 'HARD';
+  prompt: string;
+  options: Record<Choice, string>;
+}
+export interface AttemptPage {
+  attempt_id: string;
+  items: AttemptItem[];
+  has_more: boolean;
+  next_after_position: number | null;
 }
 
-export interface QuestionFilter extends CatalogFilter {
+export type RoomState = 'WAITING' | 'RUNNING' | 'ENDED' | 'CANCELLED';
+export interface RoomConfig {
+  topic_id: string | null;
+  easy_count: number;
+  medium_count: number;
+  hard_count: number;
+  duration_seconds: number;
+}
+export interface RoomSummary {
+  room_id: string;
+  name: string;
+  owner: User;
+  state: RoomState;
+  member_count: number;
+  capacity: number;
+  config: RoomConfig;
+  config_version: number;
+  created_at: number;
+  waiting_expires_at: number;
+  cancelled_at: number | null;
+  cancel_reason: 'HOST_CANCEL' | 'WAIT_TIMEOUT' | null;
+  started_at: number | null;
+  deadline_at: number | null;
+  ended_at: number | null;
+}
+export interface RoomView {
+  room: RoomSummary;
+  members: { user: User; is_owner: boolean; connected: boolean }[];
+  my_attempt_id: string | null;
+  server_time_ms: number;
+  remaining_ms: number | null;
+  waiting_remaining_ms: number | null;
+  accepts_members: boolean;
+}
+export interface Page<T> { items: T[]; next_after: string | null; has_more: boolean }
+export type Difficulty = AttemptItem['difficulty'];
+export interface QuestionFilter {
   topic_id: string | null;
   difficulty: Difficulty | null;
   active: boolean | null;
+  after_id: string | null;
+  limit?: number;
 }
-
 export interface QuestionListItem {
   question_id: string;
   topic_id: string;
@@ -63,23 +143,39 @@ export interface QuestionListItem {
   prompt: string;
   active: boolean;
 }
-
-export interface CatalogTopic { topic_id: string; name: string }
-
-export interface Page<T> { items: T[]; has_more: boolean; next_after: string | null }
-
-type PageReply<T> = Omit<Reply, 'body'> & { body: Page<T> | null };
+export interface Available { easy: number; medium: number; hard: number }
+export interface Topic { topic_id: string; name: string; available: Available }
+export type CatalogPage = Page<Topic> & { all_available: Available };
+export type BodyReply<T> = Omit<Reply, 'body'> & { body: T | null };
+export interface RoomDraft { name: string; config: RoomConfig }
+export interface ConfigureRoom extends RoomDraft { room_id: string; expected_config_version: number }
 
 export interface DesktopAPI {
   readonly stage: 'bridge';
   connect(): Promise<Reply>;
   getStatus(): Promise<ClientStatus>;
+  getCurrentState(): Promise<StateReply>;
   register(input: { username: string; display_name: string; password: string }): Promise<Reply>;
   login(input: { username: string; password: string }): Promise<Reply>;
   logout(): Promise<Reply>;
-  saveAnswer(input: SaveAnswer): Promise<Reply>;
-  listCatalog(input: CatalogFilter): Promise<PageReply<CatalogTopic>>;
-  listAdminQuestions(input: QuestionFilter): Promise<PageReply<QuestionListItem>>;
+  getAttempt(input: { attempt_id: string }): Promise<Omit<Reply, 'body'> & { body: AttemptView | null }>;
+  listAttemptItems(input: { attempt_id: string; after_position: number; limit?: number }): Promise<Omit<Reply, 'body'> & { body: AttemptPage | null }>;
+  saveAnswer(input: SaveAnswer): Promise<Omit<Reply, 'body'> & { body: (SavedAnswer & { attempt_id: string }) | null }>;
+  listCatalog(input: { after_id: string | null; limit?: number }): Promise<BodyReply<CatalogPage>>;
+  listAdminQuestions(input: QuestionFilter): Promise<BodyReply<Page<QuestionListItem>>>;
+  listRooms(input: { state: RoomState | null; after_id: string | null; limit?: number }): Promise<BodyReply<Page<RoomSummary>>>;
+  getRoom(input: { room_id: string }): Promise<BodyReply<RoomView>>;
+  getResult(input: { attempt_id: string }): Promise<BodyReply<{ result: PublishedResult }>>;
+  getRoomResults(input: { room_id: string }): Promise<BodyReply<RoomResults>>;
+  createRoom(input: RoomDraft): Promise<BodyReply<{ room_id: string; config_version: number }>>;
+  configureRoom(input: ConfigureRoom): Promise<BodyReply<{ room_id: string; config_version: number }>>;
+  joinRoom(input: { room_id: string }): Promise<Reply>;
+  leaveRoom(input: { room_id: string }): Promise<Reply>;
+  cancelRoom(input: { room_id: string }): Promise<Reply>;
+  startRoom(input: { room_id: string; expected_config_version: number }): Promise<Reply>;
+  endRoom(input: { room_id: string }): Promise<Reply>;
+  submitAttempt(input: { attempt_id: string }): Promise<Omit<Reply, 'body'> & { body: SubmittedAttempt | null }>;
+  getExamReceipt(input: { operation_id: string }): Promise<Omit<Reply, 'body'> & { body: { found: boolean; receipt: ExamReceipt | null } | null }>;
   getPendingOperations(): Promise<{ items: PendingOperation[] }>;
   onPendingChanged(callback: () => void): () => void;
   onStatusChanged(callback: () => void): () => void;
@@ -88,9 +184,15 @@ export interface DesktopAPI {
 
 // Tên channel cố định; không cung cấp invoke/send tổng quát cho renderer.
 export const CHANNELS = {
-  connect: 'exam:connect', status: 'exam:status', register: 'exam:register', login: 'exam:login',
+  connect: 'exam:connect', status: 'exam:status', currentState: 'exam:current-state', register: 'exam:register', login: 'exam:login',
   logout: 'exam:logout', saveAnswer: 'exam:save-answer', pending: 'exam:pending',
-  listCatalog: 'exam:catalog-list', listAdminQuestions: 'exam:admin-question-list',
+  getAttempt: 'exam:attempt', listAttemptItems: 'exam:attempt-items',
+  submitAttempt: 'exam:submit-attempt', getExamReceipt: 'exam:operation-get',
   pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
   domainChanged: 'exam:domain-changed',
+  listCatalog: 'exam:catalog', listRooms: 'exam:rooms', getRoom: 'exam:room',
+  listAdminQuestions: 'exam:admin-question-list',
+  getResult: 'exam:result', getRoomResults: 'exam:room-results',
+  createRoom: 'exam:room-create', configureRoom: 'exam:room-configure', joinRoom: 'exam:room-join',
+  leaveRoom: 'exam:room-leave', cancelRoom: 'exam:room-cancel', startRoom: 'exam:room-start', endRoom: 'exam:room-end',
 } as const;

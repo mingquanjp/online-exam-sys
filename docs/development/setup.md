@@ -6,7 +6,7 @@ và chuyển IPC–NET; Electron main đã khởi chạy một client C qua pipe
 `exam-server --config <file>` lấy khóa DB, spawn Node và listen sau ready.
 Node entry hỗ trợ `--version` và `--serve --config` qua launcher; BP input/dispatcher
 và DB readiness đã nối thật (SCRUM-39). Auth/session và `state.get` đã nối thật
-(SCRUM-20); room core/roster/operation.get đã nối tiếp ở SCRUM-26. Start/cancel/expiry,
+(SCRUM-20); room core/roster/operation.get đã nối tiếp ở SCRUM-26, cancel/expiry ở SCRUM-44. Start/end,
 màn hình nghiệp vụ và luồng thi hoàn chỉnh
 tiếp tục tích hợp theo tài liệu 05.
 Không lấy TCP peer fixture trong test desktop làm bằng chứng đăng nhập server/DB thật.
@@ -141,7 +141,8 @@ npm run test:business
 thật với scrypt, gồm resume/thay phiên/logout/restart. Handler domain chưa nối
 trả lỗi; không dùng fixture thành công giả. Kiểm auth riêng bằng
 `npm run test:auth --workspace @exam/business`.
-Khôi phục/hủy WAITING khi startup thuộc EXAM-T53; chưa nghiệm thu LAN/50 người.
+SCRUM-44 xử lý WAITING quá hạn trước ready và tự hủy khi idle. Test startup dùng
+hạn UTC đã lưu trong DB tạm, không thay lượt chờ đủ 30 phút của LT-15 hoặc tải 50 người.
 Build business trước khi chạy `exam-server --config <file>`; operator chuẩn bị
 thư mục cha DB/log theo contract, không chạy thử trên dataset thật chưa được phép.
 
@@ -168,8 +169,9 @@ npm run build:desktop
 npm run start:desktop
 ```
 
-`start:desktop` mở build đã tạo. Shell hiển thị trạng thái kết nối; màn hình auth/
-phòng/thi được tích hợp ở ticket sau. Để phát triển có HMR:
+`start:desktop` mở build đã tạo. Màn tài khoản đã nối đăng ký/đăng nhập/đăng xuất
+và đọc hoạt động hiện tại từ server; màn phòng/thi tiếp tục ở ticket sau.
+Để phát triển có HMR:
 
 ```sh
 npm run dev
@@ -207,12 +209,19 @@ tạm và preload sản phẩm. Cần runtime Electron đã cài và desktop ses
 npm run test:desktop
 npm run test:validation --workspace @exam/desktop
 npm run test:desktop:electron
+npm run test:auth-ui --workspace @exam/desktop
 ```
 
 `test:desktop` gồm binary C + TCP loopback với peer fixture. `test:desktop:electron`
 kiểm preload/invoke/source/reload trong hai lượt: child fixture và binary C thật
 với một TCP loopback. Peer vẫn là fixture, không chứng minh auth server/DB thật.
 Packaging/bộ cài, LAN hai máy và tải 50 người chưa nghiệm thu.
+
+`test:auth-ui` cần build native/business trước. Test dùng Electron ẩn, profile/DB
+tạm và seed F qua CLI thật; kiểm form, lỗi, state/reload, logout ACK/UNKNOWN và
+đổi tài khoản. Lượt `real` nối C client/server + Node/SQLite loopback; lượt fixture
+kiểm loading, gửi lặp và lỗi đọc state. Không chạy seed/migration vào DB operator.
+Chi tiết phạm vi ở [màn tài khoản](../../apps/desktop/src/main/README.md#màn-tài-khoản--scrum-21).
 
 ## 6. Business TypeScript trên máy chủ
 

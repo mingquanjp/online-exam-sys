@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { DesktopAPI, CatalogTopic, Difficulty, Page, QuestionFilter, QuestionListItem } from '../../shared/desktop-api';
+import type { DesktopAPI, Topic, Difficulty, Page, QuestionFilter, QuestionListItem } from '../../shared/desktop-api';
+import './question-bank.css';
 
 type Filters = Pick<QuestionFilter, 'topic_id' | 'difficulty' | 'active'>;
 const allFilters: Filters = { topic_id: null, difficulty: null, active: null };
@@ -12,7 +13,7 @@ const difficultyLabels: Record<Difficulty, string> = { EASY: 'Dễ', MEDIUM: 'Tr
 export function QuestionBank({ api }: { api: DesktopAPI }) {
   const [query, setQuery] = useState<QuestionFilter>({ ...allFilters, after_id: null });
   const [page, setPage] = useState<Page<QuestionListItem> | null>(null);
-  const [topics, setTopics] = useState<CatalogTopic[]>([]);
+  const [topics, setTopics] = useState<Topic[]>([]);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
@@ -24,7 +25,7 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
     let active = true;
     /** @brief Đọc hết các trang chủ đề active để bộ lọc dùng tên thay cho ID. */
     async function loadTopics(): Promise<void> {
-      const rows: CatalogTopic[] = [];
+      const rows: Topic[] = [];
       let cursor: string | null = null;
       try {
         do {
@@ -109,7 +110,7 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
   const names = new Map(topics.map(({ topic_id, name }) => [topic_id, name]));
 
   return (
-    <main className="bank" aria-labelledby="bank-title">
+    <section className="bank" id="main" aria-labelledby="bank-title">
       <header className="bank-heading">
         <p>Quản trị nội dung</p>
         <h1 id="bank-title">Ngân hàng câu hỏi</h1>
@@ -180,6 +181,6 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
           <button type="button" className="bank-button" disabled={busy} onClick={() => read(query, page.next_after)}>{busy ? 'Đang tải…' : 'Xem thêm'}</button>
         </div>}
       </section>
-    </main>
+    </section>
   );
 }

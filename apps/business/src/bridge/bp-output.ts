@@ -54,8 +54,10 @@ export class BpOutputQueue {
    * @brief Khởi tạo FIFO dùng riêng cho BP stdout, với hai ngân sách giữ buffer theo 03 §18.4.
    * @param stdout Writable mượn từ dispatcher; queue không gọi end hoặc destroy.
    * @param onFailure Báo lỗi terminal để dispatcher dừng nhận việc và dọn tiến trình.
+   * @param observeBytes Callback đo peak ngay sau nhận buffer; không sửa queue/reenter/throw.
    */
-  constructor(private readonly stdout: Writable, private readonly onFailure: (error: Error) => void) {
+  constructor(private readonly stdout: Writable, private readonly onFailure: (error: Error) => void,
+    private readonly observeBytes?: (bytes: number) => void) {
     stdout.on('drain', this.onDrain);
     stdout.on('error', this.fail);
     stdout.once('close', () => {
@@ -100,6 +102,7 @@ export class BpOutputQueue {
 
     held.frames++;
     held.bytes += frame.buffer.length;
+    this.observeBytes?.(this.control.bytes + this.ordinary.bytes);
     this.queued.push(frame);
     this.flush();
     return 'accepted';

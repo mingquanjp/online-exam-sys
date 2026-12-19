@@ -524,3 +524,51 @@ test('callback throw không làm mất các timer khác; consumer nhận lỗi t
   assert.equal(timers.runDue(), 1);
   assert.equal(nextRan, true);
 });
+
+test('retry chỉ dời lần đánh thức, không đổi deadline; vẫn qua dispatcher và dọn khi stop', (t) => {
+  const f = fixture(t);
+  const clock = fakeClock();
+  const timers = new DeadlineTimers(f.db, () => {}, () => clock.now());
+  t.after(() => timers.stop());
+  let count = 0;
+  timers.register(ROOM, 10n, () => {
+    count++;
+    timers.retry(ROOM, 1010n, () => { count++; });
+  });
+  clock.mono = 10n;
+  assert.equal(timers.runDue(), 1);
+  assert.equal(count, 1);
+  assert.equal(timers.getDeadline(ROOM), 10n);
+  assert.equal(timers.runDue(), 0, 'không chạy lại ngay trong cùng thời điểm');
+  assert.equal(withTransaction(f.db, () => {
+    assert.throws(() => timers.retry(ROOM, 1010n, () => {}), /transaction/);
+    assert.equal(admitBeforeDeadline(f.db, timers.getDeadline(ROOM), () => clock.now()), null);
+    return { ok: true, value: null };
+  }).ok, true);
+  clock.mono = 1009n;
+  assert.equal(timers.runDue(), 0);
+  clock.mono = 1010n;
+  assert.equal(timers.runDue(), 1);
+  assert.equal(count, 2);
+  timers.cancel(ROOM);
+  assert.throws(() => timers.retry(ROOM, 2010n, () => {}), /active deadline/);
+  timers.stop();
+  assert.throws(() => timers.retry(ROOM, 2010n, () => {}), /active deadline/);
+});
+
+test('giữ deadline start chưa nối callback chốt, vẫn xét hạn và thay được bằng callback thật', (t) => {
+  const f = fixture(t);
+  const clock = fakeClock(100n, 1000);
+  const timers = new DeadlineTimers(f.db, () => assert.fail('chưa gắn callback thì không đánh thức'), () => clock.now());
+  t.after(() => timers.stop());
+  timers.register(ROOM, 200n, null);
+  clock.mono = 200n;
+  assert.equal(timers.getDeadline(ROOM), 200n);
+  assert.equal(timers.runDue(), 0);
+  assert.equal(commit(f, (tx) => ({ ok: true, value: admitBeforeDeadline(tx, timers.getDeadline(ROOM), () => clock.now()) })), null);
+  let called = 0;
+  timers.register(ROOM, 200n, () => { called++; });
+  assert.equal(timers.runDue(), 1);
+  assert.equal(called, 1);
+  assert.equal(timers.getDeadline(ROOM), 200n);
+});

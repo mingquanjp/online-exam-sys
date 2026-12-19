@@ -40,8 +40,10 @@ export class PasswordQueue {
   /**
    * @brief Tạo queue dùng chung cho auth; runtime dùng clock monotonic và scrypt thật.
    * @param testHooks Chỉ thay clock/runner khi test deadline mà không đợi 60 giây.
+   * @param observe Callback đồng bộ chỉ đọc số đo test; không reenter/throw hoặc nhận password.
    */
-  constructor(testHooks: { now?: () => number; run?: PasswordRunner } = {}) {
+  constructor(testHooks: { now?: () => number; run?: PasswordRunner } = {},
+    private readonly observe?: (waiting: number, running: number) => void) {
     this.now = testHooks.now ?? (() => performance.now());
     this.run = testHooks.run ?? runPassword;
   }
@@ -87,6 +89,7 @@ export class PasswordQueue {
       complete, timer: undefined };
     this.jobs.set(ticket, job);
     this.waiting.push(job);
+    this.observe?.(this.waiting.length, this.counts.running);
     this.armTimer(job);
     this.pump();
     return { status: 'accepted', ticket, deadline: job.deadline };
@@ -163,6 +166,7 @@ export class PasswordQueue {
       return;
     }
     this.running = job;
+    this.observe?.(this.waiting.length, this.counts.running);
     // Bắt cả lỗi đồng bộ của API lẫn Promise reject mà không đưa secret vào completion.
     try {
       this.run(job.work).then((result) => this.completed(job, result),

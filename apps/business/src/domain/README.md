@@ -15,7 +15,7 @@ Không đổi wire, V03 hoặc schema.
 | `restoreWaitingDeadline(waitingExpiresAt, now?)` | Startup đổi **thời gian còn lại** từ UTC đã lưu sang mono. Hết hạn thì due ngay; không dùng để tính lại hạn trong instance. K07 không cho resume ca RUNNING/OPEN sau restart. |
 | `ActivityReservations(db).reserve(userId, ref)` | Cùng ref no-op, khác ref ACTIVE_ACTIVITY, global đủ 50 RESOURCE_LIMIT. Reservation mới cần membership WAITING hoặc PRACTICE OPEN đúng user. |
 | `ActivityReservations(db).release(userId, ref)` | Xóa đúng cặp user/kind/id; thiếu/sai ref no-op. Không tự commit hoặc thay đổi room/attempt. |
-| `DeadlineTimers(db, onWake, now?)` | Registry RAM, `register(ref, deadline, onDue)`, `getDeadline(ref)`, `cancel(ref)`, `runDue()`, `stop()`. Mỗi ROOM/PRACTICE chỉ có một entry; một `setTimeout` đánh thức hạn gần nhất. |
+| `DeadlineTimers(db, onWake, now?)` | Registry RAM, `register(ref, deadline, onDue)`, `retry(ref, wakeAt, onDue)`, `getDeadline(ref)`, `cancel(ref)`, `runDue()`, `stop()`. Mỗi ROOM/PRACTICE chỉ có một entry; một `setTimeout` đánh thức lần xử lý gần nhất. |
 
 `reserve`/`release` trả `TransactionResult<void>` cho wrapper hiện có, cùng kết nối
 với repository của caller. Query mới `UserActivityRepository.canReserve` chỉ kiểm
@@ -65,7 +65,8 @@ Khi callback chốt DB lỗi, consumer xử lý FINALIZATION_PENDING/retry hữu
 02/03; registry không giả báo chốt thành công, không tự gia hạn hoặc tạo retry
 policy mới. Entry đã dispatch giữ deadline và đánh dấu callback đã chạy, không
 tự chạy lặp. Nhờ đó `getDeadline` vẫn khóa write khi DB còn OPEN/WAITING. Consumer
-chủ động retry hữu hạn; không thay deadline nghiệp vụ bằng thời điểm retry.
+chủ động retry hữu hạn qua `retry(ref, wakeAt, onDue)`; registry chỉ dời lần đánh
+thức, không thay deadline nghiệp vụ bằng thời điểm retry.
 Callback throw được truyền về dispatcher, các entry chưa chạy vẫn còn.
 Shutdown gọi `stop()` trước khi đóng DB để dọn wake và entry. `onDue`/`onWake`
 không chứa Promise/await; dispatcher là nơi điều phối tuần tự.
@@ -76,7 +77,7 @@ Xem [bằng chứng SCRUM-22](../../../../docs/planning/scrum-22-timing-activity
 
 ## Room core — SCRUM-26 / EXAM-T18
 
-`RoomService.handle(type, userId, operationId, body)` xử lý `room.list/create/configure/get/join/leave`
+`RoomService.handle(type, userId, operationId, body)` xử lý `room.list/create/configure/get/join/leave/cancel/start/end`
 và tra `operation.get`. Runtime gọi sau `AuthService.resolveAuthority`; user/role
 không lấy từ body. Các lần ghi dùng lại repository, `ActivityReservations`,
 `withTransaction`, fingerprint và ledger. Mutation và receipt cùng commit; lỗi
@@ -85,7 +86,7 @@ rollback không phát event, replay không tạo lại phòng/thành viên hoặ
 - Chủ tự là member khi tạo; mỗi user một activity, tối đa 50 toàn server kể cả
   offline. Join lặp cùng phòng không thêm trùng; chỉ người thường rời WAITING.
 - Cấu hình thay toàn bộ, kiểm version và số câu active theo chủ đề/độ khó trong
-  transaction. Start phải kiểm lại kho ở ticket riêng, catalog không giữ chỗ câu.
+  transaction. Start kiểm lại kho bằng generator; catalog không giữ chỗ câu.
 - RoomSummary/RoomView whitelist trường công khai; chỉ member đọc RoomView và
   chỉ có `my_attempt_id` của người gọi. List giảm theo ID số, cursor đúng hàng
   thực trả; response kiểm byte budget NET, không cắt JSON.
@@ -100,9 +101,8 @@ rollback không phát event, replay không tạo lại phòng/thành viên hoặ
 Create lấy cùng cặp UTC/monotonic để lưu hạn chờ và giữ deadline 30 phút. Startup
 khôi phục thời gian còn lại bằng `restoreWaitingDeadline`; configure/join/resume
 không đăng ký lại để gia hạn. Kiểm hạn ngay trước ghi bằng `admitBeforeDeadline`.
-**Callback chờ ở SCRUM-26 chỉ giữ deadline để chặn W muộn; chưa tự cancel/release.**
-T53 phải thay callback bằng hủy phòng thật và hoàn thiện startup expiry trước
-listen. Room còn WAITING nhưng hết hạn trả `ROOM_WAIT_EXPIRED`, RoomView có
+SCRUM-44 nối callback hủy thật và bảo trì startup trước ready/listen. Nếu DB hủy
+lỗi và còn WAITING nhưng hết hạn thì trả `ROOM_WAIT_EXPIRED`, RoomView có
 `waiting_remaining_ms=0`, `accepts_members=false`; không báo đã hủy/nhả chỗ giả.
 
 `operation.get` dùng ledger và quyền tài nguyên gốc, cùng user đã auth. Receipt
@@ -114,6 +114,88 @@ handler attempt khác tiếp tục ở ticket consumer.
 
 Chạy `npm run test:room --workspace @exam/business` và `npm run test:business`.
 Test room dùng SQLite/timer thật, clock điều khiển; test entry có C/TCP/BP/auth/
-scrypt/SQLite thật trên loopback. UI, start/cancel/expiry đầy đủ, LAN hai máy và
+scrypt/SQLite thật trên loopback. UI phòng chờ, end, LAN phòng chờ hai máy và
 workload 50 thí sinh còn ở ticket consumer; cap 50 trong test thành phần không
 thay nghiệm thu ứng dụng 50 người.
+
+## Hủy/hết hạn phòng chờ — SCRUM-44 / EXAM-T53
+
+Chủ gọi `room.cancel` qua auth hiện có. Cùng helper `cancelWaitingRoom` được dùng
+bởi lệnh chủ và callback timeout: UPDATE WAITING → CANCELLED, ghi reason/time,
+release activity đúng từng member/room, ghi receipt nếu là lệnh client, rồi commit.
+Roster được giữ; không tạo attempt/điểm. Chỉ sau commit mới xóa lịch và phát
+`room.changed(CANCELLED)` tới binding của roster, kể cả activity vừa được nhả.
+Lệnh replay trả receipt; hủy lại bằng op mới trả metadata terminal đã lưu.
+Không đổi `WAIT_TIMEOUT` thành `HOST_CANCEL`, không cho hủy RUNNING/ENDED.
+
+Constructor `RoomService` khôi phục hạn WAITING từ UTC đã lưu và hủy phòng quá
+hạn trước ready; lỗi DB làm startup thất bại. Không phát event lúc startup chưa
+có binding. Trong instance chỉ dùng monotonic, không tính lại hạn từ UTC.
+Callback luôn kiểm state: bản chờ cũ không hủy phòng RUNNING hoặc dọn lịch thi mới.
+
+Nếu expiry rollback do DB lỗi, giữ state/activity và deadline gốc, hẹn thử lại sau
+1 giây qua cùng registry/dispatcher; không có queue/thread/timer riêng. Mỗi lượt
+chỉ xử lý một lần/resource, không busy-loop. Nếu kết quả transaction UNKNOWN thì
+báo lỗi lifecycle, không tiếp tục dùng kết nối không còn tin cậy. C08 vẫn cho phép
+cancel/expiry khi hạn chế nhận công việc mới; DB ghi thật vẫn phải thành công.
+
+Test room/timing kiểm biên bằng clock điều khiển. Test entry kiểm hủy qua TCP/auth
+thật và startup/idle expiry bằng hạn UTC còn lại trong DB tạm. Các test này không
+thay LT-15 chờ đủ 30 phút thực hoặc tải 50 người. SCRUM-29 bổ sung kiểm
+cancel/start qua handler thật trong test room.
+
+## Bắt đầu phòng — SCRUM-29 / EXAM-T21
+
+`room.start` nhận `room_id` và `expected_config_version`, chỉ chủ phòng được gọi.
+Luồng dùng auth/validator/fingerprint/ledger hiện có; tra replay trước kiểm state,
+deadline và C08. Op đã commit trả lại đúng receipt, không sinh bài/reset giờ hoặc
+phát lại STARTED. Op mới chỉ được start WAITING còn hạn, version cấu hình khớp.
+
+Trong một `withTransaction`, RoomService đọc roster bền (gồm chủ và người offline),
+gọi `AttemptGenerator.prepareRoomAttempts` để kiểm kho active và tạo snapshot riêng
+cho mọi người. Không tạo generator/random/transaction runner thứ hai. Sau khi sinh
+xong, kiểm lại hạn chờ và lấy cặp UTC/mono làm mốc bắt đầu. Prepared UPDATE thay mốc
+tạm của các bài bằng giờ chung; chuyển phòng RUNNING và lưu receipt trong cùng
+transaction. Lỗi giữa roster, cập nhật giờ, state hoặc receipt rollback toàn bộ;
+không còn bài dở và giữ nguyên lịch chờ. Activity vẫn thuộc phòng sau start/nộp sớm.
+
+Sau commit, thay entry ROOM chờ bằng deadline thi, rồi phát `room.changed(STARTED)`.
+Response chỉ chứa `my_attempt_id` của chủ. Mỗi member đọc `room.get`/`state.get`
+và `attempt.get/items` để lấy bài của chính mình; không gửi key hoặc cả đề qua event.
+Mất kết nối sau commit không rollback phòng hoặc gia hạn người nhận chậm.
+
+Deadline thi dùng cùng entry ROOM, đã nối callback chốt phòng ở SCRUM-50 bên dưới.
+Không thêm timer/thí sinh và không đổi chính sách K07 sau server restart.
+
+Test room dùng SQLite thật/clock điều khiển cho rollback, roster 50, biên hạn và
+thứ tự join/leave/cancel/start; roster 50 trong fixture không thay workload tải.
+Test entry kiểm start → member offline resume → đọc đề riêng → save/submit qua
+C/TCP/BP/auth/SQLite thật. LAN/UI phòng và tải 50 chưa được nghiệm thu tại đây.
+
+## Kết thúc phòng — SCRUM-50 / EXAM-T59
+
+`room.end` nhận đúng `{room_id}`, qua auth/quyền chủ và tra receipt trước xét state.
+Chủ kết thúc trước hạn dùng HOST_END; bằng/quá deadline monotonic dùng TIME_EXPIRED.
+Timer thi chạy qua dispatcher và tự chốt dù mọi client offline. Cả hai gọi
+`AttemptFinalizer.finalizeRoom` trong `withTransaction`: giữ bài đã nộp, chấm các
+bài OPEN, lưu room ENDED và xóa activity đúng phòng. Lệnh chủ ghi receipt cùng
+transaction; timer nội bộ không tạo operation giả. Không chấm lại bằng code mới.
+
+Sau commit mới hủy timer và phát `room.changed(ENDED)` tới roster lịch sử qua
+binding hiện hành. ACK/event không chứa điểm/key. `PublishedResults` tiếp tục
+kiểm ENDED và quyền trước trả điểm. Mọi người nộp sớm vẫn giữ RUNNING/activity
+cho tới host end hoặc deadline. End đã ENDED trả mốc cũ, không chấm/phát event lại;
+receipt save/submit/end cũ vẫn replay sau khi đã kết thúc và giải phóng activity.
+
+Rollback host end trước hạn giữ RUNNING, timer và quyền làm bài. Rollback khi
+đã hết hạn giữ deadline gốc, không công bố/nhả chỗ giả; save/submit mới nhận
+FINALIZATION_PENDING. Timer thử lại tối đa **3 lần, cách 1 giây**, chỉ khi rollback
+được xác định (`effect=NONE`). Hết lượt ghi log business_error, giữ khóa bài;
+chủ có thể gọi `room.end` để thử tiếp sau khi DB phục hồi. Commit không xác định
+(`effect=UNKNOWN`) đi theo đường lỗi dừng dispatcher, không tự retry ghi.
+
+Kiểm bằng `npm run test:room --workspace @exam/business` và `npm run test:business`.
+Test tích hợp deadline chạy thời lượng tối thiểu thật **60 giây**, đóng mọi TCP,
+đọc DB tạm để xác nhận tự chốt trước khi resume; không rút ngắn cap sản phẩm.
+Fixture roster 50 kiểm tính đúng của cả phòng, không thay kiểm tải. UI điều khiển
+phòng, LAN hai máy và nghiệm thu tải vẫn thuộc các bước tích hợp sau.

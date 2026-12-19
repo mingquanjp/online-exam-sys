@@ -1,0 +1,324 @@
+"""Kiểm driver trên TCP fixture và launcher sản phẩm, chỉ dùng DB tạm."""
+import asyncio
+import json
+from pathlib import Path
+import random
+import secrets
+import shutil
+import signal
+import socket
+import sqlite3
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from driver import Bot, run, summarize
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class DriverTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.mode = 'ok'
+        self.active = 0
+        self.peak = 0
+        self.server = await asyncio.start_server(self.peer, '127.0.0.1', 0)
+        self.addAsyncCleanup(self.cleanup)
+        self.port = self.server.sockets[0].getsockname()[1]
+
+    async def cleanup(self):
+        """Ngừng listener fixture sau mỗi ca."""
+        self.server.close()
+        await self.server.wait_closed()
+
+    async def peer(self, reader, writer):
+        """Event xen response và split header để kiểm framing/correlation."""
+        self.active += 1
+        self.peak = max(self.peak, self.active)
+        try:
+            while True:
+                size = struct.unpack('!I', await reader.readexactly(4))[0]
+                request = json.loads(await reader.readexactly(size))
+                if self.mode == 'timeout':
+                    await reader.read()
+                    return
+                if self.mode == 'close':
+                    return
+                if self.mode == 'oversize':
+                    writer.write(struct.pack('!I', 65537))
+                    await writer.drain()
+                    return
+                reply = dict(request, kind='response', ok=True, effect='NONE', error=None,
+                             body={'resume_token': 'private-token-fixture'})
+                if self.mode == 'wrong-id':
+                    reply['request_id'] = '0' * 32
+                if self.mode == 'auth-error' and request['type'] == 'auth.login':
+                    reply.update(ok=False, error={'code': 'INVALID_CREDENTIALS'})
+                if self.mode in ('expected-error', 'expected-unknown') and request['type'] == 'answer.save':
+                    reply.update(ok=False, effect='NONE', body=None, error={'code': 'BUSY'})
+                    if self.mode == 'expected-unknown':
+                        reply['effect'] = 'UNKNOWN'
+                event = {'v': 1, 'kind': 'event', 'type': 'room.changed'}
+                for value in [event, reply]:
+                    payload = json.dumps(value).encode()
+                    frame = struct.pack('!I', len(payload)) + payload
+                    writer.write(frame[:1])
+                    await writer.drain()
+                    writer.write(frame[1:])
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            self.active -= 1
+            writer.close()
+            await writer.wait_closed()
+
+    async def test_five_bots_events_and_safe_trace(self):
+        report = await run('127.0.0.1', self.port, [f'user{i}' for i in range(5)], 'secret-fixture')
+        self.assertEqual(report['status'], 'PASS')
+        self.assertEqual(self.peak, 5)
+        self.assertEqual(report['summary']['network_attempts'], 20)
+        self.assertEqual(report['summary']['outcomes'], {'ACK': 20})
+        self.assertNotIn('secret-fixture', json.dumps(report))
+        self.assertNotIn('private-token-fixture', json.dumps(report))
+
+    async def test_rejections_timeout_eof_and_correlation(self):
+        for mode in ['auth-error', 'timeout', 'close', 'wrong-id', 'oversize']:
+            self.mode = mode
+            report = await run('127.0.0.1', self.port, ['user1'], 'fixture', timeout=.1)
+            self.assertEqual(report['status'], 'FAIL', mode)
+            self.assertNotEqual(report['summary']['outcomes'], {'ACK': 4}, mode)
+            if mode in ['timeout', 'close']:
+                self.assertEqual(report['summary']['outcomes'], {'UNKNOWN': 1})
+
+    async def test_connection_failure_is_not_pass(self):
+        self.server.close()
+        await self.server.wait_closed()
+        report = await run('127.0.0.1', self.port, ['user1'], 'fixture', timeout=.1)
+        self.assertEqual(report['status'], 'FAIL')
+        self.assertEqual(report['summary']['network_attempts'], 0)
+
+
+    async def test_caught_request_failure_still_fails_run(self):
+        async def behavior(bot, context):
+            self.mode = 'wrong-id'
+            try:
+                await bot.request('state.get', {})
+            except ValueError:
+                pass
+        report = await run('127.0.0.1', self.port, ['user1'], 'fixture', behavior=behavior)
+        self.assertEqual(report['status'], 'FAIL')
+        self.assertEqual(report['summary']['outcomes'], {'ACK': 2, 'UNKNOWN': 1})
+
+    async def test_behavior_deadline_cancels_sent_request_as_unknown(self):
+        """Deadline behavior đến trước deadline request: chưa biết server đã lưu chưa."""
+        observed = []
+
+        async def behavior(bot, context):
+            # Dùng phần lớn budget 0.8s để timeout ngoài hủy lúc request đang chờ.
+            await asyncio.sleep(.7)
+            self.mode = 'timeout'
+            observed.append(bot)
+            await bot.request('answer.save', {'attempt_id': '1', 'position': 1,
+                              'selected_option': 'B', 'expected_revision': 0},
+                              operation_id='1' * 32)
+
+        report = await run('127.0.0.1', self.port, ['user1'], 'fixture',
+                           timeout=.2, behavior=behavior)
+        self.assertEqual(report['status'], 'FAIL')
+        self.assertEqual(report['bots'][0]['code'], 'TimeoutError')
+        self.assertEqual(report['summary']['outcomes'], {'ACK': 2, 'UNKNOWN': 1})
+        request = report['trace'][-1]
+        self.assertTrue(request['sent'])
+        self.assertEqual((request['type'], request['status'], request['code']),
+                         ('answer.save', 'UNKNOWN', 'CancelledError'))
+        self.assertTrue(observed[0].writer.is_closing())
+
+    async def test_declared_rejection_does_not_hide_unknown(self):
+        """Chỉ rejection NONE đã khai báo được trả về; UNKNOWN vẫn dừng behavior."""
+        for mode, expected in [('expected-error', 'EXPECTED_REJECTION'), ('expected-unknown', 'UNKNOWN')]:
+            self.mode = mode
+            trace = []
+            bot = Bot(1, '127.0.0.1', self.port, .5, trace)
+            bot.expected_errors = {'answer.save': ['BUSY']}
+            try:
+                await bot.connect()
+                if mode == 'expected-error':
+                    reply = await bot.request('answer.save', {}, operation_id='a' * 32)
+                    self.assertFalse(reply['ok'])
+                else:
+                    with self.assertRaises(RuntimeError):
+                        await bot.request('answer.save', {}, operation_id='a' * 32)
+                self.assertEqual(trace[-1]['status'], expected)
+            finally:
+                await bot.close()
+
+    async def test_retry_keeps_one_logical_operation(self):
+        trace = [dict(bot_id=1, type='answer.save', logical_id='op1', attempt=1,
+                      status='UNKNOWN', code='TimeoutError', sent=True, start_mono=1, end_mono=2),
+                 dict(bot_id=1, type='answer.save', logical_id='op1', attempt=2,
+                      status='ACK', code=None, sent=True, start_mono=3, end_mono=4)]
+        report = summarize(trace)
+        self.assertEqual(report['logical_operations'], 1)
+        self.assertEqual(report['network_attempts'], 2)
+        self.assertEqual(report['retries'], 1)
+        self.assertEqual(report['logical_latency_ms']['p95'], 3000)
+        self.assertIsNone(summarize([])['logical_latency_ms']['p95'])
+
+
+class ProductTests(unittest.TestCase):
+    def test_five_logins_real_launcher_and_cli_failure(self):
+        """Seed S offline bằng CLI sẵn có; runner không ghi DB bypass."""
+        binary = ROOT / 'build/dev/bin/exam-server'
+        self.assertTrue(binary.exists(), 'build native first')
+        with tempfile.TemporaryDirectory(prefix='exam-load-') as temp:
+            directory = Path(temp)
+            with socket.socket() as probe:
+                probe.bind(('127.0.0.1', 0))
+                port = probe.getsockname()[1]
+            config = directory / 'server.json'
+            config.write_text(json.dumps({
+                'bind_host': '127.0.0.1', 'port': port,
+                'database_path': str(directory / 'exam.sqlite3'),
+                'log_directory': str(directory / 'log'), 'node_executable': shutil.which('node'),
+                'business_entry_path': str(ROOT / 'apps/business/dist/main.js')}))
+            password = secrets.token_urlsafe(16)
+            seeded = subprocess.run([str(binary), '--seed', 'S', '--config', str(config)],
+                                    input=f'{secrets.token_urlsafe(16)}\n{password}\n', text=True,
+                                    capture_output=True, timeout=45)
+            self.assertEqual(seeded.returncode, 0, 'temporary seed failed')
+            child = subprocess.Popen([str(binary), '--config', str(config)],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                # Tái dùng waiter đồng bộ đã có; không dùng nó làm transport async.
+                sys.path.insert(0, str(ROOT / 'tests'))
+                from launcher_test import wait_for
+                def ready():
+                    """Chỉ probe listener; không tạo dữ liệu nghiệp vụ."""
+                    try:
+                        with socket.create_connection(('127.0.0.1', port), timeout=.1):
+                            return True
+                    except OSError:
+                        return False
+                wait_for(ready)
+                accounts = [f'seed_user_{i:02d}' for i in range(1, 6)]
+                report = asyncio.run(run('127.0.0.1', port, accounts, password))
+                self.assertEqual(report['status'], 'PASS', report)
+                self.assertEqual(sum(row['authenticated'] for row in report['bots']), 5)
+                self.assertEqual(report['summary']['network_attempts'], 20)
+                self.assertNotIn(password, json.dumps(report))
+                account_path = directory / 'accounts.json'
+                account_path.write_text(json.dumps(accounts))
+                output = directory / 'report.json'
+                command = [sys.executable, str(ROOT / 'tools/load/driver.py'),
+                           '--host', '127.0.0.1', '--port', str(port),
+                           '--accounts', str(account_path), '--output', str(output)]
+                # Tách terminal cha để getpass đọc mật khẩu fixture qua stdin.
+                success = subprocess.run(command, input=password + '\n', text=True,
+                                         capture_output=True, timeout=30, start_new_session=True)
+                self.assertEqual(success.returncode, 0)
+                accepted = json.loads(output.read_text())
+                self.assertEqual(accepted['summary']['outcomes'], {'ACK': 20})
+                self.assertEqual(accepted['by_type']['auth.login']['outcomes'], {'ACK': 5})
+                self.assertNotIn(password, output.read_text() + success.stdout + success.stderr)
+                result = subprocess.run([sys.executable, str(ROOT / 'tools/load/driver.py'),
+                                         '--host', '127.0.0.1', '--port', str(port),
+                                         '--accounts', str(account_path), '--output', str(output)],
+                                        input='wrong-test-password\n', text=True,
+                                         capture_output=True, timeout=30, start_new_session=True)
+                self.assertEqual(result.returncode, 1)
+                rejected = json.loads(output.read_text())
+                self.assertEqual(rejected['status'], 'FAIL')
+                self.assertEqual(rejected['summary']['errors']['INVALID_CREDENTIALS'], 5)
+                exam = subprocess.run([*command, '--exam'], input=password + '\n', text=True,
+                                      capture_output=True, timeout=45, start_new_session=True)
+                self.assertEqual(exam.returncode, 0, exam.stdout + exam.stderr)
+                evidence = json.loads(output.read_text())
+                self.assertEqual(evidence['status'], 'PASS')
+                self.assertEqual(len({bot['exam']['attempt_id'] for bot in evidence['bots']}), 5)
+                self.assertEqual(evidence['by_type']['room.join']['outcomes'], {'ACK': 4})
+                self.assertEqual(evidence['by_type']['attempt.items']['outcomes'], {'ACK': 30})
+                self.assertEqual(evidence['by_type']['answer.save']['outcomes'], {'ACK': 155})
+                self.assertEqual(evidence['by_type']['answer.save']['retries'], 1)
+                self.assertEqual(evidence['by_type']['attempt.submit']['outcomes'], {'ACK': 5})
+                for bot in evidence['bots']:
+                    sent = [row['start_mono'] for row in evidence['trace']
+                            if row['bot_id'] == bot['bot_id'] and row['type'] == 'answer.save']
+                    self.assertTrue(all(second - first >= .059 for first, second in zip(sent, sent[1:])),
+                                    'save/replay pacing below 60 ms')
+                    acks = bot['exam']['latest_save_acks']
+                    self.assertEqual(len(acks), 30)
+                    self.assertEqual([ack['revision'] for ack in acks], [2] + [1] * 29)
+                    rng = random.Random(evidence['seed'] + bot['bot_id'])
+                    expected = [rng.choice('ABCD') for _ in acks]
+                    expected[0] = rng.choice('ABCD'.replace(expected[0], ''))
+                    self.assertEqual([ack['selected_option'] for ack in acks], expected)
+                public_report = output.read_text()
+                self.assertNotIn('selected_option', json.dumps(evidence['trace']))
+                for forbidden in (password, 'correct_option', 'resume_token', 'seed_user_01'):
+                    self.assertNotIn(forbidden, public_report)
+            finally:
+                child.send_signal(signal.SIGTERM)
+                try:
+                    child.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+
+            self.assertEqual(child.returncode, 0)
+            verify = [sys.executable, str(ROOT / 'tools/load/verify_exam.py'),
+                      '--db', str(directory / 'exam.sqlite3'), '--trace', str(output)]
+            checked = subprocess.run(verify, capture_output=True, text=True, timeout=10)
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            report = json.loads(checked.stdout)
+            self.assertEqual(report['status'], 'PASS')
+            self.assertEqual(report['checked'], {'attempts': 5, 'snapshot_items': 150, 'latest_save_acks': 150})
+
+            # Giả lập revision đã commit sau ACK trong trace, vẫn chọn một đáp án sai để giữ nguyên điểm.
+            bot = evidence['bots'][0]['exam']
+            with sqlite3.connect(directory / 'exam.sqlite3') as fixture:
+                position, old, revision, saved_at, correct = fixture.execute("""
+                    SELECT a.position, a.selected_option, a.revision, a.saved_at, i.correct_option_snapshot
+                    FROM answers a JOIN attempt_items i USING (attempt_id, position)
+                    WHERE a.attempt_id = ? AND a.selected_option <> i.correct_option_snapshot LIMIT 1
+                """, (bot['attempt_id'],)).fetchone()
+                chosen = next(choice for choice in 'ABCD' if choice not in (old, correct))
+                receipt = {'attempt_id': bot['attempt_id'], 'position': position, 'selected_option': chosen,
+                           'revision': revision + 1, 'saved_at': saved_at}
+                fixture.execute('UPDATE answers SET selected_option = ?, revision = ? WHERE attempt_id = ? AND position = ?',
+                                (chosen, revision + 1, bot['attempt_id'], position))
+                fixture.execute("""
+                    INSERT INTO operations (user_id, operation_id, operation_type, resource_id,
+                                            payload_fingerprint, receipt, committed_at)
+                    VALUES (?, ?, 'answer.save', ?, ?, ?, ?)
+                """, (bot['user_id'], secrets.token_hex(16), bot['attempt_id'], '0' * 64, json.dumps(receipt), saved_at))
+            checked = subprocess.run(verify, capture_output=True, text=True, timeout=10)
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
+            # Chỉ làm hỏng fixture đã dừng server. Verifier luôn phải dùng kết nối chỉ đọc của nó.
+            with sqlite3.connect(directory / 'exam.sqlite3') as fixture:
+                fixture.executescript("""
+                    UPDATE attempts SET correct_count = (correct_count + 1) % (total_count + 1) WHERE id = 1;
+                    UPDATE attempt_items SET prompt_snapshot = 'private-test-prompt' WHERE attempt_id = 2 AND position = 1;
+                    UPDATE answers SET selected_option = CASE selected_option WHEN 'A' THEN 'B' ELSE 'A' END
+                        WHERE attempt_id = 3 AND position = 1;
+                """)
+                fixture.execute('INSERT INTO user_activity (user_id, room_id) VALUES (?, ?)',
+                                (bot['user_id'], bot['room_id']))
+            # Ghép nhầm hai chủ bài trong trace nhưng giữ nguyên cả danh sách user và bài.
+            fourth, fifth = (row['exam'] for row in evidence['bots'][3:5])
+            fourth['user_id'], fifth['user_id'] = fifth['user_id'], fourth['user_id']
+            output.write_text(json.dumps(evidence))
+            checked = subprocess.run(verify, capture_output=True, text=True, timeout=10)
+            self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
+            damaged = json.loads(checked.stdout)
+            self.assertEqual(damaged['status'], 'FAIL')
+            self.assertTrue({'SCORE', 'SNAPSHOT_CONTENT', 'ANSWER_ACK', 'ACTIVITY', 'ATTEMPT_OWNER'}
+                            <= {failure['code'] for failure in damaged['failures']})
+            self.assertNotIn('private-test-prompt', checked.stdout + checked.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

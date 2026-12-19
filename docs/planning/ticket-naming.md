@@ -38,7 +38,8 @@ bảng index trong `backlog.md`. Bảng chuyển đổi lần này là
 
 Lần chuẩn hóa tên đầu tiên chỉ đổi heading/index. Lần cập nhật tiếp theo đổi
 tên thành viên trong mô tả và bổ sung cách review, giữ phạm vi nghiệm thu.
-S2 dùng nguồn mới khi nhập trong tương lai. S1 đã đổi tên lần đầu cần chạy
+S2 đã dùng nguồn mới khi nhập; [trạng thái hiện tại](jira-workflow.md#12-chuẩn-bị-nhập-và-xếp-thứ-tự-sprint-2)
+được ghi riêng. S1 đã đổi tên lần đầu cần chạy
 [update mô tả và tên thành viên](jira-workflow.md#11-cập-nhật-mô-tả-tên-thành-viên-và-cách-review).
 
 Hướng dẫn Atlassian khuyến nghị summary là câu hành động rõ, ngắn, nêu được việc

@@ -121,6 +121,9 @@ TxEnqueueStatus tx_enqueue(TxQueue *queue, TxFrame *frame, TxClass frame_class) 
     queue->tail = entry;
     queue->frame_count++;
     queue->bytes += frame->len;
+    if (queue->bytes > queue->peak_bytes) {
+        queue->peak_bytes = queue->bytes;
+    }
     if (frame_class == TX_NORMAL) {
         queue->normal_bytes += frame->len;
     } else {
@@ -217,6 +220,9 @@ TxDrainResult tx_drain(TxQueue *queue, int fd, size_t byte_budget) {
         entry->offset += (size_t)written;
         /* Queue còn giữ cả buffer cho tới khi gửi xong byte cuối. */
         if (entry->offset == entry->frame.len) {
+            if (queue->sent_frame) {
+                queue->sent_frame(queue->sent_context, &entry->frame);
+            }
             remove_head(queue);
         }
     }

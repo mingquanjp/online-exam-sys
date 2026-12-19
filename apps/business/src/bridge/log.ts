@@ -1,11 +1,12 @@
 import type { Writable } from 'node:stream';
+import { LOAD_STAGES, type LoadStage } from './load-metrics.js';
 import { enumeration, exactKeys, hexId, id, integer } from '../validation/schema.js';
 
 export const LOG_LINE_BYTES = 1024;
 export const LOG_QUEUE_BYTES = 1024 * 1024;
 const LOG_SLOTS = LOG_QUEUE_BYTES / LOG_LINE_BYTES;
 const EVENTS = ['transport_opened', 'transport_closed', 'request_finished', 'queue_pressure',
-  'business_error', 'process_started', 'process_stopped'] as const;
+  'business_error', 'process_started', 'process_stopped', 'load_metric'] as const;
 const SEVERITIES = ['INFO', 'WARN', 'ERROR'] as const;
 
 export interface LogMetadata {
@@ -14,6 +15,10 @@ export interface LogMetadata {
   request_id?: string;
   operation_id?: string;
   queue_bytes?: number;
+  run_id?: string;
+  stage?: LoadStage;
+  mono_us?: number;
+  value?: number;
 }
 
 /**
@@ -24,7 +29,8 @@ export interface LogMetadata {
  * @returns Buffer mới, tính cả newline trong cap 1 KiB; ném lỗi schema an toàn nếu input sai.
  */
 export function encodeLog(severity: (typeof SEVERITIES)[number], event: (typeof EVENTS)[number], metadata: LogMetadata = {}): Buffer {
-  const row = exactKeys(metadata, [], ['connection_id', 'generation', 'request_id', 'operation_id', 'queue_bytes']);
+  const row = exactKeys(metadata, [], ['connection_id', 'generation', 'request_id', 'operation_id', 'queue_bytes',
+    'run_id', 'stage', 'mono_us', 'value']);
   const output: Record<string, unknown> = {
     timestamp: new Date().toISOString(), severity: enumeration(severity, SEVERITIES, 'severity'),
     source: 'Node', event: enumeration(event, EVENTS, 'event'),
@@ -40,6 +46,14 @@ export function encodeLog(severity: (typeof SEVERITIES)[number], event: (typeof 
   }
   if (Object.hasOwn(row, 'queue_bytes')) {
     output.queue_bytes = integer(row.queue_bytes, 0, 8 * 1024 * 1024, 'queue_bytes');
+  }
+  if (event === 'load_metric') {
+    output.run_id = hexId(row.run_id, 'run_id');
+    output.stage = enumeration(row.stage, LOAD_STAGES, 'stage');
+    output.mono_us = integer(row.mono_us, 0, Number.MAX_SAFE_INTEGER, 'mono_us');
+    output.value = integer(row.value, 0, Number.MAX_SAFE_INTEGER, 'value');
+  } else if (['run_id', 'stage', 'mono_us', 'value'].some((field) => Object.hasOwn(row, field))) {
+    throw new Error('Measurement fields require load_metric');
   }
   const buffer = Buffer.from(`${JSON.stringify(output)}\n`, 'utf8');
   if (buffer.length > LOG_LINE_BYTES) {

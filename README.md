@@ -48,8 +48,13 @@ Sprint 1 đã nhập Jira; nhóm xác nhận đã kiểm import, sắp Rank và 
 Xem [quy tắc đặt tên](docs/planning/ticket-naming.md) và workflow để gán assignee A/B.
 [Backlog Jira](docs/planning/backlog.md) hiện đã có 65 ticket nguồn/4 Epic,
 description hai sprint, coverage/dependencies/ước lượng và công cụ kiểm offline;
-44 task S1 đã nhập, 21 task S2 còn ở nguồn tài liệu. Phần S1 vượt capacity tuần
+44 task S1 và 21 task S2 đã nhập Jira. Phần S1 vượt capacity tuần
 dự kiến được ghi rõ để theo dõi và dự báo tiến độ.
+Xem [thứ tự triển khai và bàn giao Sprint 2](docs/planning/sprint-plan.md#35-thứ-tự-nhận-việc-và-bàn-giao-sprint-2),
+đã rà lại ngày 17/12/2026. Ngày 18/12/2026, Minh Quân xác nhận 21 ticket S2
+(SCRUM-53–SCRUM-73) đã nhập và đã chỉnh Rank, assignee, Blocks thủ công.
+[Xem trạng thái và công cụ S2](docs/planning/jira-workflow.md#12-chuẩn-bị-nhập-và-xếp-thứ-tự-sprint-2);
+không chạy lại apply để ghi đè phần đã chỉnh.
 Task đã [chia nhỏ theo mẫu tham khảo](docs/planning/backlog-refinement.md),
 estimate hiện tại2–4h và đầy đủ đầu vào/bước thực hiện/tình huống/bàn giao.
 [Review FR và hai sprint](docs/planning/fr-sprint-review.md) đối chiếu coverage,
@@ -88,7 +93,9 @@ ctest --preset dev
 CMake tải cJSON pin checksum, libsodium từ package manager. SQLite dùng module
 node:sqlite của Node 24.15.0 trong apps/business.
 `exam-client --config <client.json>` đã có vòng IPC/TCP, hello/ping, mapping,
-timeout/retry giới hạn và lọc token. Child đợi framed `local.connect` qua stdin,
+timeout/retry giới hạn và lọc token. SCRUM-53 bổ sung reconnect có backoff và
+resume phiên cùng instance; pending/sync bài tiếp tục ở các ticket recovery.
+Child đợi framed `local.connect` qua stdin,
 không tự kết nối khi chạy CLI. Xem [hướng dẫn client](src/client/README.md).
 Kiểm binary client độc lập bằng `npm run test:client` sau khi build native.
 
@@ -99,10 +106,14 @@ SQLite và kiểm K07 trước ready; dispatcher xử lý BP tuần tự. Kiểm
 qua `npm run test:business`; `npm run test:launcher` vẫn dùng child fixture để
 kiểm lỗi lifecycle. Cần build native trước hai lệnh này. Xem
 [hợp đồng launcher](src/server/bridge/README.md#launcher--scrum-17).
-Electron đã spawn client C qua pipe riêng (SCRUM-41), hiển thị trạng thái kết nối
-và giữ pending trong main qua renderer reload. Xem
-[cầu nối desktop](apps/desktop/src/main/README.md). Các màn hình nghiệp vụ và
-phục hồi reconnect đầy đủ tiếp tục ở ticket consumer.
+Electron đã spawn client C qua pipe riêng (SCRUM-41), giữ pending trong main qua
+renderer reload. SCRUM-70 bổ sung phục hồi context/pending sau reconnect với client C
+SCRUM-53, chặn callback cũ và hoàn thiện logout offline/mất ACK. Màn tài khoản
+(SCRUM-21) đã nối đăng ký/đăng nhập/đăng xuất và đọc
+hoạt động hiện tại qua bridge thật, theo giao diện V7.1. Xem
+[cầu nối desktop](apps/desktop/src/main/README.md). SCRUM-43 nối danh sách/cấu hình/phòng chờ và điều khiển thi qua bridge thật, tự mở
+bài riêng khi phòng bắt đầu. Phục hồi reconnect đầy đủ tiếp tục ở ticket consumer;
+LAN của luồng phòng và tải 50 người vẫn chờ kiểm chứng.
 
 Stack M01 ngày 15/11/2026 gồm React/TypeScript/Electron, client C và server C TCP,
 Node TypeScript nghiệp vụ/SQLite. Electron–client C và server C–Node đều dùng pipe
@@ -110,8 +121,13 @@ riêng. Node dùng node:sqlite và node:crypto, C dùng cJSON/libsodium cho tran
 Launcher C và dispatcher BP Node đã nối được. SCRUM-20 có auth/session và
 `state.get` thật qua C/BP/SQLite; xem [auth README](apps/business/src/auth/README.md#authsession--scrum-20).
 Room core và roster đã nối qua auth/dispatcher (SCRUM-26); xem [room README](apps/business/src/domain/README.md#room-core--scrum-26--exam-t18).
-Start/cancel/expiry và UI nghiệp vụ tiếp tục tích hợp; chưa có luồng thi hoàn chỉnh
-hoặc nghiệm thu 50 người.
+SCRUM-44 bổ sung hủy phòng chờ, timeout 30 phút và startup expiry trên cùng module.
+SCRUM-29 nối `room.start`: tạo đề riêng nguyên tử cho roster, giữ deadline thi và
+phát STARTED sau commit. SCRUM-50 nối `room.end` và timer tự chốt khi hết giờ:
+giữ bài nộp sớm, kết thúc cả phòng và giải phóng activity trong cùng transaction,
+chỉ công bố sau commit. SCRUM-43 đã nối UI phòng/host với các API này và màn bài
+hiện có, giữ luồng nộp cá nhân SCRUM-49 đã merge. Chưa nghiệm thu kết quả trọn luồng,
+LAN của luồng phòng hoặc tải 50 người.
 
 ```sh
 npm run typecheck:business

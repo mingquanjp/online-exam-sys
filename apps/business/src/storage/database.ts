@@ -1,3 +1,4 @@
+import { loadMetric } from '../bridge/load-metrics.js';
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import type { Tx } from './storage-types.js';
@@ -135,6 +136,7 @@ export function withTransaction<T>(
 
   try {
     db.exec('COMMIT');
+    loadMetric(db, 'commit_done');
     return result;
   } catch (error) {
     return rollbackOrStop(db, databaseError(diagnostic('COMMIT', error)));

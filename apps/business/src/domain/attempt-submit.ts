@@ -8,7 +8,7 @@ import type { DeadlineTimers } from './deadline-timers.js';
 import { canonicalOperation } from './operation-fingerprint.js';
 
 const TYPE = 'attempt.submit';
-type SubmitReceipt = { body: FinalizedAttempt; replayed: boolean };
+type SubmitReceipt = { body: FinalizedAttempt; replayed: boolean; finalizedActivity: ActivityRef | null };
 
 export class AttemptSubmit {
   private readonly operations: OperationsRepository;
@@ -34,7 +34,7 @@ export class AttemptSubmit {
    * @param operationId ID thao tác đã validate ở envelope.
    * @param body Body attempt.submit cần validate.
    * @returns Trạng thái nộp và cờ replay, hoặc lỗi với effect từ transaction.
-   * @note ACK không chứa điểm. Caller xử lý timer/sự kiện sau commit.
+   * @note finalizedActivity chỉ có khi vừa chốt bài, để caller xử lý timer/sự kiện sau commit. ACK không chứa điểm.
    */
   submit(userId: DbId | null, operationId: string, body: unknown): TransactionResult<SubmitReceipt> {
     if (userId === null) {
@@ -64,7 +64,7 @@ export class AttemptSubmit {
       return { ok: false, error: { code: replay.error.code, effect: replay.error.effect } };
     }
     if (replay.value !== null) {
-      return { ok: true, value: { body: replay.value.body as FinalizedAttempt, replayed: true } };
+      return { ok: true, value: { body: replay.value.body as FinalizedAttempt, replayed: true, finalizedActivity: null } };
     }
 
     return withTransaction(this.db, (tx) => {
@@ -74,6 +74,7 @@ export class AttemptSubmit {
       }
       let ack: FinalizedAttempt;
       let committedAt: number;
+      let finalizedActivity: ActivityRef | null = null;
       if (attempt.state === 'FINALIZED') {
         if (attempt.finalize_reason === 'TIME_EXPIRED') {
           return { ok: false, error: { code: 'DEADLINE_EXCEEDED', effect: 'NONE' } };
@@ -104,9 +105,10 @@ export class AttemptSubmit {
         }
         const { attempt_id, state, finalized_at, finalize_reason } = result.value;
         ack = { attempt_id, state, finalized_at, finalize_reason };
+        finalizedActivity = ref;
       }
       this.operations.record(userId, operationId, attemptId, fingerprint, { type: TYPE, body: ack }, committedAt);
-      return { ok: true, value: { body: ack, replayed: false } };
+      return { ok: true, value: { body: ack, replayed: false, finalizedActivity } };
     });
   }
 }

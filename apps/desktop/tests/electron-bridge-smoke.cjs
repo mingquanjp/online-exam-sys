@@ -77,9 +77,11 @@ app.whenReady().then(async () => {
   await window.webContents.executeJavaScript(`window.pendingChanges = 0;
     window.unsub = window.desktop.onPendingChanged(() => window.pendingChanges++);
     void window.desktop.saveAnswer({attempt_id:'1',position:1,selected_option:'B',expected_revision:0}); true`);
-  await waitFor(() => bridge.getPendingOperations().items.length === 1);
+  await waitFor(() => bridge.getPendingOperations().items.some((item) => item.type === 'answer.save'));
   const before = await window.webContents.executeJavaScript('window.desktop.getPendingOperations()');
-  assert.equal(before.items[0].status, 'PENDING');
+  const beforeAnswers = before.items.filter((item) => item.type === 'answer.save');
+  assert.equal(beforeAnswers.length, 1);
+  assert.equal(beforeAnswers[0].status, 'PENDING');
   await waitFor(() => changes > 0);
   assert.ok(await window.webContents.executeJavaScript('window.pendingChanges > 0'));
   assert.equal(await window.webContents.executeJavaScript('typeof window.unsub'), 'function');
@@ -88,7 +90,9 @@ app.whenReady().then(async () => {
   await window.reload();
   await new Promise((done) => window.webContents.once('did-finish-load', done));
   const after = await window.webContents.executeJavaScript('window.desktop.getPendingOperations()');
-  assert.deepEqual(after, before);
+  // Reload tạo state.get mới; chỉ đối chiếu thao tác lưu đáp án cần giữ nguyên.
+  const afterAnswers = after.items.filter((item) => item.type === 'answer.save');
+  assert.deepEqual(afterAnswers, beforeAnswers);
   assert.equal(bridge.child.pid, pid);
   if (native) {
     assert.equal(peer.connections, 1);
