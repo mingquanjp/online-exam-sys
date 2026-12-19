@@ -1,4 +1,4 @@
-# Driver tải nhỏ — SCRUM-31 và SCRUM-32
+# Driver và đối soát ca thi TCP
 
 Python **3.11+**, chỉ dùng thư viện chuẩn (`asyncio.Barrier` có từ 3.11).
 Đây là công cụ kiểm thử NET đã cho phép ở 04 §6, không thay client C sản phẩm.
@@ -7,14 +7,13 @@ login xong mới chạy behavior, cùng giữ stream tới khi nhóm hoàn tất
 
 ## Chạy
 
-Build server và business theo hướng dẫn setup. Dùng **DB test riêng**, seed
-S bằng CLI hiện có khi server dừng (không seed lên DB đang sử dụng):
+Build server và business theo hướng dẫn setup. Tạo **DB test riêng** bằng
+[lệnh seed S](../../db/seeds/README.md) khi server dừng, rồi chạy server test:
 
 ```sh
 npm run build:business
 npm run configure:native
 npm run build:native
-build/dev/bin/exam-server --seed S --config /absolute/test/server.json
 build/dev/bin/exam-server --config /absolute/test/server.json
 ```
 
@@ -82,6 +81,30 @@ rồi so với điểm trong DB và điểm bot đọc qua TCP. Báo cáo chỉ 
 ID, vị trí, số lượng và điểm. Exit 0 = PASS, 1 = có sai lệch, 2 = lỗi đọc
 hoặc input sai. Giữ file SQLite test riêng vì nó chứa đáp án đúng.
 
+## Profile nhóm — SCRUM-59
+
+Thay `--exam` bằng `--profile /tmp/exam-profile.json`. Ví dụ hai phòng
+chạy song song với cùng danh sách năm tài khoản ở trên:
+
+```json
+{
+  "groups": [
+    {"kind":"EXAM","bots":2,"config":{"topic_id":"1","easy_count":3,"medium_count":0,"hard_count":0,"duration_seconds":120}},
+    {"kind":"EXAM","bots":3,"config":{"topic_id":null,"easy_count":2,"medium_count":2,"hard_count":2,"duration_seconds":120}}
+  ]
+}
+```
+
+Driver cấp tài khoản theo thứ tự nhóm. Tổng số bot phải bằng số tài khoản,
+từ 1 đến 50. Tài khoản đầu mỗi nhóm EXAM làm chủ và cùng thi. Nhóm PRACTICE
+dùng cùng cấu hình, gọi `practice.start` riêng theo giao thức của T30.
+Report có `run_id` và `group_id`. Dùng report cùng DB của lượt chạy với
+`verify_exam.py` như trên để nhận kết quả đối soát theo nhóm.
+
+Fixture đối soát có 50, 49 và 30/10/10 bài. Ca tích hợp nhỏ dùng launcher C,
+TCP thật và hai phòng song song. Ca luyện tập qua TCP chờ backend T30 và
+chạy ở T38/T39. Seed M dùng DB riêng cho cấu hình 100 câu và văn bản sát trần.
+
 ## Interface cho EXAM-T24/T32
 
 Import `run`, truyền coroutine `behavior(bot, context)`. Runner lo hello/login
@@ -89,11 +112,16 @@ và cleanup, behavior gọi `await bot.request(type, body, operation_id=None,
 logical_id=None)`; nhận response đầy đủ **chỉ trong RAM**. Một bot chỉ gửi một
 request đang chờ tại một thời điểm; không gọi request song song trên cùng bot.
 
-Context có `seed`, `random` (Random riêng từng bot, tái lập từ seed + bot ID),
+Context có `run_id`, `seed`, `random` (Random riêng từng bot, tái lập từ seed + bot ID),
 `barrier` (`await context['barrier'].wait()`, chỉ gồm bot auth thành công).
-Có thể dùng `asyncio.sleep` với deadline monotonic cho lịch tiếp theo; chưa có
-scheduler steady/burst trong ticket này. Behavior hiện giới hạn `4 * timeout`
-giây; T32 bổ sung cửa sổ workload dài, heartbeat và thống kê lịch tương ứng.
+Có thể dùng `asyncio.sleep` với deadline monotonic cho lịch tiếp theo. Behavior
+mặc định giới hạn `4 * timeout` giây. T32 có thể truyền `behavior_timeout`
+và `groups` kèm coroutine `workload(bot, context, attempt, positions, save)`
+cho `run`. Sau khi bot nhận đủ đề, coroutine nhận `group_id` trong context,
+gọi `await save(position)` để dùng lại revision, hoặc `bot.request` cho read/ping.
+Mỗi lần `save` trả ACK, body và operation ID. Coroutine trả về sau khi các lượt
+gửi hoàn tất để behavior đọc lại, nộp và lấy kết quả. T32 sở hữu lịch gửi, nhãn
+đo và heartbeat cho ca dài.
 Barrier bị thiếu peer được timeout behavior giải phóng, không treo runner.
 
 Request ghi request ID mới mỗi lần gửi. Nếu behavior chủ động retry một thao

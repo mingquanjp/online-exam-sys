@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Đối soát ca SCRUM-52 từ report 5 bot và SQLite test đã dừng."""
+"""Đối soát profile TCP từ report và SQLite test đã dừng."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
@@ -9,22 +9,12 @@ import json
 from pathlib import Path
 import sqlite3
 import sys
+from load_profile import CONFIG_FIELDS, db_id, validate_config, validate_groups
 
 
-CONFIG_FIELDS = ('topic_id', 'easy_count', 'medium_count', 'hard_count', 'duration_seconds')
 DIFFICULTIES = ('EASY', 'MEDIUM', 'HARD')
 ANSWER_FIELDS = ('position', 'selected_option', 'revision', 'saved_at')
 SUBMIT_FIELDS = ('state', 'finalized_at', 'finalize_reason')
-
-
-def db_id(value):
-    """Đọc ID int64 dạng chuỗi của giao thức, không nhận số float hoặc ID làm tròn."""
-    if not isinstance(value, str) or not value.isascii() or not value.isdecimal() or len(value) > 19:
-        raise ValueError('Invalid ID')
-    number = int(value)
-    if not 0 < number <= 2**63 - 1 or str(number) != value:
-        raise ValueError('Invalid ID')
-    return number
 
 
 def score_text(correct, total):
@@ -32,58 +22,46 @@ def score_text(correct, total):
     return str((Decimal(10 * correct) / total).quantize(Decimal('.01'), rounding=ROUND_HALF_UP))
 
 
-def verify(db, trace):
-    """Đọc một snapshot SQLite và trả lỗi theo ID/vị trí, không đính kèm dữ liệu thi."""
-    bots = trace['bots']
-    if (trace['status'] != 'PASS' or trace['acceptance']['full_exam'] != 'PASS' or len(bots) != 5
-            or {bot['bot_id'] for bot in bots} != set(range(1, 6))
-            or any(bot['status'] != 'PASS' for bot in bots)):
-        raise ValueError('Report is not a completed five-bot exam')
-
-    exams = {bot['bot_id']: bot['exam'] for bot in bots}
-    room_id = db_id(exams[1]['room_id'])
-    attempt_ids = {db_id(exam['attempt_id']) for exam in exams.values()}
-    users = {db_id(exam['user_id']) for exam in exams.values()}
-    if len(attempt_ids) != 5 or len(users) != 5 or any(db_id(exam['room_id']) != room_id for exam in exams.values()):
-        raise ValueError('Report mixes rooms, attempts or users')
-    config = trace['exam_config']
+def verify_group(db, exams, config, kind, acks_by_bot, require_complete):
+    """Đối soát một nhóm theo cấu hình và các ACK thật; dùng chung cho thi và luyện."""
     topic = None
     if config['topic_id'] is not None:
         topic = db_id(config['topic_id'])
     counts = {name: config[f'{name.lower()}_count'] for name in DIFFICULTIES}
     total = sum(counts.values())
-    if not 1 <= total <= 100:
-        raise ValueError('Invalid question count')
-
     failures, scores = [], []
     checked = {'attempts': 0, 'snapshot_items': 0, 'latest_save_acks': 0}
-
-    if [row[0] for row in db.execute('PRAGMA integrity_check')] != ['ok']:
-        failures.append({'code': 'INTEGRITY'})
-    if db.execute('PRAGMA foreign_key_check').fetchone() is not None:
-        failures.append({'code': 'FOREIGN_KEYS'})
-    room = db.execute('SELECT * FROM rooms WHERE id = ?', (room_id,)).fetchone()
-    if room is None or room['state'] != 'ENDED' or room['owner_id'] != db_id(exams[1]['user_id']):
-        failures.append({'code': 'ROOM'})
     expected_config = (topic, *(counts[name] for name in DIFFICULTIES), config['duration_seconds'])
-    if room is not None and tuple(room[key] for key in CONFIG_FIELDS) != expected_config:
-        failures.append({'code': 'ROOM_CONFIG'})
-    roster = {row[0] for row in db.execute('SELECT user_id FROM room_members WHERE room_id = ?', (room_id,))}
-    attempts = {row['id']: row for row in db.execute('SELECT * FROM attempts WHERE room_id = ?', (room_id,))}
-    if roster != users or attempts.keys() != attempt_ids:
-        failures.append({'code': 'ROSTER'})
-    if db.execute('SELECT 1 FROM user_activity WHERE room_id = ? LIMIT 1', (room_id,)).fetchone() is not None:
-        failures.append({'code': 'ACTIVITY'})
+    room_id = None
+    room = None
+    if kind == 'EXAM':
+        host = exams[min(exams)]
+        room_id = db_id(host['room_id'])
+        room = db.execute('SELECT * FROM rooms WHERE id = ?', (room_id,)).fetchone()
+        if room is None or room['state'] != 'ENDED' or room['owner_id'] != db_id(host['user_id']):
+            failures.append({'code': 'ROOM'})
+        if room is not None and tuple(room[key] for key in CONFIG_FIELDS) != expected_config:
+            failures.append({'code': 'ROOM_CONFIG'})
+        roster = {row[0] for row in db.execute('SELECT user_id FROM room_members WHERE room_id = ?', (room_id,))}
+        attempts = {row[0] for row in db.execute('SELECT id FROM attempts WHERE room_id = ?', (room_id,))}
+        if (roster != {db_id(exam['user_id']) for exam in exams.values()}
+                or attempts != {db_id(exam['attempt_id']) for exam in exams.values()}):
+            failures.append({'code': 'ROSTER'})
+        if db.execute('SELECT 1 FROM user_activity WHERE room_id = ? LIMIT 1', (room_id,)).fetchone() is not None:
+            failures.append({'code': 'ACTIVITY'})
 
-    acked = {(row['bot_id'], row['type'], row['request_id'], row['operation_id'])
-             for row in trace['trace'] if row['status'] == 'ACK'}
     positions = set(range(1, total + 1))
     for bot_id, exam in exams.items():
         attempt_id = db_id(exam['attempt_id'])
         user_id = db_id(exam['user_id'])
-        attempt = attempts.get(attempt_id)
+        attempt = db.execute("""SELECT a.*, u.role FROM attempts a JOIN users u ON u.id = a.user_id
+                                WHERE a.id = ?""", (attempt_id,)).fetchone()
         issue = {'bot_id': bot_id, 'attempt_id': attempt_id}
-        if attempt is None or attempt['user_id'] != user_id or attempt['kind'] != 'EXAM':
+        reported_room = None
+        if exam['room_id'] is not None:
+            reported_room = db_id(exam['room_id'])
+        if (attempt is None or attempt['user_id'] != user_id or attempt['kind'] != kind or attempt['role'] != 'USER'
+                or attempt['room_id'] != room_id or reported_room != room_id):
             failures.append({'code': 'ATTEMPT_OWNER', **issue})
             continue
         checked['attempts'] += 1
@@ -129,10 +107,11 @@ def verify(db, trace):
         answers = {row['position']: {key: row[key] for key in ANSWER_FIELDS}
                    for row in db.execute('SELECT * FROM answers WHERE attempt_id = ?', (attempt_id,))}
         latest = exam['latest_save_acks']
+        acked = acks_by_bot[bot_id]
         # Đối chiếu trace để phát hiện report chọn nhầm ACK cũ cho cùng vị trí.
         latest_acked_revisions = {}
-        for ack_bot, operation, _, operation_id in acked:
-            if ack_bot != bot_id or operation != 'answer.save':
+        for operation, _, operation_id in acked:
+            if operation != 'answer.save':
                 continue
             committed = ledger.get(operation_id)
             if committed is None or committed[0] != operation:
@@ -142,7 +121,10 @@ def verify(db, trace):
             position = receipt['position']
             latest_acked_revisions[position] = max(
                 latest_acked_revisions.get(position, 0), receipt['revision'])
-        if len(latest) != total or {ack['position'] for ack in latest} != positions or answers.keys() != positions:
+        ack_positions = {ack['position'] for ack in latest}
+        if (len(latest) != len(ack_positions) or ack_positions != answers.keys()
+                or ack_positions != latest_acked_revisions.keys()
+                or (require_complete and ack_positions != positions)):
             failures.append({'code': 'ANSWER_COUNT', **issue})
         for ack in latest:
             position = ack['position']
@@ -155,7 +137,7 @@ def verify(db, trace):
             # Revision mới hơn hợp lệ nếu có receipt đã commit khớp giá trị hiện tại của đúng bài/chủ.
             if answer is not None and answer['revision'] > expected['revision']:
                 same = ('answer.save', {'attempt_id': str(attempt_id), **answer}) in ledger.values()
-            if ((bot_id, 'answer.save', ack['request_id'], ack['operation_id']) not in acked
+            if (('answer.save', ack['request_id'], ack['operation_id']) not in acked
                     or latest_acked_revisions.get(position) != expected['revision']
                     or ledger.get(ack['operation_id']) != receipt or not same):
                 failures.append({'code': 'ANSWER_ACK', **issue, 'position': position})
@@ -165,7 +147,7 @@ def verify(db, trace):
         final = {'attempt_id': str(attempt_id), **{key: attempt[key] for key in SUBMIT_FIELDS}}
         if (final['state'] != 'FINALIZED' or final['finalize_reason'] != 'EARLY_SUBMIT'
                 or any(submitted[key] != value for key, value in final.items())
-                or (bot_id, 'attempt.submit', submitted['request_id'], submitted['operation_id']) not in acked
+                or ('attempt.submit', submitted['request_id'], submitted['operation_id']) not in acked
                 or ledger.get(submitted['operation_id']) != ('attempt.submit', final)):
             failures.append({'code': 'SUBMIT_ACK', **issue})
         correct = sum(answers.get(item['position'], {}).get('selected_option') == item['correct_option_snapshot']
@@ -175,8 +157,57 @@ def verify(db, trace):
             failures.append({'code': 'SCORE', **issue})
         scores.append({**issue, **score})
 
-    return {'status': 'FAIL' if failures else 'PASS', 'room_id': room_id, 'checked': checked,
-            'scores': scores, 'failures': failures}
+    return {'room_id': room_id, 'checked': checked, 'scores': scores, 'failures': failures}
+
+
+def verify(db, trace):
+    """Đọc profile rồi đối soát từng nhóm ngay trong cùng snapshot SQLite."""
+    bots = trace['bots']
+    count = len(bots)
+    if (trace['status'] != 'PASS' or trace['acceptance']['full_exam'] != 'PASS'
+            or not 1 <= count <= 50 or {bot['bot_id'] for bot in bots} != set(range(1, count + 1))
+            or any(bot['status'] != 'PASS' for bot in bots)):
+        raise ValueError('Report is not a completed profile')
+    exams = {bot['bot_id']: bot['exam'] for bot in bots}
+    if any(len({db_id(exam[key]) for exam in exams.values()}) != count for key in ('user_id', 'attempt_id')):
+        raise ValueError('Profile repeats an attempt or a user')
+    legacy = 'groups' not in trace
+    if legacy:
+        if count != 5:
+            raise ValueError('Invalid Sprint 1 report')
+        groups = [{'kind': 'EXAM', 'bots': 5, 'config': validate_config(trace['exam_config'])}]
+    else:
+        groups = validate_groups({'groups': trace['groups']}, count)
+        run_id = trace['run_id']
+        if (not isinstance(run_id, str) or len(run_id) != 32
+                or any(char not in '0123456789abcdef' for char in run_id)):
+            raise ValueError('Invalid run ID')
+
+    failures = []
+    if [row[0] for row in db.execute('PRAGMA integrity_check')] != ['ok']:
+        failures.append({'code': 'INTEGRITY'})
+    if db.execute('PRAGMA foreign_key_check').fetchone() is not None:
+        failures.append({'code': 'FOREIGN_KEYS'})
+    acks_by_bot = defaultdict(set)
+    for row in trace['trace']:
+        if row['status'] == 'ACK':
+            acks_by_bot[row['bot_id']].add((row['type'], row['request_id'], row['operation_id']))
+    results = []
+    start = 1
+    for group_id, group in enumerate(groups, start=1):
+        end = start + group['bots']
+        members = {bot: exams[bot] for bot in range(start, end)}
+        if not legacy and any(exam['group_id'] != group_id for exam in members.values()):
+            raise ValueError('Profile report mixes groups')
+        result = verify_group(db, members, group['config'], group['kind'], acks_by_bot, legacy)
+        failures.extend({**issue, 'group_id': group_id} for issue in result['failures'])
+        results.append({'group_id': group_id, 'kind': group['kind'], **result})
+        start = end
+    status = 'FAIL' if failures else 'PASS'
+    if legacy:
+        return {**{key: results[0][key] for key in ('room_id', 'checked', 'scores')},
+                'status': status, 'failures': failures}
+    return {'status': status, 'run_id': run_id, 'groups': results, 'failures': failures}
 
 
 def main():

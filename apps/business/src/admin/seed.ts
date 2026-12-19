@@ -7,12 +7,13 @@ import { UsersRepository, type NewUser } from '../storage/users-repository.js';
 import { enumeration } from '../validation/schema.js';
 import { offlineDatabasePath, OFFLINE_LOCK_FD } from './offline-database.js';
 
-const PROFILES = ['F', 'S', 'E'] as const;
+const PROFILES = ['F', 'S', 'M', 'E'] as const;
 type Profile = (typeof PROFILES)[number];
 const SEED_VERSION = 1;
-const COUNTS: Record<Profile, readonly number[]> = { F: [4, 5, 3], S: [40, 40, 40], E: [1, 0, 0] };
+const COUNTS: Record<Profile, readonly number[]> = { F: [4, 5, 3], S: [40, 40, 40], M: [100, 100, 100], E: [1, 0, 0] };
+const LOAD_TOPICS = ['TCP và framing', 'Cầu nối tiến trình', 'Lưu trữ SQLite'];
 const TOPICS: Record<Profile, readonly string[]> = {
-  F: ['TCP và framing'], S: ['TCP và framing', 'Cầu nối tiến trình', 'Lưu trữ SQLite'],
+  F: ['TCP và framing'], S: LOAD_TOPICS, M: LOAD_TOPICS,
   E: ['Kho thiếu câu', 'Chủ đề đã ngừng'],
 };
 const LOAD_CONTEXT = `
@@ -69,7 +70,7 @@ async function buildUsers(profile: Profile, passwords: [Buffer, Buffer]): Promis
   const users: NewUser[] = [{ username_key: 'seed_admin', display_name: 'Seed Admin', role: 'ADMIN',
     password_hash: await hashPassword(passwords[0]), created_at: 0 }];
   let count = 2;
-  if (profile === 'S') {
+  if (profile === 'S' || profile === 'M') {
     count = 50;
   }
   for (let index = 1; index <= count; index++) {
@@ -119,6 +120,12 @@ function writeFixture(databasePath: string, profile: Profile, users: NewUser[]):
           let prompt = `${topic} ${questionNumber}. Nhận hai khối ${left} và ${right} byte. Tổng cộng bao nhiêu byte?`;
           if (profile === 'S') {
             prompt += LOAD_CONTEXT;
+          } else if (profile === 'M') {
+            // Lấp bằng ASCII để chạm đúng giới hạn byte dù tiêu đề có dấu tiếng Việt.
+            prompt += ' ' + 'x'.repeat(4095 - Buffer.byteLength(prompt));
+            for (const [choiceIndex, choice] of choices.entries()) {
+              choices[choiceIndex] = choice.padEnd(1024, '.');
+            }
           }
           questions.save({ topic_id: topicId, difficulty, prompt, correct_option: correct,
             options: { A: choices[0], B: choices[1], C: choices[2], D: choices[3] },

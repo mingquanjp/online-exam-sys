@@ -184,7 +184,7 @@ static int lock_database(const char *database) {
 
 /** @brief Chạy lệnh Node offline bằng cùng config và khóa dữ liệu như server.
  * @param[in] config_path File config do operator chọn.
- * @param[in] seed_profile Bộ F/S/E khi seed, NULL khi tạo admin.
+ * @param[in] seed_profile Bộ F/S/M/E khi seed, NULL khi tạo admin.
  * @return EXIT_FAILURE khi không lấy được khóa hoặc không exec được Node.
  * @note Khi exec thành công, Node sở hữu fd 3 cho đến sau khi đóng DB.
  */

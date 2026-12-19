@@ -1,4 +1,4 @@
-# Seed test F/S/E
+# Seed test F/S/M/E
 
 Seed v1 tạo tài khoản và ngân hàng trong DB test mới. Cùng bộ seed luôn cho
 cùng ID, nội dung và đáp án. Hash có salt ngẫu nhiên riêng cho mỗi tài khoản.
@@ -7,6 +7,7 @@ cùng ID, nội dung và đáp án. Hash có salt ngẫu nhiên riêng cho mỗi
 | --- | --- | --- |
 | F | Một chủ đề, 4 dễ + 5 trung bình + 3 khó, hai USER | 12 câu, 900 giây |
 | S | Ba chủ đề, mỗi chủ đề có 40 câu mỗi độ khó, 50 USER | 10/10/10, 1200 giây, chọn một chủ đề hoặc tất cả |
+| M | Ba chủ đề, mỗi chủ đề có 100 câu mỗi độ khó, 50 USER. Mỗi prompt 4.096 byte, mỗi lựa chọn 1.024 byte. | Tối đa 100 câu, 7200 giây. Có thể lấy 100 câu cùng một độ khó trong một chủ đề. |
 | E | Chủ đề 1 có một câu dễ khả dụng và một câu ngừng dùng. Chủ đề 2 ngừng dùng dù vẫn có câu active. Hai USER dùng để thử quyền. | Yêu cầu hơn một câu dễ hoặc bất kỳ câu trung bình/khó nào để thử kho thiếu |
 
 Mỗi bộ có `seed_admin` và các USER `seed_user_01` trở đi. Vị trí đáp án đúng
@@ -31,7 +32,7 @@ printf '%s\n' "$seed_admin_password" "$seed_user_password" |
 unset seed_admin_password seed_user_password
 ```
 
-Đổi `F` sang `S` hoặc `E` và chọn một đường DB mới để chạy bộ khác. Launcher
+Đổi `F` sang `S`, `M` hoặc `E` và chọn một đường DB mới để chạy bộ khác. Launcher
 dùng chung khóa DB với server. Nếu server giữ khóa hoặc DB đã tồn tại, seed
 dừng và giữ dữ liệu cũ. Nếu seed lỗi sau khi tạo file, dùng đường DB test mới
 cho lần thử tiếp theo. Những đường thử quyền qua phiên và tải qua TCP được
