@@ -79,18 +79,19 @@ function publicRoom(value: unknown, user: (value: unknown) => User): RoomSummary
 }
 
 /** @brief Chỉ nhận trang có cursor tiến đúng chiều và trỏ hàng cuối thực sự được trả. */
-export function pageRows(row: Record<string, unknown>, field: 'room_id' | 'topic_id' | 'question_id') {
+export function pageRows(row: Record<string, unknown>, field: 'room_id' | 'topic_id' | 'question_id' | 'attempt_id') {
   if (!Array.isArray(row.items) || row.items.length > 20) {
     invalid('items');
   }
   const items = row.items as Record<string, unknown>[];
   const hasMore = boolean(row.has_more, 'has_more');
   const cursor = nullableId(row.next_after, 'next_after');
+  const descending = field === 'room_id' || field === 'attempt_id';
   for (let index = 0; index < items.length; index++) {
     const current = BigInt(id(items[index][field], field));
     if (index > 0) {
       const previous = BigInt(id(items[index - 1][field], field));
-      if ((field === 'room_id' && current >= previous) || (field !== 'room_id' && current <= previous)) {
+      if ((descending && current >= previous) || (!descending && current <= previous)) {
         invalid('items');
       }
     }

@@ -1,6 +1,7 @@
 import type { TransactionResult } from '../storage/database.js';
 import { bindId, type ActivityRef, type DbId, type DbReadContext, type RoomConfig, type RoomState } from '../storage/storage-types.js';
-import { exactKeys, id, integer, optionalInteger } from '../validation/schema.js';
+import { exactKeys, id } from '../validation/schema.js';
+import { attemptPageBody } from '../validation/paging.js';
 import { clockNow, type ClockNow } from './clock.js';
 import type { DeadlineTimers } from './deadline-timers.js';
 
@@ -130,10 +131,7 @@ export class AttemptRead {
     if (userId === null) {
       return { ok: false, error: { code: 'AUTH_REQUIRED', effect: 'NONE' } };
     }
-    const request = exactKeys(body, ['attempt_id', 'after_position'], ['limit']);
-    const attemptId = id(request.attempt_id, 'attempt_id');
-    const after = integer(request.after_position, 0, 100, 'after_position');
-    const limit = optionalInteger(request, 'limit', 5, 1, 5);
+    const { attempt_id: attemptId, after_position: after, limit = 5 } = attemptPageBody(body);
     const attemptKey = bindId(attemptId);
     if (this.ownAttempt.get(attemptKey, bindId(userId)) === undefined) {
       return { ok: false, error: { code: 'NOT_FOUND', effect: 'NONE' } };
