@@ -5,6 +5,8 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+import subprocess
+import sys
 
 from driver import summarize
 from schedule import Schedule, make_plan, percentile
@@ -20,6 +22,43 @@ def small_plan(count=2):
 
 
 class PlanTests(unittest.TestCase):
+    def test_ramp_and_auth_plan_keep_standard_duration_and_denominators(self):
+        """5/20 là chạy tăng tải, không được mang nhãn nghiệm thu 50 người."""
+        for count in (5, 20, 50):
+            plan = make_plan('steady50', 42, bots=count, auth_load=True)
+            schedule = Schedule(plan)
+            self.assertEqual(plan['expected_saves'], count * 180)
+            self.assertEqual(plan['groups'], {'exam': count * 180})
+            self.assertEqual(schedule.duration, 900)
+            self.assertEqual(schedule.preview, count != 50)
+            auth = plan['auth_load']
+            self.assertEqual(len(auth['offsets']), 87)
+            self.assertEqual((auth['offsets'][0], auth['offsets'][-1]), (30, 890))
+            self.assertEqual(auth['account_count'], 10)
+            self.assertEqual(auth['timeout_seconds'], 60)
+            # Cùng username chỉ được dùng lại sau 100 giây, ngoài cửa sổ rate 60 s.
+            self.assertEqual(auth['offsets'][10] - auth['offsets'][0], 100)
+        for profile, bots, auth in [('mixed', 5, False), ('steady49', None, True),
+                                    ('login-burst', None, True), ('steady50', 49, False)]:
+            with self.assertRaises(ValueError):
+                make_plan(profile, 1, bots=bots, auth_load=auth)
+
+    def test_plan_only_needs_no_server_accounts_or_password(self):
+        """CLI preview không đọc credential hay mở TCP; báo đúng 5/20/50."""
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'plan.json'
+            driver = Path(__file__).with_name('driver.py')
+            for count in (5, 20, 50):
+                result = subprocess.run([sys.executable, str(driver), '--profile', 'steady50',
+                    '--bots', str(count), '--auth-accounts', str(Path(temporary) / 'missing.json'),
+                    '--plan-only', '--output', str(output)],
+                    input='', text=True, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                plan = json.loads(output.read_text())
+                self.assertEqual(plan['status'], 'NOT_RUN')
+                self.assertEqual(plan['plan']['expected_saves'], count * 180)
+                self.assertEqual(len(plan['plan']['auth_load']['offsets']), 87)
+
     def test_counts_groups_seed_and_absolute_slots(self):
         for profile, expected, groups in [
             ('steady50', 9000, {'exam': 9000}), ('steady49', 8820, {'exam': 8820}),

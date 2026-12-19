@@ -53,6 +53,21 @@ def apply_schedule_report(report, schedule):
         report['status'] = 'FAIL'
     if not login_burst and report['schedule']['status'] != 'PASS':
         report['status'] = 'FAIL'
+    if 'auth_load' in schedule.plan:
+        logins = [row for row in trace if row.get('phase') == 'auth-load' and row['type'] == 'auth.login']
+        slots = report.get('auth_slots', [])
+        expected = len(schedule.plan['auth_load']['offsets'])
+        auth = {'status': 'FAIL', 'expected': expected, 'recorded_slots': len(slots),
+                **summarize(logins),
+                'slot_outcomes': dict(Counter(row['status'] for row in slots)),
+                'scheduling_lag_ms': percentile([row['lag_ms'] for row in slots]),
+                'login_send_lag_ms': percentile([row['login_lag_ms'] for row in slots if 'login_lag_ms' in row])}
+        if (len(slots) == expected and all(row['status'] == 'DONE' and row.get('activity_none') for row in slots)
+                and auth['logical_operations'] == expected and auth['outcomes'].get('ACK', 0) == expected):
+            auth['status'] = 'PASS'
+        if auth['status'] != 'PASS':
+            report['status'] = 'FAIL'
+        report['auth_load'] = auth
     if login_burst:
         report['schedule']['status'] = 'NOT_RUN'
         logins = [row for row in trace if row['type'] == 'auth.login' and row['sent']]

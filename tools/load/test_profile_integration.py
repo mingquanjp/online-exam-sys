@@ -7,6 +7,7 @@ import secrets
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -55,15 +56,23 @@ class ProfileIntegrationTests(unittest.TestCase):
                 for dataset, duration, interval, expected_saves, questions in [
                     ('S', 6, 1, 30, 30), ('M', 6, 1, 30, 100)]:
                     with self.subTest(dataset=dataset):
-                        plan = make_plan('steady50', 12, dataset)
-                        plan['bots'] = plan['bots'][:5]
+                        plan = make_plan('steady50', 12, dataset, bots=5, auth_load=dataset == 'S')
+                        auth_accounts = None
+                        if dataset == 'S':
+                            # Rút lịch qua API test; không mở cờ CLI giảm thời lượng nghiệm thu.
+                            plan['auth_load']['offsets'] = [.5, 2.5, 4.5]
+                            auth_accounts = [f'seed_user_{index:02d}' for index in range(6, 16)]
                         # Chỉ kiểm config M 100 câu trên seed S hợp lệ, không nghiệm thu max-text M.
                         schedule = Schedule(plan, duration=duration, interval=interval)
                         accounts = [f'seed_user_{index:02d}' for index in range(1, 6)]
                         report = asyncio.run(run('127.0.0.1', port, accounts, password, schedule=schedule,
-                                                 behavior=exam_behavior(schedule), run_id=run_id))
+                                                 behavior=exam_behavior(schedule), run_id=run_id,
+                                                 auth_accounts=auth_accounts))
                         self.assertEqual(report['status'], 'PASS', {
-                            'bots': report['bots'], 'schedule': report['schedule'], 'steady': report.get('steady')})
+                            'bots': [{key: row[key] for key in ('bot_id', 'status', 'code')} for row in report['bots']],
+                            'schedule': report['schedule'], 'steady': report.get('steady'),
+                            'auth': report.get('auth_load'), 'auth_slots': report.get('auth_slots'),
+                            'errors': [row for row in report['trace'] if row['status'] != 'ACK']})
                         self.assertEqual(report['steady']['logical_operations'], expected_saves)
                         self.assertEqual(report['steady']['outcomes'], {'ACK': expected_saves})
                         self.assertTrue(report['schedule']['preview'])
@@ -74,10 +83,20 @@ class ProfileIntegrationTests(unittest.TestCase):
                         if dataset == 'S':
                             self.assertTrue(any(row.get('phase') == 'read' for row in report['trace']))
                             self.assertTrue(any(row.get('phase') == 'ping' for row in report['trace']))
+                            self.assertEqual(report['auth_load']['status'], 'PASS', report.get('auth_slots'))
+                            self.assertEqual(report['auth_load']['outcomes'], {'ACK': 3})
+                            self.assertEqual(len(report['bots']), 5)
+                            self.assertTrue(all(row['activity_none'] for row in report['auth_slots']))
             finally:
                 child.send_signal(signal.SIGTERM)
                 child.wait(timeout=15)
             self.assertEqual(child.returncode, 0)
+            with sqlite3.connect(directory / 'test.sqlite3') as database:
+                # Sau khi dừng server test mới đối chiếu DB, không cho bot đọc key khi thi.
+                for table in ('attempts', 'user_activity'):
+                    count = database.execute(f'''SELECT COUNT(*) FROM {table} a JOIN users u ON u.id = a.user_id
+                        WHERE u.username_key IN ('seed_user_06', 'seed_user_07', 'seed_user_08')''').fetchone()[0]
+                    self.assertEqual(count, 0, table)
             metrics, invalid = read_metrics(directory / 'logs', run_id)
             enriched = enrich(report, metrics, invalid)
             self.assertEqual(invalid, 0)
