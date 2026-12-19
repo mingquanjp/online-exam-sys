@@ -107,7 +107,9 @@ qua `npm run test:business`; `npm run test:launcher` vẫn dùng child fixture �
 kiểm lỗi lifecycle. Cần build native trước hai lệnh này. Xem
 [hợp đồng launcher](src/server/bridge/README.md#launcher--scrum-17).
 Electron đã spawn client C qua pipe riêng (SCRUM-41), giữ pending trong main qua
-renderer reload. Màn tài khoản (SCRUM-21) đã nối đăng ký/đăng nhập/đăng xuất và đọc
+renderer reload. SCRUM-70 bổ sung phục hồi context/pending sau reconnect với client C
+SCRUM-53, chặn callback cũ và hoàn thiện logout offline/mất ACK. Màn tài khoản
+(SCRUM-21) đã nối đăng ký/đăng nhập/đăng xuất và đọc
 hoạt động hiện tại qua bridge thật, theo giao diện V7.1. Xem
 [cầu nối desktop](apps/desktop/src/main/README.md). SCRUM-43 nối danh sách/cấu hình/phòng chờ và điều khiển thi qua bridge thật, tự mở
 bài riêng khi phòng bắt đầu. Phục hồi reconnect đầy đủ tiếp tục ở ticket consumer;

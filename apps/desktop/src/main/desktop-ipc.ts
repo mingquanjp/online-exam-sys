@@ -12,12 +12,7 @@ export function bindDesktopIpc(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, b
   source: () => { contents: WebContents; url: string } | null): () => void {
   const routes: Record<string, (input: unknown) => unknown> = {
     [CHANNELS.connect]: () => bridge.connect(),
-    [CHANNELS.status]: async () => {
-      if (bridge.status.bridge === 'READY') {
-        await bridge.request('local.status', {});
-      }
-      return bridge.status;
-    },
+    [CHANNELS.status]: () => bridge.refreshStatus(),
     [CHANNELS.register]: (input) => bridge.request('auth.register', input),
     [CHANNELS.currentState]: () => bridge.request('state.get', {}),
     [CHANNELS.login]: (input) => bridge.request('auth.login', input),

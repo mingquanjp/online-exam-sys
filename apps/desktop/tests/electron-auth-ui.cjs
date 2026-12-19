@@ -12,6 +12,7 @@ app.setPath('userData', directory);
 app.on('window-all-closed', () => {});
 const root = resolve(__dirname, '../../..');
 const mode = process.argv[3];
+const recovery = process.env.EXAM_RECOVERY_TEST === '1';
 const node = process.argv[2];
 let activityText = 'Bạn chưa tham gia phòng thi';
 let logoutText = 'Máy chủ đã xác nhận thu hồi phiên';
@@ -25,6 +26,9 @@ let server;
 let failure = true;
 let step = 'startup';
 let removeIpc;
+let relay;
+let host;
+let serverConfigPath;
 
 /** @brief Điều kiện có thời hạn; log chỉ tên checkpoint, không in credentials/exception thô. */
 async function waitFor(predicate, timeout = 10000) {
@@ -57,6 +61,7 @@ async function startServer() {
     });
   });
   const configPath = resolve(directory, 'server.json');
+  serverConfigPath = configPath;
   writeFileSync(configPath, JSON.stringify({ bind_host: '127.0.0.1', port,
     database_path: resolve(directory, 'exam.sqlite3'), log_directory: resolve(directory, 'log'),
     node_executable: node, business_entry_path: resolve(root, 'apps/business/dist/main.js') }));
@@ -118,6 +123,148 @@ async function reload() {
   await loaded;
 }
 
+/** @brief Electron + C/server/SQLite thật; relay chỉ giữ ACK/cắt TCP, mọi dữ liệu ở DB tạm. */
+async function checkRecovery({ ClientBridge, executable, config }) {
+  step = 'prepare real room and attempt';
+  const serverPort = JSON.parse(readFileSync(serverConfigPath)).port;
+  const hostConfig = { ...config, server_port: serverPort };
+  const hostPath = resolve(directory, 'host.json');
+  writeFileSync(hostPath, JSON.stringify(hostConfig));
+  host = new ClientBridge({ executable, args: ['--config', hostPath], config: hostConfig, onChanged() {} });
+  await waitFor(() => host.status.transport === 'CONNECTED');
+  assert.equal((await host.request('auth.login', { username: 'seed_user_01', password: 'fixture-student-pass' })).ok, true);
+  const draft = { name: 'Recovery test', config: { topic_id: null, easy_count: 1, medium_count: 0, hard_count: 0, duration_seconds: 900 } };
+  const room = await host.request('room.create', draft);
+  assert.equal(room.ok, true);
+  const roomId = room.body.room_id;
+  assert.equal((await window.webContents.executeJavaScript(`window.desktop.joinRoom({room_id:${JSON.stringify(roomId)}})`)).ok, true);
+  const started = await host.request('room.start', { room_id: roomId, expected_config_version: room.body.config_version });
+  assert.equal(started.ok, true);
+  const state = await window.webContents.executeJavaScript('window.desktop.getCurrentState()');
+  assert.equal(state.ok, true);
+  const attemptId = state.body.activity.attempt_id;
+  assert.ok(attemptId);
+  const first = await window.webContents.executeJavaScript(`window.desktop.getAttempt({attempt_id:${JSON.stringify(attemptId)}})`);
+  assert.equal(first.ok, true);
+  const pid = bridge.child.pid;
+  const connections = relay.connections;
+  const save = { attempt_id: attemptId, position: 1, selected_option: 'B', expected_revision: 0 };
+  relay.hold('answer.save');
+  await window.webContents.executeJavaScript(`void window.desktop.saveAnswer(${JSON.stringify(save)}); true`);
+  await waitFor(() => relay.hasHeldReply);
+  const pending = bridge.getPendingOperations().items.find((item) => item.type === 'answer.save');
+  assert.ok(pending);
+  step = 'reload with committed save awaiting ACK';
+  await reload();
+  await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+  const afterReload = await window.webContents.executeJavaScript('window.desktop.getPendingOperations()');
+  assert.deepEqual(afterReload.items.find((item) => item.type === 'answer.save'), pending);
+  assert.equal(bridge.child.pid, pid);
+  assert.equal(relay.connections, connections);
+  relay.release();
+  await waitFor(() => !bridge.getPendingOperations().items.some((item) => item.type === 'answer.save'));
+
+  step = 'lost save ACK then automatic resume';
+  relay.hold('answer.save');
+  await window.webContents.executeJavaScript(`void window.desktop.saveAnswer(${JSON.stringify({ ...save, selected_option: 'C', expected_revision: 1 })}); true`);
+  await waitFor(() => relay.hasHeldReply);
+  const lost = bridge.getPendingOperations().items.find((item) => item.type === 'answer.save');
+  let resumedIntent;
+  const notify = bridge.options.onChanged;
+  const beforeReconnect = relay.connections;
+  bridge.options.onChanged = (kind) => {
+    if (relay.connections > beforeReconnect && bridge.status.auth === 'AUTHENTICATED') {
+      const item = bridge.getPendingOperations().items.find((item) => item.operation_id === lost.operation_id);
+      if (item) {
+        resumedIntent = item;
+      }
+    }
+    notify(kind);
+  };
+  relay.disconnect(true);
+  await waitFor(() => bridge.status.transport === 'RECONNECTING');
+  assert.equal(bridge.status.user, null);
+  relay.resume();
+  await waitFor(() => bridge.status.auth === 'AUTHENTICATED');
+  await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+  bridge.options.onChanged = notify;
+  // Màn Exam có sẵn có thể đã tra receipt; quan sát registry ngay ở event resume trước callback UI.
+  assert.equal(resumedIntent?.status, 'UNKNOWN');
+  assert.equal(resumedIntent.request_id, lost.request_id);
+  assert.equal(bridge.child.pid, pid);
+  const view = await window.webContents.executeJavaScript(`window.desktop.getAttempt({attempt_id:${JSON.stringify(attemptId)}})`);
+  assert.equal(view.body.attempt.attempt_id, first.body.attempt.attempt_id);
+  assert.ok(view.body.attempt.remaining_ms <= first.body.attempt.remaining_ms);
+  assert.deepEqual(view.body.answers.map(({ position, selected_option, revision }) => ({ position, selected_option, revision })),
+    [{ position: 1, selected_option: 'C', revision: 2 }]);
+  // Chỉ đọc receipt để dọn ý định đã được chứng minh commit; không tự retry save.
+  if (bridge.getPendingOperations().items.some((item) => item.operation_id === lost.operation_id)) {
+    const receipt = await window.webContents.executeJavaScript(`window.desktop.getExamReceipt({operation_id:${JSON.stringify(lost.operation_id)}})`);
+    assert.equal(receipt.body.found, true);
+  }
+  assert.equal((await host.request('room.end', { room_id: roomId })).ok, true);
+
+  step = 'logout offline stops reconnect';
+  relay.disconnect(true);
+  await waitFor(() => bridge.status.transport === 'RECONNECTING');
+  await waitFor(() => has('Đăng xuất trên máy này'));
+  await click('Đăng xuất trên máy này');
+  await click('Xác nhận đăng xuất');
+  await waitFor(() => has('Chưa xác nhận thu hồi phiên trên máy chủ'));
+  await waitFor(() => bridge.status.auth === 'UNAUTHENTICATED');
+  assert.equal(bridge.status.transport, 'DISCONNECTED');
+  const stopped = relay.connections;
+  await new Promise((done) => setTimeout(done, 1300));
+  assert.equal(relay.connections, stopped);
+  assert.deepEqual(bridge.getPendingOperations().items, []);
+  relay.resume();
+  await click('Kết nối lại');
+  await waitFor(() => has('Đã kết nối máy chủ'));
+  await fill({ username: 'ui_student', password: 'ui-fixture-pass' });
+  await click('Đăng nhập');
+  await waitFor(() => has('Xin chào, Thí sinh UI'));
+  assert.equal(await has('Người dùng thứ hai'), false);
+
+  step = 'logout ACK lost has no false revoke confirmation';
+  relay.hold('auth.logout');
+  await click('Đăng xuất');
+  await click('Xác nhận đăng xuất');
+  step = 'wait real logout ACK at relay';
+  await waitFor(() => relay.hasHeldReply);
+  relay.disconnect();
+  step = 'logout missing ACK message';
+  await waitFor(() => has('Chưa xác nhận thu hồi phiên trên máy chủ'));
+  assert.equal(await has('Máy chủ đã xác nhận thu hồi phiên'), false);
+  step = 'logout missing ACK connection closed';
+  await waitFor(() => bridge.status.transport === 'DISCONNECTED');
+  assert.deepEqual(bridge.getPendingOperations().items, []);
+  await click('Kết nối lại');
+  await waitFor(() => has('Đã kết nối máy chủ'));
+  step = 'login after lost logout ACK';
+  await fill({ username: 'ui_other', password: 'ui-fixture-other' });
+  await click('Đăng nhập');
+  await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+
+  step = 'new instance separates old UNKNOWN';
+  const oldInstance = bridge.status.server_instance_id;
+  relay.hold('room.create');
+  await window.webContents.executeJavaScript(`void window.desktop.createRoom(${JSON.stringify(draft)}); true`);
+  await waitFor(() => relay.hasHeldReply);
+  relay.disconnect(true);
+  await waitFor(() => bridge.status.transport === 'RECONNECTING');
+  await stop(server);
+  server = spawn(resolve(root, 'build/dev/bin/exam-server'), ['--config', serverConfigPath], { stdio: ['ignore', 'ignore', 'ignore'] });
+  relay.resume();
+  await waitFor(() => bridge.status.server_instance_id !== null && bridge.status.server_instance_id !== oldInstance);
+  await waitFor(() => bridge.status.auth === 'REAUTH_REQUIRED');
+  assert.deepEqual(bridge.getPendingOperations().items, []);
+  await fill({ username: 'ui_other', password: 'ui-fixture-other' });
+  await click('Đăng nhập');
+  await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+  assert.deepEqual(bridge.getPendingOperations().items.filter((item) => item.operation_id !== null), []);
+  console.log('PASS recovery UI: pending reload, one child/TCP, lost save ACK/resume, offline/lost-ACK logout, user switch, instance fence');
+}
+
 app.whenReady().then(async () => {
   const output = resolve(__dirname, '../.test-output/apps/desktop/src');
   const { ClientBridge } = await import(pathToFileURL(resolve(output, 'main/client-bridge.js')).href);
@@ -129,7 +276,12 @@ app.whenReady().then(async () => {
   if (mode === 'real') {
     step = 'seed/start actual server';
     port = await startServer();
-    executable = resolve(root, 'build/dev/bin/exam-client');
+    executable = process.env.EXAM_CLIENT_BINARY ?? resolve(root, 'build/dev/bin/exam-client');
+    if (recovery) {
+      const { createTcpRelay } = await import(pathToFileURL(resolve(__dirname, 'fixtures/tcp-relay.mjs')).href);
+      relay = await createTcpRelay(port);
+      port = relay.port;
+    }
   }
   const config = { server_host: '127.0.0.1', server_port: port, connect_timeout_ms: 5000,
     request_timeout_ms: 5000, max_payload_bytes: 65536, ipc_tx_max_bytes: 262144 };
@@ -271,6 +423,9 @@ app.whenReady().then(async () => {
     const log = readFileSync(resolve(directory, 'log/exam.log'), 'utf8');
     assert.doesNotMatch(log, /ui-fixture-pass|ui-fixture-other|incorrect-password/);
   }
+  if (recovery) {
+    await checkRecovery({ ClientBridge, executable, config });
+  }
   let coverage = 'loading/double-submit/state retry/ROOM/logout UNKNOWN fixture';
   if (mode === 'real') {
     coverage = 'C TCP/BP + Node/SQLite thật (loopback)';
@@ -281,6 +436,7 @@ app.whenReady().then(async () => {
 }).catch(async (error) => {
   console.error(`FAIL auth UI ${mode} at ${step}`);
   console.error(error.name);
+  console.error(error.stack?.split('\n').filter((line) => line.trim().startsWith('at ')).slice(0, 4).join('\n'));
   if (bridge) {
     const status = bridge.status;
     console.error(JSON.stringify({ bridge: status.bridge, transport: status.transport, auth: status.auth }));
@@ -296,8 +452,10 @@ app.whenReady().then(async () => {
     await bridge.shutdown();
   }
   removeIpc?.();
+  await host?.shutdown();
+  await relay?.close();
   await stop(server);
   rmSync(directory, { recursive: true, force: true });
   app.exit(Number(failure));
 });
-setTimeout(() => app.exit(1), 60000).unref();
+setTimeout(() => app.exit(1), 90000).unref();
