@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { ClientStatus, CurrentState } from '../../shared/desktop-api';
 import { AuthForm, authError } from './auth-form';
 import { Exam } from './exam';
+import { QuestionBank } from './question-bank';
 import { Rooms } from './rooms';
 import authArt from './assets/auth-art.svg';
 import './styles.css';
@@ -53,36 +54,73 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [confirm, setConfirm] = useState(false);
+  const [bankOpen, setBankOpen] = useState(false);
   const [examOpen, setExamOpen] = useState(false);
   const [unconfirmedAttempt, setUnconfirmedAttempt] = useState<string | null>(null);
   const connected = status.transport === 'CONNECTED';
   useEffect(() => {
     let disposed = false;
+    setSnapshot(null);
     setUnconfirmedAttempt(null);
     setError('');
     setLoading(connected);
-    if (connected) {
-      void window.desktop.getCurrentState().then(async (reply) => {
+    const api = window.desktop;
+    let pendingChanged = false;
+    const unsubscribe = api.onPendingChanged(() => {
+      pendingChanged = true;
+    });
+    /** @brief Chỉ đọc lại khi pending đổi trong lượt sync; state cũ không mở vùng thao tác. */
+    async function sync(): Promise<void> {
+      while (!disposed) {
+        pendingChanged = false;
+        const before = await api.getPendingOperations();
         if (disposed) {
           return;
         }
-        if (reply.ok && reply.body !== null && reply.body.user.user_id === status.user?.user_id) {
-          setSnapshot(reply.body);
-          if (reply.body.activity.attempt_id === null) {
-            // Phòng có thể đã kết thúc hoặc bài luyện đã giải phóng hoạt động sau lần nộp mất ACK.
-            const pending = await window.desktop.getPendingOperations();
-            if (!disposed) {
-              const submission = pending.items.find((item) => item.type === 'attempt.submit');
-              setUnconfirmedAttempt(submission?.resource_id ?? null);
-            }
-          }
-        } else {
+        const reply = await api.getCurrentState();
+        if (disposed) {
+          return;
+        }
+        if (reply.error?.code === 'LOCAL_OPERATION_PENDING') {
+          continue;
+        }
+        if (!reply.ok || reply.body === null || reply.body.user.user_id !== status.user?.user_id) {
           setError(authError(reply));
-        }
-        if (!disposed) {
           setLoading(false);
+          return;
         }
-      }).catch(() => {
+        const after = await api.getPendingOperations();
+        if (disposed) {
+          return;
+        }
+        // state.get cũng phát pending event; chỉ ý định ghi mới làm lượt sync cần đọc lại.
+        const writesBefore = before.items.filter((item) => item.operation_id !== null);
+        const writesAfter = after.items.filter((item) => item.operation_id !== null);
+        if (JSON.stringify(writesBefore) !== JSON.stringify(writesAfter)) {
+          continue;
+        }
+        if (pendingChanged) {
+          // Notification có thể tới sau response snapshot; xác nhận lại registry local, không thêm RPC server.
+          const latest = await api.getPendingOperations();
+          if (disposed) {
+            return;
+          }
+          const latestWrites = latest.items.filter((item) => item.operation_id !== null);
+          if (JSON.stringify(writesAfter) !== JSON.stringify(latestWrites)) {
+            continue;
+          }
+        }
+        setSnapshot(reply.body);
+        if (reply.body.activity.attempt_id === null) {
+          const submission = writesAfter.find((item) => item.type === 'attempt.submit');
+          setUnconfirmedAttempt(submission?.resource_id ?? null);
+        }
+        setLoading(false);
+        return;
+      }
+    }
+    if (connected) {
+      void sync().catch(() => {
         if (!disposed) {
           setError('Chưa đọc được hoạt động hiện tại. Hãy thử đồng bộ lại.');
           setLoading(false);
@@ -91,13 +129,14 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
     }
     return () => {
       disposed = true;
+      unsubscribe();
     };
   }, [connected, revision, status.user?.user_id]);
 
   const attemptId = snapshot?.activity.attempt_id ?? unconfirmedAttempt;
   const accountAttempt = snapshot?.activity.kind === 'PRACTICE' ||
     (snapshot?.activity.kind === 'NONE' && unconfirmedAttempt !== null);
-  if (connected && examOpen && attemptId && accountAttempt) {
+  if (connected && !loading && error === '' && examOpen && attemptId && accountAttempt) {
     return <Exam key={attemptId} attemptId={attemptId} onBack={() => setExamOpen(false)} />;
   }
 
@@ -107,9 +146,25 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
   } else if (snapshot?.activity.kind === 'PRACTICE') {
     activity = `Bạn đang có lượt luyện tập #${snapshot.activity.attempt_id}.`;
   }
-  return <main className="account-page">
+  const header =
     <header className="account-header"><a className="brand" href="#main">◈ <span>Online Exam</span></a>
-      <button className="secondary" onClick={() => setConfirm(true)}>Đăng xuất</button></header>
+      <div className="account-actions">
+        {status.user?.role === 'ADMIN' && !bankOpen && <button className="secondary" disabled={!connected}
+          onClick={() => setBankOpen(true)}>Ngân hàng câu hỏi</button>}
+        {status.user?.role === 'ADMIN' && bankOpen && <button className="secondary"
+          onClick={() => setBankOpen(false)}>Về hoạt động</button>}
+        <button className="secondary" onClick={() => setConfirm(true)}>Đăng xuất</button>
+      </div></header>;
+  if (status.user?.role === 'ADMIN' && bankOpen) {
+    return <main className="account-page">
+      {header}
+      {connected && <QuestionBank api={window.desktop} />}
+      {!connected && <p id="main" className="notice" role="status">{connectionText(status)}</p>}
+      {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
+    </main>;
+  }
+  return <main className="account-page">
+    {header}
     <section className="account-card account-summary" id="main" aria-labelledby="account-title">
       <span className="eyebrow">TÀI KHOẢN CỦA BẠN</span>
       <h1 id="account-title">Xin chào, {status.user?.display_name}</h1>
@@ -125,7 +180,7 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
       {!loading && connected && <button className="secondary" onClick={() => setRevision(revision + 1)}>Đồng bộ lại</button>}
       <p className="muted">Hoạt động và bài đã lưu được giữ trên máy chủ khi bạn đăng xuất.</p>
     </section>
-    {snapshot && <Rooms userId={snapshot.user.user_id} connected={connected} activity={snapshot.activity} onState={setSnapshot} />}
+    {snapshot && connected && !loading && error === '' && <Rooms userId={snapshot.user.user_id} connected={connected} activity={snapshot.activity} onState={setSnapshot} />}
     {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
   </main>;
 }
@@ -138,6 +193,7 @@ function App() {
   const [notice, setNotice] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [confirmLocalLogout, setConfirmLocalLogout] = useState(false);
   const mounted = useRef(false);
   const logoutInFlight = useRef(false);
   useEffect(() => {
@@ -156,6 +212,9 @@ function App() {
       void api.getStatus().then((value) => {
         if (!disposed && version === sequence) {
           setStatus(value);
+          if (value.auth === 'AUTHENTICATED') {
+            setConfirmLocalLogout(false);
+          }
         }
       }).catch(() => {
         if (!disposed && version === sequence) {
@@ -178,6 +237,7 @@ function App() {
       return;
     }
     logoutInFlight.current = true;
+    setConfirmLocalLogout(false);
     setLoggingOut(true);
     setUsername('');
     setMode('login');
@@ -238,6 +298,9 @@ function App() {
   if (connecting) {
     connectionButton = 'Đang kết nối…';
   }
+  const canLogoutLocally = status?.bridge === 'READY' &&
+    (status.transport === 'RECONNECTING' || status.auth === 'PENDING' ||
+      (status.transport === 'DISCONNECTED' && status.server_instance_id !== null));
   return <div className="auth-page">
     <header className="auth-header"><a className="brand" href="#main">◈ <span>Online Exam</span></a><span>THI TRẮC NGHIỆM · NHÓM 4</span></header>
     <main className="auth-layout" id="main" data-register={mode === 'register'}>
@@ -249,7 +312,7 @@ function App() {
       </section>
       <section className="auth-panel" aria-label="Tài khoản"><div className="auth-inner">
         {notice && <div className="notice" role="status">{notice}</div>}
-        {status?.auth === 'REAUTH_REQUIRED' && <div className="notice" role="status">Phiên cần xác thực lại. Hãy đăng nhập để tiếp tục.</div>}
+        {status?.auth === 'REAUTH_REQUIRED' && <div className="notice" role="status">Phiên cần xác thực lại. Hãy đăng nhập và đồng bộ trạng thái; thao tác chưa xác nhận cần được đối chiếu trước khi gửi lại.</div>}
         <AuthForm key={mode} mode={mode} initialUsername={username} connected={connected}
           onSwitch={() => {
             setNotice('');
@@ -268,6 +331,9 @@ function App() {
           <p role="status">{connectionText(status)}</p>
           {!connected && <button className="link" disabled={!canConnect} onClick={() => void connect()}>{connectionButton}</button>}
         </div>
+        {canLogoutLocally &&
+          <button className="secondary" onClick={() => setConfirmLocalLogout(true)}>Đăng xuất trên máy này</button>}
+        {confirmLocalLogout && <LogoutDialog onCancel={() => setConfirmLocalLogout(false)} onConfirm={() => void logout()} />}
       </div></section>
     </main>
     <footer>Thực hành lập trình mạng · Nguyễn Minh Quân &amp; Đặng Hoàng Quân</footer>

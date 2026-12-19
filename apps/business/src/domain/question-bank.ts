@@ -2,17 +2,21 @@ import { withTransaction, type TransactionResult } from '../storage/database.js'
 import { OperationsRepository, type OperationReceipt } from '../storage/operations-repository.js';
 import { DIFFICULTIES, OPTIONS, QuestionsRepository, type Question, type QuestionDraft, type QuestionFilters } from '../storage/questions-repository.js';
 import type { DbId, DbReadContext } from '../storage/storage-types.js';
+import { TopicsRepository, type Topic, type TopicChange } from '../storage/topics-repository.js';
 import {
   boolean, enumeration, exactKeys, id, integer, nullableId, optionalInteger, text, ValidationError,
 } from '../validation/schema.js';
+import { adminQuestionListBody } from '../validation/question-reads.js';
 import { channelLimits } from '../validation/strict-json.js';
 import { canonicalOperation } from './operation-fingerprint.js';
 
 type Authority = { user_id: DbId; role: 'ADMIN' | 'USER' };
 type QuestionWrite = 'admin.question.create' | 'admin.question.update';
+type TopicWrite = 'admin.topic.create' | 'admin.topic.update';
 type Change = { question_id: DbId; expected_version: number };
-type SavedQuestion = { question_id: DbId; version: number };
-type QuestionWriteResult = { body: SavedQuestion; replayed: boolean };
+type SavedEntry = { question_id: DbId; version: number } | { topic_id: DbId; version: number };
+type BankWriteResult = { body: SavedEntry; replayed: boolean };
+type TopicPage = { items: Topic[]; next_after: DbId | null; has_more: boolean };
 type QuestionPage = { items: Question[]; next_after: DbId | null; has_more: boolean };
 
 const MAX_VERSION = 2147483647;
@@ -22,25 +26,6 @@ const LIST_BODY_BYTES = channelLimits('NET').bytes - (Buffer.byteLength(JSON.str
   v: 1, kind: 'response', request_id: '0'.repeat(32), type: 'admin.question.list',
   operation_id: null, ok: true, effect: 'NONE', replayed: false, body: null, error: null,
 })) - 4);
-
-/**
- * @brief Đọc và kiểm các bộ lọc nullable theo schema trang admin.
- * @param body Object từ request đã giải mã.
- * @returns Bộ lọc có limit mặc định 20.
- */
-function parseFilters(body: unknown): QuestionFilters {
-  const row = exactKeys(body, ['topic_id', 'difficulty', 'active', 'after_id'], ['limit']);
-  let difficulty: QuestionFilters['difficulty'] = null;
-  if (row.difficulty !== null) {
-    difficulty = enumeration(row.difficulty, DIFFICULTIES, 'difficulty');
-  }
-  let active: boolean | null = null;
-  if (row.active !== null) {
-    active = boolean(row.active, 'active');
-  }
-  return { topic_id: nullableId(row.topic_id, 'topic_id'), difficulty, active,
-    after_id: nullableId(row.after_id, 'after_id'), limit: optionalInteger(row, 'limit', 20, 1, 20) };
-}
 
 /**
  * @brief Kiểm toàn bộ nội dung câu, gồm số byte UTF-8 của prompt và bốn phương án.
@@ -91,6 +76,7 @@ function invalidBody(error: unknown): TransactionResult<never> {
 
 export class QuestionBank {
   private readonly questions: QuestionsRepository;
+  private readonly topics: TopicsRepository;
   private readonly operations: OperationsRepository;
 
   /**
@@ -99,10 +85,104 @@ export class QuestionBank {
    * @param allowsNewWrite Kiểm admission C08 của dispatcher, chỉ gọi với thao tác chưa có receipt.
    * @param canReadOtherReceipt Kiểm quyền tài nguyên gốc nếu operation_id đã dùng cho lệnh ngoài nhóm admin.
    */
-  constructor(private readonly db: DbReadContext, private readonly allowsNewWrite: (type: QuestionWrite) => boolean,
+  constructor(private readonly db: DbReadContext, private readonly allowsNewWrite: (type: QuestionWrite | TopicWrite) => boolean,
     private readonly canReadOtherReceipt: (authority: Authority, type: OperationReceipt['type'], resourceId: DbId) => boolean) {
     this.questions = new QuestionsRepository(db);
+    this.topics = new TopicsRepository(db);
     this.operations = new OperationsRepository(db);
+  }
+
+  /**
+   * @brief Đọc chủ đề theo quyền ADMIN, kể cả chủ đề ngừng dùng nếu không lọc trạng thái.
+   * @param authority Quyền nội bộ do Auth cấp, null khi chưa xác thực.
+   * @param body Body admin.topic.list từ request.
+   * @returns Trang theo ID hoặc lỗi quyền/schema.
+   */
+  listTopics(authority: Authority | null, body: unknown): TransactionResult<TopicPage> {
+    if (authority === null) {
+      return { ok: false, error: { code: 'AUTH_REQUIRED', effect: 'NONE' } };
+    }
+    if (authority.role !== 'ADMIN') {
+      return { ok: false, error: { code: 'FORBIDDEN', effect: 'NONE' } };
+    }
+    try {
+      const row = exactKeys(body, ['active', 'after_id'], ['limit']);
+      let active: boolean | null = null;
+      if (row.active !== null) {
+        active = boolean(row.active, 'active');
+      }
+      const limit = optionalInteger(row, 'limit', 20, 1, 20);
+      const rows = this.topics.list({ active, after_id: nullableId(row.after_id, 'after_id'), limit });
+      // 20 tên, mỗi tên tối đa 100 byte, luôn vừa một frame NET kể cả sau escape.
+      const items = rows.slice(0, limit);
+      const has_more = rows.length > limit;
+      let next_after: DbId | null = null;
+      if (has_more) {
+        next_after = items[items.length - 1].topic_id;
+      }
+      return { ok: true, value: { items, has_more, next_after } };
+    } catch (error) {
+      return invalidBody(error);
+    }
+  }
+
+  /**
+   * @brief Tạo hoặc sửa chủ đề, giữ nguyên các câu hỏi và snapshot đã gán.
+   * @param authority Quyền nội bộ do Auth cấp, null khi chưa xác thực.
+   * @param type Lệnh tạo hoặc sửa chủ đề.
+   * @param operationId ID thao tác để tra và ghi receipt.
+   * @param body Body admin.topic.create/update từ request.
+   * @param now Thời gian máy chủ tính bằng UTC ms.
+   * @returns ID/version sau commit hoặc replay, hoặc lỗi có effect NONE.
+   */
+  writeTopic(authority: Authority | null, type: TopicWrite, operationId: string, body: unknown,
+    now: number): TransactionResult<BankWriteResult> {
+    if (authority === null) {
+      return { ok: false, error: { code: 'AUTH_REQUIRED', effect: 'NONE' } };
+    }
+    if (authority.role !== 'ADMIN') {
+      return { ok: false, error: { code: 'FORBIDDEN', effect: 'NONE' } };
+    }
+    let name: string;
+    let change: TopicChange | null = null;
+    try {
+      let fields = ['name'];
+      if (type === 'admin.topic.update') {
+        fields = ['name', 'topic_id', 'expected_version', 'active'];
+      }
+      const row = exactKeys(body, fields);
+      name = text(row.name, 'name', 1, 100, { trim: true });
+      if (type === 'admin.topic.update') {
+        change = { topic_id: id(row.topic_id, 'topic_id'),
+          expected_version: integer(row.expected_version, 0, MAX_VERSION, 'expected_version'),
+          active: boolean(row.active, 'active') };
+      }
+    } catch (error) {
+      return invalidBody(error);
+    }
+
+    return this.commitWrite(authority, type, operationId, { name, ...change }, now, () => {
+      let version = 1;
+      if (change !== null) {
+        const current = this.topics.version(change.topic_id);
+        if (current === null) {
+          return { ok: false, error: { code: 'NOT_FOUND', effect: 'NONE' } };
+        }
+        if (current !== change.expected_version) {
+          return { ok: false, error: { code: 'VERSION_CONFLICT', effect: 'NONE', details: { current_version: current } } };
+        }
+        if (current === MAX_VERSION) {
+          return { ok: false, error: { code: 'RESOURCE_LIMIT', effect: 'NONE' } };
+        }
+        version = current + 1;
+      }
+      const owner = this.topics.idByName(name);
+      if (owner !== null && owner !== change?.topic_id) {
+        return { ok: false, error: { code: 'INVALID_ARGUMENT', effect: 'NONE', details: { field: 'name' } } };
+      }
+      const topic_id = this.topics.save(name, now, change);
+      return { ok: true, value: { topic_id, version } };
+    });
   }
 
   /**
@@ -120,7 +200,7 @@ export class QuestionBank {
     }
     let filters: QuestionFilters;
     try {
-      filters = parseFilters(body);
+      filters = adminQuestionListBody(body);
     } catch (error) {
       return invalidBody(error);
     }
@@ -154,7 +234,7 @@ export class QuestionBank {
    * @returns ID/version sau commit hoặc replay; không đưa nội dung/key câu hỏi vào receipt.
    */
   write(authority: Authority | null, type: QuestionWrite, operationId: string, body: unknown,
-    now: number): TransactionResult<QuestionWriteResult> {
+    now: number): TransactionResult<BankWriteResult> {
     if (authority === null) {
       return { ok: false, error: { code: 'AUTH_REQUIRED', effect: 'NONE' } };
     }
@@ -168,22 +248,7 @@ export class QuestionBank {
       return invalidBody(error);
     }
     const { draft, change } = payload;
-    const { sha256_hex: fingerprint } = canonicalOperation(type, { ...draft, ...change });
-    // Receipt admin chỉ cần ADMIN hiện hành. Quyền tài nguyên khác do dispatcher kiểm.
-    const replay = this.operations.lookup(authority.user_id, operationId, (receiptType, resourceId) => {
-      return receiptType.startsWith('admin.') || this.canReadOtherReceipt(authority, receiptType, resourceId);
-    }, fingerprint);
-    if (!replay.ok) {
-      return { ok: false, error: { code: replay.error.code, effect: replay.error.effect } };
-    }
-    if (replay.value !== null) {
-      return { ok: true, value: { body: replay.value.body as SavedQuestion, replayed: true } };
-    }
-    if (!this.allowsNewWrite(type)) {
-      return { ok: false, error: { code: 'RESOURCE_LIMIT', effect: 'NONE' } };
-    }
-
-    return withTransaction(this.db, () => {
+    return this.commitWrite(authority, type, operationId, { ...draft, ...change }, now, () => {
       const topicActive = this.questions.topicActive(draft.topic_id);
       if (topicActive === null) {
         return { ok: false, error: { code: 'NOT_FOUND', effect: 'NONE' } };
@@ -206,9 +271,50 @@ export class QuestionBank {
         version = current + 1;
       }
       const question_id = this.questions.save(draft, authority.user_id, now, change);
-      const saved = { question_id, version };
-      this.operations.record(authority.user_id, operationId, question_id, fingerprint, { type, body: saved }, now);
-      return { ok: true, value: { body: saved, replayed: false } };
+      return { ok: true, value: { question_id, version } };
+    });
+  }
+
+  /**
+   * @brief Dùng chung replay, admission và transaction ghi receipt cho các lệnh quản trị ngân hàng.
+   * @param authority Quyền ADMIN đã kiểm ở lệnh gọi.
+   * @param type Tên lệnh ghi.
+   * @param operationId ID thao tác theo envelope.
+   * @param payload Body đã validate và chuẩn hóa dùng để so với receipt.
+   * @param now Thời gian commit tính bằng UTC ms.
+   * @param apply Phần ghi DB của từng lệnh, chỉ được gọi trong transaction.
+   * @returns Kết quả sau commit hoặc kết quả replay.
+   */
+  private commitWrite(authority: Authority, type: QuestionWrite | TopicWrite, operationId: string,
+    payload: Parameters<typeof canonicalOperation>[1], now: number,
+    apply: () => TransactionResult<SavedEntry>): TransactionResult<BankWriteResult> {
+    const { sha256_hex: fingerprint } = canonicalOperation(type, payload);
+    const replay = this.operations.lookup(authority.user_id, operationId, (receiptType, resourceId) => {
+      return receiptType.startsWith('admin.') || this.canReadOtherReceipt(authority, receiptType, resourceId);
+    }, fingerprint);
+    if (!replay.ok) {
+      return { ok: false, error: { code: replay.error.code, effect: replay.error.effect } };
+    }
+    if (replay.value !== null) {
+      return { ok: true, value: { body: replay.value.body as SavedEntry, replayed: true } };
+    }
+    if (!this.allowsNewWrite(type)) {
+      return { ok: false, error: { code: 'RESOURCE_LIMIT', effect: 'NONE' } };
+    }
+    return withTransaction(this.db, () => {
+      const result = apply();
+      if (!result.ok) {
+        return result;
+      }
+      const body = result.value;
+      let resourceId: DbId;
+      if ('topic_id' in body) {
+        resourceId = body.topic_id;
+      } else {
+        resourceId = body.question_id;
+      }
+      this.operations.record(authority.user_id, operationId, resourceId, fingerprint, { type, body }, now);
+      return { ok: true, value: { body, replayed: false } };
     });
   }
 }

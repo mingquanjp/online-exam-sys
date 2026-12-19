@@ -18,14 +18,14 @@ import struct
 import sys
 import time
 
+from load_profile import DEFAULT_CONFIG, validate_groups
 from schedule import Schedule, PROFILES, make_plan
 from report import read_manifest, summarize, apply_schedule_report
 
 MAX_PAYLOAD = 65536
 EXAM_BOTS = 5
 SAVE_INTERVAL_SECONDS = .06
-EXAM_CONFIG = {'topic_id': None, 'easy_count': 10, 'medium_count': 10,
-               'hard_count': 10, 'duration_seconds': 1200}
+EXAM_CONFIG = DEFAULT_CONFIG
 EXAM_CONFIG_M = {'topic_id': None, 'easy_count': 34, 'medium_count': 33,
                  'hard_count': 33, 'duration_seconds': 7200}
 
@@ -163,46 +163,57 @@ async def login_probe(bot, context):
     await bot.request('sys.ping', {'nonce': secrets.token_hex(16)})
 
 
-def exam_behavior(schedule=None):
-    """Tái dùng luồng một phòng S1; scheduler quyết định số bot và cửa sổ save S2."""
-    configuration = EXAM_CONFIG
-    if schedule is not None and schedule.plan['dataset'] == 'M':
-        configuration = EXAM_CONFIG_M
+def exam_behavior(schedule=None, *, config=None, host_id=1, group_barrier=None, practice=False, workload=None):
+    """Chạy một nhóm theo NET. Scheduler có thể điều khiển save/read/ping qua workload."""
+    if config is None:
+        config = EXAM_CONFIG
+        if schedule is not None and schedule.plan['dataset'] == 'M':
+            config = EXAM_CONFIG_M
     room = None
     configuration_version = None
     assigned = set()
-    total = sum(configuration[key] for key in ('easy_count', 'medium_count', 'hard_count'))
+    total = config['easy_count'] + config['medium_count'] + config['hard_count']
 
     async def take_exam(bot, context):
-        """Chỉ dùng NET. Trả metadata ACK mới nhất, không ghi nội dung đề hay lựa chọn."""
+        """Chỉ dùng NET. Trả metadata ACK mới nhất, không ghi nội dung đề hay đáp án đúng."""
         nonlocal room, configuration_version
-        barrier = context['barrier']
-        expected = EXAM_BOTS
-        if schedule is not None:
-            expected = len(schedule.plan['bots'])
-        if barrier.parties != expected:
-            raise RuntimeError('exam requires all configured bots')
-        host = bot.bot_id == 1
-        if host:
-            created = await bot.request('room.create', {'name': 'SCRUM-32 TCP', 'config': configuration},
-                                        operation_id=secrets.token_hex(16))
-            room = {'room_id': created['body']['room_id']}
-            configuration_version = created['body']['config_version']
-        await barrier.wait()
-        if not host:
-            await bot.request('room.join', room, operation_id=secrets.token_hex(16))
-        await barrier.wait()
-        if host:
-            started = await bot.request('room.start', {**room, 'expected_config_version': configuration_version},
-                                        operation_id=secrets.token_hex(16))
-            if started['body']['state'] != 'RUNNING':
-                raise ValueError('room did not start')
-        await barrier.wait()
+        barrier = group_barrier
+        if barrier is None:
+            barrier = context['barrier']
+            expected = EXAM_BOTS
+            if schedule is not None:
+                expected = len(schedule.plan['bots'])
+            if barrier.parties != expected:
+                raise RuntimeError('exam requires all configured bots')
+        host = not practice and bot.bot_id == host_id
+        if practice:
+            started = await bot.request('practice.start', {'config': config}, operation_id=secrets.token_hex(16))
+            if started['body']['attempt']['kind'] != 'PRACTICE':
+                raise ValueError('practice did not start')
+        else:
+            if host:
+                created = await bot.request('room.create', {'name': f'Load test {host_id}', 'config': config},
+                                            operation_id=secrets.token_hex(16))
+                room = {'room_id': created['body']['room_id']}
+                configuration_version = created['body']['config_version']
+            await barrier.wait()
+            if not host:
+                await bot.request('room.join', room, operation_id=secrets.token_hex(16))
+            await barrier.wait()
+            if host:
+                started = await bot.request('room.start', {**room, 'expected_config_version': configuration_version},
+                                            operation_id=secrets.token_hex(16))
+                if started['body']['state'] != 'RUNNING':
+                    raise ValueError('room did not start')
+            await barrier.wait()
 
         state = (await bot.request('state.get', {}))['body']
         activity = state['activity']
         attempt_id = activity['attempt_id']
-        if (activity['kind'] != 'ROOM' or activity['room_id'] != room['room_id']
+        expected_activity = 'PRACTICE' if practice else 'ROOM'
+        room_id = None if practice else room['room_id']
+        if (activity['kind'] != expected_activity or activity['room_id'] != room_id
+                or (practice and attempt_id != started['body']['attempt']['attempt_id'])
                 or not isinstance(attempt_id, str) or attempt_id in assigned):
             raise ValueError('wrong or duplicate attempt')
         assigned.add(attempt_id)
@@ -233,15 +244,13 @@ def exam_behavior(schedule=None):
 
         bot.measurement['phase'] = 'warmup'
         latest = {}
-        async def save_position(position):
-            """Dùng cùng revision/ACK của behavior S1; scheduler không đoán kết quả save."""
+        async def save(position):
+            """Một lựa chọn mới dùng revision mới nhất, replay giữ nguyên op/body."""
             previous = latest.get(position)
             options = 'ABCD'
             if previous is not None:
                 options = options.replace(previous['body']['selected_option'], '')
-            revision = 0
-            if previous is not None:
-                revision = previous['body']['revision']
+            revision = 0 if previous is None else previous['body']['revision']
             choice = context['random'].choice(options)
             body = {**attempt, 'position': position, 'selected_option': choice, 'expected_revision': revision}
             operation = secrets.token_hex(16)
@@ -250,42 +259,45 @@ def exam_behavior(schedule=None):
                     or any(ack['body'][key] != body[key] for key in ('attempt_id', 'position', 'selected_option'))):
                 raise ValueError('save ACK does not match selection')
             latest[position] = ack
+            return ack, body, operation
 
         if schedule is not None:
             async def save_slot(index):
-                """Đổi câu đã lưu theo vòng; 180 save không dừng ở câu thứ 30."""
-                await save_position(positions[index % len(positions)])
-            async def refresh_room():
-                """RoomView refresh dùng API thật, không tính vào số save."""
-                await bot.request('room.get', room)
+                """Đổi lựa chọn theo slot, dùng revision đã nhận ACK."""
+                await save(positions[index % len(positions)])
+
+            async def refresh_view():
+                """Đọc trạng thái của phòng hoặc bài luyện tập hiện tại."""
+                if practice:
+                    await bot.request('attempt.get', attempt)
+                else:
+                    await bot.request('room.get', room)
+
+            sent_at = time.monotonic()
             current = (await bot.request('attempt.get', attempt))['body']['attempt']
-            await schedule.run_bot(bot, save_slot, refresh_room, remaining_ms=current['remaining_ms'] -
-                                   (time.monotonic() - bot.trace[-1]['start_mono']) * 1000)
-            await barrier.wait()
+            await schedule.run_bot(bot, save_slot, refresh_view, remaining_ms=current['remaining_ms'] -
+                                   (time.monotonic() - sent_at) * 1000)
+            await context['barrier'].wait()
             if schedule.summary()['status'] != 'PASS':
                 raise RuntimeError('workload incomplete; no submit while outcome uncertain')
-        legacy_positions = []
-        if schedule is None:
-            legacy_positions = [*positions, positions[0]]
-        for position in legacy_positions:
-            await asyncio.sleep(SAVE_INTERVAL_SECONDS)
-            await save_position(position)
-            ack = latest[position]
-            revision = ack['body']['revision'] - 1
-            operation = ack['operation_id']
-            body = {**attempt, 'position': position, 'selected_option': ack['body']['selected_option'],
-                    'expected_revision': revision}
-            if host and revision == 1:
-                # Chủ động gửi lại cùng op/body để kiểm replay thật; không biến một lần ghi thành hai.
+        elif workload is None:
+            for position in [*positions, positions[0]]:
+                # Chừa hơn 50 ms để reactor hồi một token mỗi lượt, kể cả khi ACK về ngay.
+                await asyncio.sleep(SAVE_INTERVAL_SECONDS)
+                ack, body, operation = await save(position)
+            if host:
                 await asyncio.sleep(SAVE_INTERVAL_SECONDS)
                 replay = await bot.request('answer.save', body, operation_id=operation, logical_id=operation)
                 if not replay['replayed'] or replay['effect'] != 'APPLIED' or replay['body'] != ack['body']:
                     raise ValueError('save replay differs from original ACK')
+        else:
+            await workload(bot, context, attempt, positions, save)
 
-        bot.measurement['phase'] = 'submit'
+        bot.measurement = {'phase': 'submit', 'group': bot.group}
         synced = (await bot.request('attempt.get', attempt))['body']
+        latest_acks = [latest[position] for position in sorted(latest)]
         expected = [{key: ack['body'][key] for key in ('position', 'selected_option', 'revision', 'saved_at')}
-                    for ack in latest.values()]
+                    for ack in latest_acks]
         if synced['attempt']['attempt_id'] != attempt_id or synced['answers'] != expected:
             raise ValueError('latest save ACKs differ from attempt state')
         submitted = await bot.request('attempt.submit', attempt, operation_id=secrets.token_hex(16))
@@ -294,16 +306,17 @@ def exam_behavior(schedule=None):
                 or submitted['body']['attempt_id'] != attempt_id or submitted['body']['state'] != 'FINALIZED'
                 or submitted['body']['finalize_reason'] != 'EARLY_SUBMIT'):
             raise ValueError('invalid submit ACK')
-        await barrier.wait()
-        if host:
-            ended = await bot.request('room.end', room, operation_id=secrets.token_hex(16))
-            if ended['body']['state'] != 'ENDED':
-                raise ValueError('room did not end')
-        await barrier.wait()
+        if not practice:
+            await barrier.wait()
+            if host:
+                ended = await bot.request('room.end', room, operation_id=secrets.token_hex(16))
+                if ended['body']['state'] != 'ENDED':
+                    raise ValueError('room did not end')
+            await barrier.wait()
         published = (await bot.request('result.get', attempt))['body']['result']
-        if published['attempt_id'] != attempt_id or published['room_id'] != room['room_id']:
+        if published['attempt_id'] != attempt_id or published['room_id'] != room_id:
             raise ValueError('wrong published result')
-        return {**room, **attempt, 'user_id': state['user']['user_id'], 'questions': total, 'config': configuration,
+        return {'room_id': room_id, **attempt, 'user_id': state['user']['user_id'], 'questions': total, 'config': config,
                 'items_payload_bytes': sum(row.get('response_payload_bytes', 0) for row in bot.trace
                                            if row['bot_id'] == bot.bot_id and row['type'] == 'attempt.items'
                                            and row['status'] == 'ACK'),
@@ -313,12 +326,38 @@ def exam_behavior(schedule=None):
                 'latest_save_acks': [
                     {**{key: ack[key] for key in ('request_id', 'operation_id')},
                      **{key: ack['body'][key] for key in ('position', 'selected_option', 'revision', 'saved_at')}}
-                    for ack in latest.values()],
+                    for ack in latest_acks],
                 'submit_ack': {**submitted['body'],
                                **{key: submitted[key] for key in ('request_id', 'operation_id')}}}
 
     return take_exam
 
+
+def profile_behavior(groups, workload=None, schedule=None):
+    """Ghép bot theo thứ tự tài khoản, mỗi phòng có barrier riêng."""
+    routes = []
+    for group_id, group in enumerate(groups, start=1):
+        count = group['bots']
+        barrier = asyncio.Barrier(count)
+        take_exam = exam_behavior(schedule, config=group['config'], host_id=len(routes) + 1,
+                                  group_barrier=barrier, practice=group['kind'] == 'PRACTICE',
+                                  workload=workload)
+        routes.extend([(group_id, take_exam, barrier)] * count)
+
+    async def take_group(bot, context):
+        """Dừng trước khi tạo phòng nếu thiếu tài khoản đã auth."""
+        if context['barrier'].parties != len(routes):
+            raise ValueError('Profile login incomplete')
+        group_id, take_exam, barrier = routes[bot.bot_id - 1]
+        try:
+            evidence = await take_exam(bot, {**context, 'group_id': group_id})
+        except (Exception, asyncio.CancelledError):
+            # Một bot rời ca thì các bot cùng phòng thoát chờ để runner thu dọn.
+            await barrier.abort()
+            raise
+        return {**evidence, 'group_id': group_id}
+
+    return take_group
 
 
 async def auth_during_steady(host, port, accounts, password, timeout, trace, schedule, records):
@@ -386,7 +425,8 @@ async def auth_during_steady(host, port, accounts, password, timeout, trace, sch
 
 
 async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_probe,
-              schedule=None, run_id=None, auth_accounts=None):
+              schedule=None, run_id=None, groups=None, workload=None, behavior_timeout=None,
+              require_user=False, auth_accounts=None):
     """Runner dùng chung: login mọi bot, chạy behavior rồi cùng cleanup.
 
     Behavior nhận Bot và context seed/random/barrier. Chỉ dùng tài khoản test;
@@ -409,6 +449,10 @@ async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_
             raise ValueError('auth accounts must be distinct from exam accounts')
     elif auth_accounts is not None:
         raise ValueError('auth accounts require auth load plan')
+    if groups is not None:
+        validate_groups({'groups': groups}, len(accounts))
+        behavior = profile_behavior(groups, workload, schedule)
+        require_user = True
     trace = []
     bots = [Bot(index + 1, host, port, timeout, trace) for index in range(len(accounts))]
     states = [{'bot_id': bot.bot_id, 'connected': False, 'authenticated': False,
@@ -442,6 +486,8 @@ async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_
             login = await bot.request('auth.login', {'username': username, 'password': password})
             if not login['ok']:
                 raise RuntimeError('authentication not applied')
+            if require_user and login['body']['user']['role'] != 'USER':
+                raise ValueError('Exam requires a USER account')
             state['authenticated'] = True
         except Exception as error:
             state['code'] = type(error).__name__
@@ -461,6 +507,8 @@ async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_
             workload_timeout = timeout * 4
             if schedule is not None:
                 workload_timeout += schedule.duration + 180
+            if behavior_timeout is not None:
+                workload_timeout = behavior_timeout
             evidence = await asyncio.wait_for(behavior(bot, context), workload_timeout)
             if evidence is not None:
                 state['exam'] = evidence
@@ -513,6 +561,9 @@ async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_
     for group, phase, kind in sorted(labels):
         report['measurements'][f'{group}/{phase}/{kind}'] = summarize([
             row for row in trace if (row.get('group'), row.get('phase'), row['type']) == (group, phase, kind)])
+    if groups is not None:
+        report.update(scope='NET exam/practice profile; no LAN/50-user acceptance', groups=groups)
+        report['acceptance']['full_exam'] = status
     return apply_schedule_report(report, schedule)
 
 
@@ -545,7 +596,7 @@ def main():
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--exam', action='store_true', help='Run the Sprint 1 exam scenario with five test USERs')
-    parser.add_argument('--profile', choices=list(PROFILES))
+    parser.add_argument('--profile', help='Tên profile scheduler hoặc đường dẫn JSON nhóm')
     parser.add_argument('--manifest', type=Path, help='Sanitized server build/config/machine metadata JSON')
     parser.add_argument('--dataset', choices=['S', 'M'], default='S')
     parser.add_argument('--run-id', help='32 lowercase hex shared with EXAM_LOAD_RUN_ID on server')
@@ -557,14 +608,14 @@ def main():
     try:
         if (args.exam and args.profile is not None) or (args.burst_save and args.profile is None):
             raise ValueError('use --exam legacy or --profile, not both')
-        if args.profile is None and (args.bots is not None or args.auth_accounts is not None):
+        if args.profile != 'steady50' and (args.bots is not None or args.auth_accounts is not None):
             raise ValueError('ramp/auth require steady50 profile')
         manifest = None
         if args.manifest is not None:
             manifest = read_manifest(args.manifest)
         plan = None
         schedule = None
-        if args.profile is not None:
+        if args.profile in PROFILES:
             plan = make_plan(args.profile, args.seed, args.dataset, bots=args.bots,
                              auth_load=args.auth_accounts is not None)
             if args.burst_save:
@@ -572,6 +623,8 @@ def main():
                     raise ValueError('save burst requires exam profile')
                 plan['burst_save_offsets'] = [20 + index * 40 for index in range(20)]
             schedule = Schedule(plan)
+        if args.burst_save and schedule is None:
+            raise ValueError('named scheduler profile required for burst')
         if args.plan_only:
             if plan is None:
                 raise ValueError('profile required')
@@ -593,21 +646,27 @@ def main():
         if args.profile == 'mixed':
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(json.dumps({'status': 'BLOCKED', 'plan': plan,
-                'reason': 'Mixed practice behavior supplied by SCRUM-59; use run(..., behavior=..., schedule=...).'}, indent=2) + '\n')
-            print('BLOCKED: mixed behavior requires SCRUM-59; no network mutation.', file=sys.stderr)
+                'reason': 'Mixed NET run requires the practice.start provider (T30).'}, indent=2) + '\n')
+            print('BLOCKED: mixed requires practice.start (T30).', file=sys.stderr)
             return 1
         auth_accounts = None
         if args.auth_accounts is not None:
             auth_accounts = json.loads(args.auth_accounts.read_text())
             if not isinstance(auth_accounts, list):
                 raise ValueError('invalid auth account list')
-        password = getpass.getpass('Test USER password: ')
+        groups = None
         behavior = login_probe
-        if args.exam or args.profile in ('steady50', 'steady49'):
-            behavior = exam_behavior(schedule)
+        if args.profile in ('steady50', 'steady49'):
+            config = EXAM_CONFIG_M if args.dataset == 'M' else EXAM_CONFIG
+            groups = [{'kind': 'EXAM', 'bots': len(accounts), 'config': config}]
+        elif args.profile is not None and schedule is None:
+            groups = validate_groups(json.loads(Path(args.profile).read_text(encoding='utf-8')), len(accounts))
+        elif args.exam:
+            behavior = exam_behavior()
+        password = getpass.getpass('Test USER password: ')
         report = asyncio.run(run(args.host, args.port, accounts, password, args.timeout, args.seed,
                                 behavior=behavior, schedule=schedule, run_id=args.run_id,
-                                auth_accounts=auth_accounts))
+                                groups=groups, require_user=args.exam, auth_accounts=auth_accounts))
         if args.exam and args.profile is None:
             report['scope'] = 'five-user NET exam loopback/scenario; no LAN/50-user or DB oracle acceptance'
             report['exam_config'] = EXAM_CONFIG

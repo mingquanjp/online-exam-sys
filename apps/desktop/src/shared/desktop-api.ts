@@ -128,6 +128,21 @@ export interface RoomView {
   accepts_members: boolean;
 }
 export interface Page<T> { items: T[]; next_after: string | null; has_more: boolean }
+export type Difficulty = AttemptItem['difficulty'];
+export interface QuestionFilter {
+  topic_id: string | null;
+  difficulty: Difficulty | null;
+  active: boolean | null;
+  after_id: string | null;
+  limit?: number;
+}
+export interface QuestionListItem {
+  question_id: string;
+  topic_id: string;
+  difficulty: Difficulty;
+  prompt: string;
+  active: boolean;
+}
 export interface Available { easy: number; medium: number; hard: number }
 export interface Topic { topic_id: string; name: string; available: Available }
 export type CatalogPage = Page<Topic> & { all_available: Available };
@@ -147,6 +162,7 @@ export interface DesktopAPI {
   listAttemptItems(input: { attempt_id: string; after_position: number; limit?: number }): Promise<Omit<Reply, 'body'> & { body: AttemptPage | null }>;
   saveAnswer(input: SaveAnswer): Promise<Omit<Reply, 'body'> & { body: (SavedAnswer & { attempt_id: string }) | null }>;
   listCatalog(input: { after_id: string | null; limit?: number }): Promise<BodyReply<CatalogPage>>;
+  listAdminQuestions(input: QuestionFilter): Promise<BodyReply<Page<QuestionListItem>>>;
   listRooms(input: { state: RoomState | null; after_id: string | null; limit?: number }): Promise<BodyReply<Page<RoomSummary>>>;
   getRoom(input: { room_id: string }): Promise<BodyReply<RoomView>>;
   getResult(input: { attempt_id: string }): Promise<BodyReply<{ result: PublishedResult }>>;
@@ -175,6 +191,7 @@ export const CHANNELS = {
   pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
   domainChanged: 'exam:domain-changed',
   listCatalog: 'exam:catalog', listRooms: 'exam:rooms', getRoom: 'exam:room',
+  listAdminQuestions: 'exam:admin-question-list',
   getResult: 'exam:result', getRoomResults: 'exam:room-results',
   createRoom: 'exam:room-create', configureRoom: 'exam:room-configure', joinRoom: 'exam:room-join',
   leaveRoom: 'exam:room-leave', cancelRoom: 'exam:room-cancel', startRoom: 'exam:room-start', endRoom: 'exam:room-end',

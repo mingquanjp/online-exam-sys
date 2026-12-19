@@ -1,11 +1,11 @@
 import { createServer } from 'node:net';
 
 /** @brief Peer TCP loopback dùng chung cho Node/Electron test; không mô phỏng DB/quyền server thật. */
-export async function createExamPeer({ holdAnswers = false, dropSubmitAck = false } = {}) {
+export async function createExamPeer({ holdAnswers = false, dropSubmitAck = false, role = 'USER' } = {}) {
   const sockets = new Set();
   let connections = 0;
   let submission;
-  const user = { user_id: '9223372036854775807', username: 'student_a', display_name: 'Test', role: 'USER' };
+  const user = { user_id: '9223372036854775807', username: 'student_a', display_name: 'Test', role };
   const server = createServer((socket) => {
     connections++;
     sockets.add(socket);
@@ -25,6 +25,9 @@ export async function createExamPeer({ holdAnswers = false, dropSubmitAck = fals
             heartbeat_interval_ms: 10000, idle_timeout_ms: 35000 };
         } else if (r.type === 'auth.login') {
           body = { user, resume_token: 'c'.repeat(64), idle_ttl_ms: 86400000 };
+          effect = 'APPLIED';
+        } else if (r.type === 'auth.resume') {
+          body = { user, idle_ttl_ms: 86400000 };
           effect = 'APPLIED';
         } else if (r.type === 'answer.save') {
           if (holdAnswers) {
@@ -51,6 +54,19 @@ export async function createExamPeer({ holdAnswers = false, dropSubmitAck = fals
           }
         } else if (r.type === 'state.get') {
           body = { user, activity: { kind: 'NONE', room_id: null, attempt_id: null }, server_time_ms: 10 };
+        } else if (r.type === 'room.list') {
+          body = { items: [], next_after: null, has_more: false };
+        } else if (r.type === 'catalog.list') {
+          const available = { easy: 0, medium: 1, hard: 0 };
+          const items = [];
+          if (role === 'ADMIN') {
+            items.push({ topic_id: '2', name: 'Mạng máy tính', available });
+          }
+          body = { items, next_after: null, has_more: false, all_available: available };
+        } else if (r.type === 'admin.question.list') {
+          body = { items: [{ question_id: '10', topic_id: '2', prompt: 'TCP truyền dữ liệu theo mô hình nào?',
+            difficulty: 'MEDIUM', active: false, options: { A: 'A', B: 'B', C: 'C', D: 'D' },
+            correct_option: 'A', version: 1 }], has_more: false, next_after: null };
         } else if (r.type === 'attempt.get') {
           body = { attempt: { attempt_id: r.body.attempt_id, room_id: '1', total_count: 1, writable: true,
             remaining_ms: 50000, kind: 'EXAM', state: 'OPEN', started_at: 10, deadline_at: 60010,

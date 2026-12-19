@@ -1,20 +1,24 @@
-import { ROOM_READS, ROOM_WRITES, roomCommand, roomReply, publicAvailable } from './room-dto.js';
+import { ROOM_READS, ROOM_WRITES, roomCommand, roomReply, publicAvailable, pageRows } from './room-dto.js';
 import { exactKeys, text, id, nullableId, hexId, integer, enumeration, boolean, invalid } from '../../../business/src/validation/schema.js';
 import { localBody } from '../../../business/src/validation/envelope.js';
+import { adminQuestionListBody, DIFFICULTIES } from '../../../business/src/validation/question-reads.js';
 import type { User, ClientStatus, PublishedResult, Reply } from '../shared/desktop-api.js';
 
 export const COMMANDS = ['local.connect', 'local.status', 'local.shutdown',
   'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save', 'attempt.get', 'attempt.items',
-  'attempt.submit', 'operation.get', 'result.get', 'room.results', ...ROOM_READS, ...ROOM_WRITES] as const;
+  'attempt.submit', 'operation.get', 'result.get', 'room.results', 'admin.question.list', ...ROOM_READS, ...ROOM_WRITES] as const;
 export type Command = (typeof COMMANDS)[number];
 export const ACCOUNT_READS: readonly string[] = [
-  'state.get', 'attempt.get', 'attempt.items', 'operation.get', 'result.get', 'room.results', ...ROOM_READS,
+  'state.get', 'attempt.get', 'attempt.items', 'operation.get', 'result.get', 'room.results', 'admin.question.list', ...ROOM_READS,
 ];
 export const TRANSPORTS = ['DISCONNECTED', 'CONNECTING', 'HANDSHAKING', 'CONNECTED', 'RECONNECTING'] as const;
 export const AUTH_STATES = ['UNAUTHENTICATED', 'PENDING', 'AUTHENTICATED', 'REAUTH_REQUIRED'] as const;
 
 /** @brief Kiểm body các API đã xuất; consumer thêm schema khi tích hợp chức năng mới. */
 export function commandBody(type: Command, value: unknown): Record<string, unknown> {
+  if (type === 'admin.question.list') {
+    return adminQuestionListBody(value);
+  }
   if ([...ROOM_READS, ...ROOM_WRITES].includes(type as (typeof ROOM_READS)[number])) {
     return roomCommand(type, value);
   }
@@ -154,6 +158,18 @@ export function publicReply(row: Record<string, unknown>): Reply {
           return { user: publicUser(item.user), result };
         });
         body = { room_id: roomId, items };
+        break;
+      }
+      case 'admin.question.list': {
+        const page = pageRows(exactKeys(row.body, ['items', 'has_more', 'next_after']), 'question_id');
+        body = { ...page, items: page.items.map((value) => {
+          // Màn duyệt chỉ nhận dữ liệu dùng để trình bày danh sách.
+          const item = exactKeys(value, ['question_id', 'topic_id', 'difficulty', 'prompt', 'options',
+            'correct_option', 'active', 'version']);
+          return { question_id: id(item.question_id, 'question_id'), topic_id: id(item.topic_id, 'topic_id'),
+            difficulty: enumeration(item.difficulty, DIFFICULTIES, 'difficulty'),
+            prompt: text(item.prompt, 'prompt', 1, 4096, { allowLineTab: true }), active: boolean(item.active, 'active') };
+        }) };
         break;
       }
       case 'catalog.list':
@@ -311,7 +327,7 @@ export function publicReply(row: Record<string, unknown>): Reply {
     if (Object.hasOwn(details, 'field')) {
       safeDetails.field = enumeration(details.field, ['username', 'password', 'display_name', 'body', 'type',
         'name', 'config', 'topic_id', 'easy_count', 'medium_count', 'hard_count', 'duration_seconds',
-        'room_id', 'state', 'after_id', 'expected_config_version',
+        'room_id', 'state', 'after_id', 'expected_config_version', 'difficulty', 'active',
         'attempt_id', 'operation_id', 'position', 'selected_option', 'expected_revision', 'after_position', 'limit', 'host', 'port'], 'field');
     }
     for (const field of ['position', 'current_revision', 'current_version']) {

@@ -264,9 +264,9 @@ test('ready quá 5 giây và child bỏ qua graceful/TERM đều có giới hạ
   assert.equal(hanging.exited, true);
 });
 
-test('tích hợp binary C thật: hello/auth đã lọc token/save int64/logout/dừng sạch', async (t) => {
+test('tích hợp binary C thật: hello/auth/save/đọc ngân hàng/logout/dừng sạch', async (t) => {
   const directory = await mkdtemp(resolve(tmpdir(), 'exam-desktop-'));
-  const peer = await createExamPeer();
+  const peer = await createExamPeer({ role: 'ADMIN' });
   t.after(async () => {
     await peer.close();
     await rm(directory, { recursive: true, force: true });
@@ -294,8 +294,15 @@ test('tích hợp binary C thật: hello/auth đã lọc token/save int64/logout
   assert.equal(saved.body.revision, 1);
   assert.equal(saved.body.attempt_id, answer.attempt_id);
   assert.doesNotMatch(JSON.stringify(saved) + JSON.stringify(bridge.status), /resume_token|cccccccc/);
+  const filter = { topic_id: '2', difficulty: 'MEDIUM', active: false, after_id: null };
+  assert.deepEqual((await bridge.request('catalog.list', { after_id: null })).body.items,
+    [{ topic_id: '2', name: 'Mạng máy tính', available: { easy: 0, medium: 1, hard: 0 } }]);
+  assert.deepEqual((await bridge.request('admin.question.list', filter)).body.items,
+    [{ question_id: '10', topic_id: '2', prompt: 'TCP truyền dữ liệu theo mô hình nào?',
+      difficulty: 'MEDIUM', active: false }]);
   assert.equal((await bridge.request('auth.logout', {})).body.logged_out, true);
   await waitFor(() => bridge.status.user === null);
+  assert.equal((await bridge.request('admin.question.list', filter)).error.code, 'LOCAL_AUTH_REQUIRED');
   assert.equal(await bridge.shutdown(), true);
 });
 
@@ -329,7 +336,7 @@ test('chưa tìm thấy receipt của save không mở khóa submit', async (t) 
   assert.equal(submit.error.code, 'LOCAL_OPERATION_PENDING');
 });
 
-test('client C mất TCP sau submit, đăng nhập lại cùng user để đối soát đúng operation', async (t) => {
+test('client C mất TCP sau submit, nối lại cùng user để đối soát đúng operation', async (t) => {
   const directory = await mkdtemp(resolve(tmpdir(), 'exam-submit-'));
   const peer = await createExamPeer({ dropSubmitAck: true });
   t.after(async () => {
@@ -345,11 +352,16 @@ test('client C mất TCP sau submit, đăng nhập lại cùng user để đối
   await login(bridge);
   const lost = await bridge.request('attempt.submit', { attempt_id: answer.attempt_id });
   assert.equal(lost.effect, 'UNKNOWN');
-  await waitFor(() => bridge.status.transport === 'DISCONNECTED');
-  await bridge.request('local.status', {});
+  await waitFor(() => bridge.status.transport !== 'CONNECTED');
+  await bridge.refreshStatus();
   assert.deepEqual(bridge.getPendingOperations().items, []);
-  assert.equal((await bridge.connect()).ok, true);
-  await login(bridge);
+  if (bridge.status.transport === 'DISCONNECTED') {
+    assert.equal((await bridge.connect()).ok, true);
+    await login(bridge);
+  } else {
+    // SCRUM-53 tự resume; cùng test vẫn chạy với binary main chưa có auto-reconnect.
+    await waitFor(() => bridge.status.auth === 'AUTHENTICATED');
+  }
   assert.equal(bridge.getPendingOperations().items[0].operation_id, lost.operation_id);
   const recovered = await bridge.request('operation.get', { operation_id: lost.operation_id });
   assert.equal(recovered.body?.receipt?.body.attempt_id, answer.attempt_id);
@@ -446,4 +458,84 @@ test('room read/write hoàn tất sau logout không đưa body tài khoản cũ 
     assert.equal(reply.body, null);
     assert.deepEqual(bridge.getPendingOperations(), { items: [] });
   }
+});
+
+
+test('reconnect cùng user/instance giữ UNKNOWN, đọc status chung và không tạo thêm child', async (t) => {
+  const bridge = fixture(t, 'recovery');
+  await login(bridge);
+  const pid = bridge.child.pid;
+  const lost = await bridge.request('answer.save', answer);
+  assert.equal(lost.effect, 'UNKNOWN');
+  await waitFor(() => bridge.status.transport === 'RECONNECTING');
+  assert.equal(bridge.status.user, null);
+  assert.deepEqual(bridge.getPendingOperations().items, []);
+  assert.equal((await bridge.request('answer.save', answer)).effect, 'NONE');
+  await Promise.all([bridge.refreshStatus(), bridge.refreshStatus()]);
+  await waitFor(() => bridge.status.auth === 'AUTHENTICATED');
+  assert.equal(bridge.child.pid, pid);
+  const items = bridge.getPendingOperations().items;
+  assert.equal(items.length, 1);
+  assert.equal(items[0].operation_id, lost.operation_id);
+  assert.equal(items[0].status, 'UNKNOWN');
+  assert.equal(items[0].server_instance_id, 'a'.repeat(32));
+  await delay(40);
+  assert.deepEqual(bridge.getPendingOperations().items, items);
+});
+
+test('instance mới tách UNKNOWN và snapshot cũ dù cùng user/resource ID', async (t) => {
+  for (const mode of ['instance-recovery', 'status-instance-recovery']) {
+    const bridge = fixture(t, mode);
+    await login(bridge);
+    let oldState;
+    if (mode === 'instance-recovery') {
+      oldState = bridge.request('state.get', {});
+      await tick();
+    }
+    const lost = await bridge.request('answer.save', answer);
+    assert.equal(lost.effect, 'UNKNOWN');
+    await waitFor(() => bridge.status.server_instance_id === 'd'.repeat(32));
+    if (oldState) {
+      const reply = await oldState;
+      assert.equal(reply.ok, false);
+      assert.equal(reply.body, null);
+    }
+    assert.deepEqual(bridge.getPendingOperations().items, []);
+    await login(bridge);
+    assert.equal((await bridge.request('operation.get', { operation_id: lost.operation_id })).error.code, 'INVALID_ARGUMENT');
+    await bridge.shutdown();
+  }
+});
+
+test('logout trong reconnect chặn RESUME cũ, không lộ UNKNOWN sang user kế tiếp', async (t) => {
+  const bridge = fixture(t, 'recovery-logout');
+  await login(bridge);
+  assert.equal((await bridge.request('answer.save', answer)).effect, 'UNKNOWN');
+  await waitFor(() => bridge.status.transport === 'RECONNECTING');
+  const logout = bridge.request('auth.logout', {});
+  assert.equal(bridge.status.user, null);
+  assert.equal((await bridge.request('answer.save', answer)).error.code, 'LOCAL_AUTH_REQUIRED');
+  const result = await logout;
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'LOCAL_NOT_CONNECTED');
+  await waitFor(() => bridge.status.auth === 'UNAUTHENTICATED');
+  assert.deepEqual(bridge.getPendingOperations().items, []);
+  assert.equal((await bridge.connect()).ok, true);
+  assert.equal((await bridge.request('auth.login', { ...credentials, username: 'student_b' })).ok, true);
+  await waitFor(() => bridge.status.user?.user_id === '2');
+  assert.deepEqual(bridge.getPendingOperations().items, []);
+});
+
+
+test('pending đổi trong lúc đọc state: snapshot cũ không được mở sửa, lượt đọc mới vẫn chạy', async (t) => {
+  const bridge = fixture(t, 'state-pending-race');
+  await login(bridge);
+  const reading = bridge.request('state.get', {});
+  await tick();
+  assert.equal((await bridge.request('answer.save', answer)).ok, true);
+  const old = await reading;
+  assert.equal(old.ok, false);
+  assert.equal(old.error.code, 'LOCAL_OPERATION_PENDING');
+  assert.equal(old.body, null);
+  assert.equal((await bridge.request('state.get', {})).ok, true);
 });

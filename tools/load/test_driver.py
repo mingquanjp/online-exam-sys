@@ -18,6 +18,7 @@ import unittest
 from driver import Bot, auth_during_steady, login_probe, run, summarize
 from schedule import Schedule, make_plan
 from report import apply_schedule_report
+from verify_exam import receipt_fingerprint
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -81,12 +82,15 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
                     if self.mode == 'expected-unknown':
                         reply['effect'] = 'UNKNOWN'
                 event = {'v': 1, 'kind': 'event', 'type': 'room.changed'}
+                frames = []
                 for value in [event, reply]:
                     payload = json.dumps(value).encode()
-                    frame = struct.pack('!I', len(payload)) + payload
-                    writer.write(frame[:1])
-                    await writer.drain()
-                    writer.write(frame[1:])
+                    frames.append(struct.pack('!I', len(payload)) + payload)
+                # Header bị chia; phần còn lại và response nằm chung một lượt ghi.
+                writer.write(frames[0][:1])
+                await writer.drain()
+                await asyncio.sleep(.001)
+                writer.write(frames[0][1:] + frames[1])
                 await writer.drain()
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
@@ -104,10 +108,31 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('secret-fixture', json.dumps(report))
         self.assertNotIn('private-token-fixture', json.dumps(report))
 
+    async def test_slow_reader_does_not_hold_another_connection(self):
+        """Fixture loopback giữ một reader, bot kia vẫn nhận ACK trên stream riêng."""
+        normal_finished = asyncio.Event()
+
+        async def behavior(bot, context):
+            if bot.bot_id == 1:
+                bot.writer.transport.pause_reading()
+                try:
+                    pending = asyncio.create_task(bot.request('state.get', {}))
+                    await asyncio.wait_for(normal_finished.wait(), 2)
+                    self.assertFalse(pending.done())
+                finally:
+                    bot.writer.transport.resume_reading()
+                await pending
+            else:
+                await bot.request('state.get', {})
+                normal_finished.set()
+
+        report = await run('127.0.0.1', self.port, ['slow', 'normal'], 'fixture', behavior=behavior)
+        self.assertEqual(report['status'], 'PASS')
+
     async def test_rejections_timeout_eof_and_correlation(self):
         for mode in ['auth-error', 'timeout', 'close', 'wrong-id', 'oversize']:
             self.mode = mode
-            report = await run('127.0.0.1', self.port, ['user1'], 'fixture', timeout=.1)
+            report = await run('127.0.0.1', self.port, ['user1'], 'fixture', timeout=1)
             self.assertEqual(report['status'], 'FAIL', mode)
             self.assertNotEqual(report['summary']['outcomes'], {'ACK': 4}, mode)
             if mode in ['timeout', 'close']:
@@ -239,8 +264,6 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
         observed = []
 
         async def behavior(bot, context):
-            # Dùng phần lớn budget 0.8s để timeout ngoài hủy lúc request đang chờ.
-            await asyncio.sleep(.7)
             self.mode = 'timeout'
             observed.append(bot)
             await bot.request('answer.save', {'attempt_id': '1', 'position': 1,
@@ -248,7 +271,7 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
                               operation_id='1' * 32)
 
         report = await run('127.0.0.1', self.port, ['user1'], 'fixture',
-                           timeout=.2, behavior=behavior)
+                           timeout=3, behavior=behavior, behavior_timeout=1)
         self.assertEqual(report['status'], 'FAIL')
         self.assertEqual(report['bots'][0]['code'], 'TimeoutError')
         self.assertEqual(report['summary']['outcomes'], {'ACK': 2, 'UNKNOWN': 1})
@@ -381,6 +404,43 @@ class ProductTests(unittest.TestCase):
                 self.assertNotIn('selected_option', json.dumps(evidence['trace']))
                 for forbidden in (password, 'correct_option', 'resume_token', 'seed_user_01'):
                     self.assertNotIn(forbidden, public_report)
+                profile = directory / 'profile.json'
+                grouped_output = directory / 'grouped.json'
+                small_config = {**evidence['exam_config'], 'easy_count': 3, 'medium_count': 0, 'hard_count': 0}
+                profile.write_text(json.dumps({'groups': [
+                    {'kind': 'EXAM', 'bots': 2, 'config': small_config},
+                    {'kind': 'EXAM', 'bots': 3, 'config': {**small_config, 'topic_id': '1'}},
+                ]}))
+                grouped = subprocess.run([*command[:-1], str(grouped_output), '--profile', str(profile)],
+                                         input=password + '\n', text=True, capture_output=True, timeout=45,
+                                         start_new_session=True)
+                self.assertEqual(grouped.returncode, 0, grouped.stdout + grouped.stderr)
+                group_report = json.loads(grouped_output.read_text())
+                self.assertEqual([bot['exam']['group_id'] for bot in group_report['bots']], [1, 1, 2, 2, 2])
+                self.assertEqual(group_report['by_type']['answer.save']['retries'], 2)
+
+                # Profile JSON không được âm thầm bỏ qua cờ chỉ dành steady50.
+                for flags in (['--bots', '5'], ['--auth-accounts', str(account_path)]):
+                    invalid = subprocess.run([*command[:-1], str(directory / 'invalid.json'),
+                        '--profile', str(profile), *flags], input='', text=True,
+                        capture_output=True, timeout=5, start_new_session=True)
+                    self.assertEqual(invalid.returncode, 2)
+                    self.assertNotIn('Test USER password', invalid.stderr)
+                    self.assertFalse((directory / 'invalid.json').exists())
+
+                async def workload(bot, context, attempt, positions, save):
+                    """Mẫu consumer T32: tự gọi ping và chọn slot save bằng callback."""
+                    self.assertEqual(context['group_id'], 1)
+                    await bot.request('sys.ping', {'nonce': secrets.token_hex(16)})
+                    await save(positions[-1])
+
+                # Dùng tài khoản khác để kiểm scheduler sau nhiều ca login/đăng nhập sai.
+                scheduled = asyncio.run(run('127.0.0.1', port, ['seed_user_06', 'seed_user_07'], password, workload=workload,
+                                            groups=[{'kind': 'EXAM', 'bots': 2, 'config': small_config}]))
+                self.assertEqual(scheduled['status'], 'PASS', scheduled['summary']['errors'])
+                self.assertEqual(scheduled['by_type']['answer.save']['outcomes'], {'ACK': 2})
+                scheduled_output = directory / 'scheduled.json'
+                scheduled_output.write_text(json.dumps(scheduled))
             finally:
                 child.send_signal(signal.SIGTERM)
                 try:
@@ -397,6 +457,15 @@ class ProductTests(unittest.TestCase):
             report = json.loads(checked.stdout)
             self.assertEqual(report['status'], 'PASS')
             self.assertEqual(report['checked'], {'attempts': 5, 'snapshot_items': 150, 'latest_save_acks': 150})
+
+            checked = subprocess.run([*verify[:-1], str(grouped_output)], capture_output=True, text=True, timeout=10)
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            report = json.loads(checked.stdout)
+            self.assertEqual(report['run_id'], group_report['run_id'])
+            self.assertEqual([row['checked']['attempts'] for row in report['groups']], [2, 3])
+            checked = subprocess.run([*verify[:-1], str(scheduled_output)], capture_output=True, text=True, timeout=10)
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertEqual(json.loads(checked.stdout)['groups'][0]['checked']['latest_save_acks'], 2)
 
             # Giả lập revision đã commit sau ACK trong trace, vẫn chọn một đáp án sai để giữ nguyên điểm.
             bot = evidence['bots'][0]['exam']
@@ -415,7 +484,8 @@ class ProductTests(unittest.TestCase):
                     INSERT INTO operations (user_id, operation_id, operation_type, resource_id,
                                             payload_fingerprint, receipt, committed_at)
                     VALUES (?, ?, 'answer.save', ?, ?, ?, ?)
-                """, (bot['user_id'], secrets.token_hex(16), bot['attempt_id'], '0' * 64, json.dumps(receipt), saved_at))
+                """, (bot['user_id'], secrets.token_hex(16), bot['attempt_id'],
+                      receipt_fingerprint('answer.save', receipt), json.dumps(receipt), saved_at))
             checked = subprocess.run(verify, capture_output=True, text=True, timeout=10)
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 

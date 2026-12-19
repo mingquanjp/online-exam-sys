@@ -1,5 +1,6 @@
 """Kiểm runner/scheduler/trace trên server C→BP→Node→SQLite thật, DB seed tạm."""
 import asyncio
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -13,9 +14,10 @@ import sys
 import tempfile
 import unittest
 
-from driver import run, exam_behavior
+from driver import EXAM_CONFIG, run, exam_behavior
 from report import enrich, read_metrics
 from schedule import Schedule, make_plan
+from verify_exam import verify
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tests'))
@@ -44,6 +46,7 @@ class ProfileIntegrationTests(unittest.TestCase):
             child = subprocess.Popen([str(binary), '--config', str(config)],
                                      env={**os.environ, 'EXAM_LOAD_RUN_ID': run_id},
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            grouped_report = None
             try:
                 def ready():
                     """Probe listener test, không tạo hoặc sửa dữ liệu."""
@@ -65,9 +68,12 @@ class ProfileIntegrationTests(unittest.TestCase):
                         # Chỉ kiểm config M 100 câu trên seed S hợp lệ, không nghiệm thu max-text M.
                         schedule = Schedule(plan, duration=duration, interval=interval)
                         accounts = [f'seed_user_{index:02d}' for index in range(1, 6)]
+                        groups = None
+                        if dataset == 'S':
+                            groups = [{'kind': 'EXAM', 'bots': count, 'config': EXAM_CONFIG} for count in (2, 3)]
                         report = asyncio.run(run('127.0.0.1', port, accounts, password, schedule=schedule,
                                                  behavior=exam_behavior(schedule), run_id=run_id,
-                                                 auth_accounts=auth_accounts))
+                                                 groups=groups, auth_accounts=auth_accounts))
                         self.assertEqual(report['status'], 'PASS', {
                             'bots': [{key: row[key] for key in ('bot_id', 'status', 'code')} for row in report['bots']],
                             'schedule': report['schedule'], 'steady': report.get('steady'),
@@ -81,6 +87,9 @@ class ProfileIntegrationTests(unittest.TestCase):
                             self.assertEqual(bot['exam']['questions'], questions)
                             self.assertGreater(bot['exam']['items_payload_bytes'], 0)
                         if dataset == 'S':
+                            grouped_report = report
+                            self.assertEqual([bot['exam']['group_id'] for bot in report['bots']], [1, 1, 2, 2, 2])
+                            self.assertEqual(len({bot['exam']['room_id'] for bot in report['bots']}), 2)
                             self.assertTrue(any(row.get('phase') == 'read' for row in report['trace']))
                             self.assertTrue(any(row.get('phase') == 'ping' for row in report['trace']))
                             self.assertEqual(report['auth_load']['status'], 'PASS', report.get('auth_slots'))
@@ -91,12 +100,17 @@ class ProfileIntegrationTests(unittest.TestCase):
                 child.send_signal(signal.SIGTERM)
                 child.wait(timeout=15)
             self.assertEqual(child.returncode, 0)
-            with sqlite3.connect(directory / 'test.sqlite3') as database:
-                # Sau khi dừng server test mới đối chiếu DB, không cho bot đọc key khi thi.
-                for table in ('attempts', 'user_activity'):
-                    count = database.execute(f'''SELECT COUNT(*) FROM {table} a JOIN users u ON u.id = a.user_id
-                        WHERE u.username_key IN ('seed_user_06', 'seed_user_07', 'seed_user_08')''').fetchone()[0]
-                    self.assertEqual(count, 0, table)
+            self.assertIsNotNone(grouped_report)
+            with closing(sqlite3.connect(f'{(directory / "test.sqlite3").as_uri()}?mode=ro', uri=True)) as db:
+                db.row_factory = sqlite3.Row
+                # Dừng server trước đối soát; nhóm auth không được tạo bài hoặc activity.
+                for index in range(6, 16):
+                    for table in ('attempts', 'user_activity'):
+                        count = db.execute(f'''SELECT COUNT(*) FROM {table} a JOIN users u ON u.id = a.user_id
+                            WHERE u.username_key = ?''', (f'seed_user_{index:02d}',)).fetchone()[0]
+                        self.assertEqual(count, 0, (table, index))
+                checked = verify(db, grouped_report)
+            self.assertEqual(checked['status'], 'PASS', checked['failures'])
             metrics, invalid = read_metrics(directory / 'logs', run_id)
             enriched = enrich(report, metrics, invalid)
             self.assertEqual(invalid, 0)

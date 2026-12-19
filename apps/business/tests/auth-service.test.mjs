@@ -192,7 +192,7 @@ test('unauth/API lạ/schema sai bị chặn; không cho login đổi user ngay 
   assert.equal(logged.body.user.role, 'ADMIN');
   assert.equal((await f.call('auth.login', { username: 'fixture', password: 'fixture-password' })).error.code, 'INVALID_ARGUMENT');
   assert.equal((await f.call('state.get', { user_id: '2' })).error.code, 'INVALID_ARGUMENT');
-  assert.equal((await f.call('admin.topic.list')).error.code, 'INTERNAL_ERROR', 'domain handler still belongs to its ticket');
+  assert.equal((await f.call('admin.topic.list')).error.code, 'INTERNAL_ERROR', 'fixture Auth không gắn handler ngân hàng');
   f.db.exec('UPDATE users SET active=0 WHERE id=1');
   assert.equal((await f.call('state.get')).error.code, 'SESSION_INVALID');
 });

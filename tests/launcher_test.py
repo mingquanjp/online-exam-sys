@@ -16,6 +16,8 @@ import tempfile
 import time
 import unittest
 
+from client_cli_test import receive as receive_ipc, send as send_ipc
+
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = None
 NODE = None
@@ -311,6 +313,17 @@ class LauncherTests(unittest.TestCase):
         parent = self.start('orphan')
         record = wait_for(self.child_marker)
         self.assertEqual(record['stage'], 'db-open')
+        # ps chỉ đọc đúng hai PID do test tạo; không thu argv/env của tiến trình khác.
+        snapshot = subprocess.check_output(
+            ['ps', '-o', 'pid=,ppid=,rss=,time=', '-p', f'{parent.pid},{record["pid"]}'],
+            text=True, timeout=3)
+        rows = [row.split() for row in snapshot.splitlines()]
+        self.assertEqual({int(row[0]) for row in rows}, {parent.pid, record['pid']})
+        self.assertTrue(all(int(row[2]) > 0 for row in rows))
+        self.assertEqual(next(int(row[1]) for row in rows if int(row[0]) == record['pid']), parent.pid)
+        print('C/Node trước parent crash (PID PPID RSS_KiB CPU_time):\n' + snapshot.strip(), flush=True)
+        lock_path = Path(str(self.db.resolve()) + '.lock')
+        lock_identity = (lock_path.stat().st_dev, lock_path.stat().st_ino)
         parent.kill()
         parent.communicate(timeout=3)
         with Path(str(self.db.resolve()) + '.lock').open('a') as lock:
@@ -322,6 +335,8 @@ class LauncherTests(unittest.TestCase):
         self.assertIn(b'lock', err)
         os.kill(record['pid'], signal.SIGTERM)
         wait_for(lambda: self._lock_available())
+        self.assertEqual((lock_path.stat().st_dev, lock_path.stat().st_ino), lock_identity,
+                         'cleanup must not unlink/recreate the shared lock file')
 
     def _lock_available(self):
         try:
@@ -454,6 +469,110 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(parent.returncode, 1, err.decode())
         with self.assertRaises(ProcessLookupError):
             os.kill(record['pid'], 0)
+        self.assert_unlocked()
+
+    def test_runtime_bad_bp_stops_listen_tcp_and_reaps_child(self):
+        """Lỗi BP sau ready phải dừng instance, không trả thành công cho request đang chờ."""
+        for mode in ['runtime-log', 'runtime-truncated', 'runtime-overcap']:
+            with self.subTest(mode=mode):
+                parent = self.start(mode)
+                pending = self.connect()
+                healthy = self.connect()
+                for peer in [pending, healthy]:
+                    self.request(peer, 'sys.hello', 1)
+                    self.assertTrue(receive(peer)['ok'])
+                record = wait_for(self.child_marker)
+                self.request(pending, 'auth.register', 2)
+                out, err = parent.communicate(timeout=5)
+                self.assertEqual(parent.returncode, 1, err.decode())
+                self.assertEqual(out, b'')
+                self.assertEqual(pending.recv(1), b'')
+                self.assertEqual(healthy.recv(1), b'')
+                self.assert_closed_port()
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(record['pid'], 0)
+                self.assert_unlocked()
+                self.marker.unlink(missing_ok=True)
+
+    def test_paused_bp_reader_recovers_fifo_without_stopping_tcp(self):
+        """Pipe thật bị lấp rồi đọc lại: C vẫn trả ping và mọi request giữ đúng correlation."""
+        parent = self.start('gated-reader')
+        wait_for(lambda: (self.child_marker() or {}).get('stage') == 'paused')
+        record = self.child_marker()
+        peers = [self.connect() for _ in range(20)]
+        for peer in peers:
+            self.request(peer, 'sys.hello', 1)
+            self.assertTrue(receive(peer)['ok'])
+        # >1 MiB vượt pipe buffer trên Linux/macOS; mỗi peer chỉ có một auth pending.
+        for index, peer in enumerate(peers):
+            peer.sendall(frame({'v': 1, 'kind': 'request', 'type': 'auth.register',
+                                'request_id': f'{index + 10:032x}', 'operation_id': None,
+                                'body': {'test_padding': 'x' * 60000}}))
+            self.request(peer, 'sys.ping', 100)
+        # Ping trên từng TCP đứng sau frame lớn: đủ 20 ACK chứng minh C đã đọc cả lô,
+        # không chỉ mới nhận dữ liệu vào send buffer của phía test.
+        for peer in peers:
+            ping_reply = receive(peer)
+            self.assertEqual(ping_reply['type'], 'sys.ping')
+            self.assertTrue(ping_reply['ok'])
+        os.kill(record['pid'], signal.SIGUSR1)
+        for index, peer in enumerate(peers):
+            response = receive(peer)
+            self.assertEqual(response['request_id'], f'{index + 10:032x}')
+            self.assertEqual(response['error']['code'], 'INVALID_ARGUMENT')
+            self.assertEqual(response['effect'], 'NONE')
+        fresh = self.connect()
+        self.request(fresh, 'sys.hello', 1)
+        self.assertTrue(receive(fresh)['ok'])
+        self.stop(parent)
+        self.assert_unlocked()
+
+    def test_bp_failure_returns_unknown_to_real_c_client(self):
+        """BP lỗi sau khi nhận auth.register: client C thật không giả NONE/APPLIED cho thao tác đã gửi."""
+        parent = self.start('runtime-log')
+        self.connect()
+        client_config = self.directory / 'client.json'
+        client_config.write_text(json.dumps({'server_host': '127.0.0.1', 'server_port': self.port}))
+        client = subprocess.Popen([str(Path(BINARY).with_name('exam-client')), '--config', str(client_config)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, bufsize=0)
+        self.children.append(client)
+        self.assertEqual(receive_ipc(client.stdout.fileno())['type'], 'local.ready')
+
+        def call(number, kind, body):
+            send_ipc(client.stdin.fileno(), {'v': 1, 'kind': 'request', 'type': kind,
+                     'request_id': f'{number:032x}', 'operation_id': None, 'body': body})
+            while True:
+                value = receive_ipc(client.stdout.fileno())
+                if value['kind'] == 'response':
+                    self.assertEqual(value['request_id'], f'{number:032x}')
+                    return value
+
+        self.assertTrue(call(1, 'local.connect', {'host': '127.0.0.1', 'port': self.port})['ok'])
+        reply = call(2, 'auth.register', {'username': 'unknown_user', 'display_name': 'Thử',
+                                         'password': 'fixture-password'})
+        self.assertFalse(reply['ok'])
+        self.assertEqual(reply['effect'], 'UNKNOWN')
+        self.assertEqual(reply['error']['code'], 'LOCAL_CONNECTION_LOST')
+        status = call(3, 'local.status', {})
+        self.assertIn(status['body']['transport'], ('DISCONNECTED', 'RECONNECTING'))
+        self.assertTrue(call(4, 'local.shutdown', {})['ok'])
+        out, err = client.communicate(timeout=5)
+        self.assertEqual(client.returncode, 0, err.decode())
+        # Shutdown ACK có thể đứng trước event STOPPED của đợt reconnect đang chờ.
+        # Chỉ chấp nhận đúng một frame event này, không bỏ qua response dư/byte lỗi.
+        if out:
+            self.assertGreaterEqual(len(out), 4)
+            length = struct.unpack('!I', out[:4])[0]
+            self.assertTrue(2 <= length <= 65536)
+            self.assertEqual(len(out), 4 + length)
+            event = json.loads(out[4:])
+            self.assertEqual(event['v'], 1)
+            self.assertEqual(event['kind'], 'event')
+            self.assertEqual(event['type'], 'local.connection_changed')
+            self.assertEqual(event['body'], {'transport': 'DISCONNECTED', 'reason': 'STOPPED'})
+        _, err = parent.communicate(timeout=5)
+        self.assertEqual(parent.returncode, 1, err.decode())
         self.assert_unlocked()
 
 

@@ -76,11 +76,37 @@ python3.11 tools/load/verify_exam.py --db /absolute/test/exam.sqlite3 \
 
 Verifier mở SQLite chỉ đọc. Nó kiểm tra đúng người, đúng bài, số lượng và
 nội dung snapshot, ACK lưu cuối từng câu và ACK nộp với receipt đã commit.
+Verifier đối chiếu `payload_fingerprint` của `answer.save` và `attempt.submit`
+với JSON canonical dựng lại từ receipt theo giao thức.
 Nếu DB có revision mới hơn ACK, revision đó phải có receipt khớp cùng bài
 và người dùng. Verifier tự đếm đáp án đúng từ snapshot và câu trả lời đã lưu,
 rồi so với điểm trong DB và điểm bot đọc qua TCP. Báo cáo chỉ chứa mã lỗi,
 ID, vị trí, số lượng và điểm. Exit 0 = PASS, 1 = có sai lệch, 2 = lỗi đọc
 hoặc input sai. Giữ file SQLite test riêng vì nó chứa đáp án đúng.
+
+## Profile nhóm — SCRUM-59
+
+Thay `--exam` bằng `--profile /tmp/exam-profile.json`. Ví dụ hai phòng
+chạy song song với cùng danh sách năm tài khoản ở trên:
+
+```json
+{
+  "groups": [
+    {"kind":"EXAM","bots":2,"config":{"topic_id":"1","easy_count":3,"medium_count":0,"hard_count":0,"duration_seconds":120}},
+    {"kind":"EXAM","bots":3,"config":{"topic_id":null,"easy_count":2,"medium_count":2,"hard_count":2,"duration_seconds":120}}
+  ]
+}
+```
+
+Driver cấp tài khoản theo thứ tự nhóm. Tổng số bot phải bằng số tài khoản,
+từ 1 đến 50. Tài khoản đầu mỗi nhóm EXAM làm chủ và cùng thi. Nhóm PRACTICE
+dùng cùng cấu hình, gọi `practice.start` riêng theo giao thức của T30.
+Report có `run_id` và `group_id`. Dùng report cùng DB của lượt chạy với
+`verify_exam.py` như trên để nhận kết quả đối soát theo nhóm.
+
+Fixture đối soát có 50, 49 và 30/10/10 bài. Ca tích hợp nhỏ dùng launcher C,
+TCP thật và hai phòng song song. Ca luyện tập qua TCP chờ backend T30 và
+chạy ở T38/T39. Seed M dùng DB riêng cho cấu hình 100 câu và văn bản sát trần.
 
 ## Interface cho EXAM-T24/T32
 
@@ -184,7 +210,7 @@ python3.11 tools/load/driver.py --host SERVER_IP --port 5550 \
 
 Thay `SERVER_IP`, port và `RUN_ID_32_HEX` bằng giá trị test. Mật khẩu nhập tại
 prompt, không đưa vào argv/manifest. `--dataset M` ghi đúng nhãn dataset; operator
-phải seed M thật từ consumer, cờ này không tự tạo hoặc sửa ngân hàng. Behavior một phòng
+chạy seed M bằng [launcher offline](../../db/seeds/README.md). Behavior một phòng
 dùng S: 30 câu 10/10/10, 1200 giây; M: 100 câu 34/33/33, 7200 giây. Không sửa
 deadline trong ca để lượt đo đạt. Report ghi config thực, byte payload các trang
 đề, byte frame request/event và payload response (cộng 4 byte header khi đối
@@ -197,8 +223,8 @@ steady p95≤250ms/p99≤1s, mỗi burst skew≤100ms và completion≤2s; M bá
 không áp SLA S. `login-burst` mở hello trước barrier rồi mới phát 50 login;
 timeout login là 60 giây, không tăng số hash chạy đồng thời trên server.
 
-`mixed` CLI hiện trả BLOCKED trước kết nối: behavior luyện tập/nhóm và verifier
-thuộc SCRUM-59. `steady49` mới chạy nhóm khỏe; peer lỗi và việc ghép 49+1 do
+`mixed` CLI hiện trả BLOCKED trước kết nối, chờ hành vi `practice.start` từ T30.
+`steady49` mới chạy nhóm khỏe; peer lỗi và việc ghép 49+1 do
 consumer cung cấp. Các nhãn này không tự chứng minh LT-06/07 đã chạy.
 
 ### Interface bàn giao SCRUM-59
@@ -214,7 +240,10 @@ await context['schedule'].run_bot(bot, save_slot, refresh_view,
 
 `save_slot(index)` giữ operation ID/revision, kiểm ACK và cập nhật latest ACK;
 `refresh_view()` gọi API đọc phù hợp nhóm. Cả hai dùng `bot.request()`, không
-mở TCP thứ hai. `remaining_ms` trừ thời gian từ lúc gửi request đọc trạng thái
+mở TCP thứ hai. Khi truyền `groups` và `schedule` cùng lúc, nhóm dùng cùng lịch và
+barrier T0. Có thể thay lịch bằng `workload(bot, context, attempt, positions, save)`
+cho ca nhỏ. Callback `save(position)` trả ACK, body và operation ID.
+`remaining_ms` trừ thời gian từ lúc gửi request đọc trạng thái
 đến lúc gọi lịch, để không tính dư thời gian do RTT/setup. Scheduler giữ T0,
 lịch và nhãn trace; behavior giữ dữ liệu nghiệp vụ và đối soát.
 

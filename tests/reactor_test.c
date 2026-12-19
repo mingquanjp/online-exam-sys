@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -800,6 +801,53 @@ static void test_tx_timeout_and_frame_cap(void) {
     puts("PASS: real socket backpressure + 15s TX timeout, independent 64-frame cap");
 }
 
+/** @brief Non-reader qua socket/clock thật hết hạn 15s, peer khỏe vẫn ping được.
+ * @note Chỉ body event là fixture; dùng nguyên TX/cap/timeout của reactor, không đổi ngưỡng.
+ */
+static void test_real_slow_peer_timeout(void) {
+    Fixture f;
+    setup(&f, true);
+    int slow = connect_client(&f);
+    hello(&f, slow);
+    int healthy = connect_client(&f);
+    hello(&f, healthy);
+    int small = 1024;
+    CHECK(setsockopt(slow, SOL_SOCKET, SO_RCVBUF, &small, sizeof small) == 0);
+    cJSON *event = cJSON_Parse("{\"v\":1,\"kind\":\"event\",\"type\":\"room.changed\",\"event_seq\":\"1\",\"body\":{}}");
+    char padding[60001];
+    memset(padding, 'x', sizeof padding - 1);
+    padding[60000] = '\0';
+    CHECK(event && cJSON_AddStringToObject(cJSON_GetObjectItemCaseSensitive(event, "body"), "padding", padding));
+    fill_socket(&f, f.targets[0], event);
+    struct timespec now;
+    CHECK(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
+    uint64_t started = (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
+    uint64_t elapsed = 0, next_ping = 0;
+    unsigned request_id = 2;
+    ReactorPeerStats stats;
+    while (reactor_peer_stats(f.r, f.targets[0], &stats)) {
+        CHECK(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
+        elapsed = (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000 - started;
+        CHECK(elapsed < 22000);
+        CHECK(stats.tx_bytes <= 131072 && stats.tx_frames <= 64);
+        if (!stats.tx_bytes) {
+            CHECK(reactor_send(f.r, f.targets[0], event) == REACTOR_SENT);
+        }
+        if (elapsed >= next_ping) {
+            ping(&f, healthy, request_id++);
+            next_ping = elapsed + 2000;
+        }
+        step(&f);
+        poll(NULL, 0, 10);
+    }
+    CHECK(elapsed >= 14990 && f.closed == 1);
+    CHECK(strcmp(f.reasons[0], "TX_TIMEOUT") == 0);
+    CHECK(reactor_peer_stats(f.r, f.targets[1], &stats));
+    cJSON_Delete(event);
+    teardown(&f);
+    puts("PASS: real 15s slow-peer timeout, bounded queue and healthy ping throughout");
+}
+
 /** @brief Auth job có grace hữu hạn; ping không biến pending thành xác thực. */
 static void test_auth_deadline_and_open_rejection(void) {
     Fixture f;
@@ -1064,6 +1112,51 @@ static void test_bp_fifty_auth(void) {
     bp_router_free(f.router);
 }
 
+/** @brief Đầy 112 reservation: close không trả vé sớm, drop/route trả đúng một lần.
+ * @note Dùng router/TCP thật; completion fixture không thay handler Node.
+ */
+static void test_bp_full_pool_close_and_recover(void) {
+    enum { RESPONSE_BYTES = 69636, POOL_BYTES = 7864320, REQUESTS = 112 };
+    Fixture f;
+    setup(&f, false);
+    f.router = bp_router_create(f.r);
+    CHECK(f.router);
+    cJSON *responses[REQUESTS];
+    for (size_t peer = 0; peer < 14; peer++) {
+        int fd = connect_client(&f);
+        hello(&f, fd);
+        apply_test_binding(f.router, f.targets[peer], true);
+        for (size_t request_index = 0; request_index < 8; request_index++) {
+            send_request(&f, fd, request_index + 2, "catalog.list", "{\"after_id\":null}");
+            CHECK(bp_router_reserve(f.router, f.targets[peer], f.last_request, 300));
+            responses[peer * 8 + request_index] = bp_reply(&f, f.targets[peer], false, "7");
+        }
+    }
+    size_t remaining = POOL_BYTES - REQUESTS * RESPONSE_BYTES;
+    CHECK(!bp_router_grant_events(f.router, 1, remaining + 1));
+    reactor_close(f.r, f.targets[0], "TEST_CLOSE");
+    CHECK(!bp_router_grant_events(f.router, 1, remaining + 1));
+    int replacement = connect_client(&f);
+    hello(&f, replacement);
+    for (size_t i = 0; i < REQUESTS; i++) {
+        BpRouteStatus expected = BP_SENT;
+        if (i < 8) {
+            expected = BP_DROPPED;
+        }
+        CHECK(route(f.router, responses[i]).status == expected);
+        CHECK(route(f.router, responses[i]).status == BP_INVALID);
+        cJSON_Delete(responses[i]);
+    }
+    CHECK(recv(replacement, &(char){0}, 1, 0) == -1 && errno == EAGAIN);
+    /* Giữ trọn pool chỉ thành công khi mọi response reservation đã được trả. */
+    CHECK(bp_router_grant_events(f.router, 16, POOL_BYTES));
+    CHECK(!bp_router_grant_events(f.router, 1, 0));
+    bp_router_cancel_grant(f.router, 16, POOL_BYTES);
+    teardown(&f);
+    bp_router_free(f.router);
+    puts("PASS: full BP response pool, close/stale target, single release and pool recovery");
+}
+
 /** @brief Khi quota unauth đầy, logout vẫn nhận ACK trước khi đóng socket. */
 static void test_bp_logout_at_unauth_limit(void) {
     Fixture f;
@@ -1100,6 +1193,7 @@ int main(int argc, char **argv) {
         test_bp_route();
         test_bp_binding_and_event();
         test_bp_fifty_auth();
+        test_bp_full_pool_close_and_recover();
         test_bp_logout_at_unauth_limit();
         return 0;
     }
@@ -1118,6 +1212,7 @@ int main(int argc, char **argv) {
     test_terminal_flush();
     test_slow_peer();
     test_tx_timeout_and_frame_cap();
+    test_real_slow_peer_timeout();
     test_auth_deadline_and_open_rejection();
     test_real_clock_and_reset();
     puts("PASS: reactor component suite");

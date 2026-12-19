@@ -237,6 +237,50 @@ test('output bị backpressure vẫn không giữ transaction và shutdown đợ
   assert.deepEqual(f.failures, []);
 });
 
+test('stdout chờ drain không giữ transaction hoặc chặn timer/control của dispatcher', async (t) => {
+  let closedHandled = false;
+  const f = fixture(t, { request(pending, dispatcher) {
+    if (pending.request.request_id === '1'.padStart(32, '0')) {
+      const result = withTransaction(dispatcher.db, (db) => {
+        db.prepare(`INSERT INTO users(username_key,display_name,password_hash,created_at)
+          VALUES('blocked','Thử','fixture',1)`).run();
+        return { ok: true, value: undefined };
+      });
+      assert.equal(result.ok, true);
+      dispatcher.complete(pending, { ok: true, effect: 'APPLIED', replayed: false, body: {}, error: null });
+    } else {
+      dispatcher.complete(pending, requestError('AUTH_REQUIRED'));
+    }
+  }, closed() {
+    closedHandled = true;
+  } }, true);
+  f.accept(opened);
+  f.accept(request(1));
+  await waitFor(() => f.frames.length === 1);
+  assert.equal(f.db.isTransaction, false);
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM users').get().n, 1);
+  assert.equal(f.output.pendingFrames, 1, 'Writable vẫn giữ response đã commit');
+  assert.equal(f.dispatcher.counts.pending, 0, 'vé response bên C có vòng đời riêng');
+
+  let timerRan = false;
+  f.dispatcher.timers.register({ kind: 'ROOM', id: '1' }, 0n, () => {
+    assert.equal(f.db.isTransaction, false);
+    timerRan = true;
+  });
+  f.accept(request(2, 'state.get'));
+  f.accept(closed);
+  await waitFor(() => timerRan && closedHandled);
+  assert.equal(f.output.pendingFrames, 2);
+  assert.equal(f.frames.length, 1, 'response thứ hai còn trong FIFO');
+  assert.equal(f.dispatcher.counts.pending, 0);
+  f.writes[0].callback();
+  await waitFor(() => f.frames.length === 2);
+  assert.equal(f.frames[1].payload.error.code, 'AUTH_REQUIRED');
+  f.writes[1].callback();
+  await waitFor(() => f.output.pendingFrames === 0);
+  assert.deepEqual(f.failures, []);
+});
+
 test('event trừ credit theo byte encoded, không nhầm write callback là grant từ C', async (t) => {
   const sent = [];
   const f = fixture(t, { request(pending, dispatcher) {

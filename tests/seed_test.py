@@ -88,6 +88,19 @@ class SeedTests(unittest.TestCase):
                                           'WHERE q.active=1 AND t.active=1 GROUP BY t.id,q.difficulty').fetchall(),
                              [(40,)] * 9)
 
+    def test_m_has_50_users_and_maximum_text_in_each_difficulty(self):
+        config, db = self.config('maximum')
+        result = self.seed(config, 'M')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with sqlite3.connect(db) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM users WHERE role='USER'").fetchone(), (50,))
+            self.assertEqual(conn.execute('SELECT count(*) FROM questions GROUP BY topic_id,difficulty').fetchall(),
+                             [(100,)] * 9)
+            fields = ('prompt', 'option_a', 'option_b', 'option_c', 'option_d')
+            lengths = ','.join(f'min(length(CAST({field} AS BLOB)))' for field in fields)
+            self.assertEqual(conn.execute(f'SELECT {lengths} FROM questions').fetchone(),
+                             (4096, 1024, 1024, 1024, 1024))
+
     def test_live_server_holds_same_lock_and_node_requires_launcher(self):
         config, db = self.config('live')
         server = subprocess.Popen([BINARY, '--config', str(config)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
