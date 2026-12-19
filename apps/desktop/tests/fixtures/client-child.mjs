@@ -11,6 +11,7 @@ let oldState;
 let oldRoom;
 let oldRoomView;
 let submitted;
+let savedTopic;
 let stateReads = 0;
 const heldSaves = [];
 let connected = false;
@@ -108,6 +109,9 @@ process.stdin.on('data', (chunk) => {
             let nextUser = userA;
             if (mode === 'recovery-logout' && r.body.username === 'student_b') {
               nextUser = userB;
+            }
+            if (mode === 'bank-lost-ack') {
+              nextUser = { ...userA, role: 'ADMIN' };
             }
             reply(r, { user: nextUser }, 'APPLIED');
             changeUser(nextUser);
@@ -236,8 +240,17 @@ process.stdin.on('data', (chunk) => {
           type: r.type, ok: false, effect: 'UNKNOWN', replayed: false, body: null,
           error: { code: 'LOCAL_TIMEOUT', message: 'timeout', details: {}, retry_after_ms: null } });
         break;
+      case 'admin.topic.update':
+        savedTopic = r;
+        send({ v: 1, kind: 'response', request_id: r.request_id, operation_id: r.operation_id, type: r.type,
+          ok: false, effect: 'UNKNOWN', replayed: false, body: null,
+          error: { code: 'LOCAL_CONNECTION_LOST', message: 'ignored', details: {}, retry_after_ms: null } });
+        break;
       case 'operation.get':
-        if (r.body.operation_id === submitted?.operation_id) {
+        if (r.body.operation_id === savedTopic?.operation_id) {
+          reply(r, { found: true, receipt: { type: savedTopic.type,
+            body: { topic_id: savedTopic.body.topic_id, version: savedTopic.body.expected_version + 1 } } });
+        } else if (r.body.operation_id === submitted?.operation_id) {
           reply(r, { found: true, receipt: { type: 'attempt.submit',
             body: { attempt_id: submitted.body.attempt_id, state: 'FINALIZED', finalized_at: 1,
               finalize_reason: 'EARLY_SUBMIT' } } });
