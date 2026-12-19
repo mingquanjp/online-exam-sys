@@ -32,6 +32,7 @@
 typedef struct {
     Client *client;
     uint64_t now;
+    bool ticking;
     int input[2], output[2], listener, peer;
     uint16_t port;
     RxState main_rx, peer_rx;
@@ -41,7 +42,12 @@ typedef struct {
 
 /** @brief Chỉ thay clock, mọi descriptor/framing đều thật. */
 static uint64_t clock_hook(void *context) {
-    return ((Fixture *)context)->now;
+    Fixture *fixture = context;
+    uint64_t now = fixture->now;
+    if (fixture->ticking) {
+        fixture->now++;
+    }
+    return now;
 }
 
 /** @brief Đặt fd fixture nonblocking để ca lỗi không treo vô hạn. */
@@ -1149,6 +1155,31 @@ static void real_reactor(void) {
     cleanup(&f);
 }
 
+/** @brief Reconnect sang mili giây mới không làm queue IPC vừa tạo bị coi là treo. */
+static void reconnect_progress_clock(void) {
+    Fixture f;
+    setup(&f);
+    connected(&f);
+    drop_peer(&f);
+    f.now += 600;
+    f.ticking = true;
+    CHECK(step(&f) == CLIENT_RUNNING);
+    cleanup(&f);
+}
+
+/** @brief NET frame hết hạn có thể phát event IPC sau thời điểm vào hàm timer. */
+static void partial_timeout_progress_clock(void) {
+    Fixture f;
+    setup(&f);
+    connected(&f);
+    CHECK(write(f.peer, "\0\0", 2) == 2);
+    pump(&f);
+    f.now += 10000;
+    f.ticking = true;
+    CHECK(step(&f) == CLIENT_RUNNING);
+    cleanup(&f);
+}
+
 /** @brief Chạy các nhóm test độc lập; assertion luôn bật trong mọi build. */
 int main(void) {
     CHECK(sodium_init() >= 0 && tx_ignore_sigpipe() == 0);
@@ -1172,6 +1203,8 @@ int main(void) {
     reconnect_fences();
     resume_errors();
     real_reactor();
-    puts("client: 20 groups PASS (real pipe/TCP, logical deadlines, production reactor)");
+    reconnect_progress_clock();
+    partial_timeout_progress_clock();
+    puts("client: 22 groups PASS (real pipe/TCP, logical deadlines, production reactor)");
     return 0;
 }

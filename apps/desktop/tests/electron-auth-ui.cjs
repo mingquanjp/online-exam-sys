@@ -258,6 +258,10 @@ async function checkRecovery({ ClientBridge, executable, config }) {
   await waitFor(() => bridge.status.server_instance_id !== null && bridge.status.server_instance_id !== oldInstance);
   await waitFor(() => bridge.status.auth === 'REAUTH_REQUIRED');
   assert.deepEqual(bridge.getPendingOperations().items, []);
+  // Main đã đổi instance; chờ renderer nhận status trước khi thao tác form.
+  await waitFor(() => window.webContents.executeJavaScript(
+    `document.querySelector('form[data-mode="login"] button[type="submit"]')?.disabled === false`
+  ));
   await fill({ username: 'ui_other', password: 'ui-fixture-other' });
   await click('Đăng nhập');
   await waitFor(() => has('Xin chào, Người dùng thứ hai'));

@@ -141,6 +141,60 @@ counter này để chẩn đoán; không ACK giả, không đổi kết quả ng
 Kiểm thử: `npm run check:native` gồm `logging.bounded` và stderr flood trong
 `transport.reactor`. Các test chỉ dùng thư mục tạm, file/pipe và TCP loopback.
 
+## Kiểm lỗi bridge trên Linux — SCRUM-61
+
+Tái sử dụng các suite hiện có; chỉ chạy trên port, process và DB tạm:
+
+```sh
+npm run configure:native
+npm run build:native
+npm run check:native
+npm run test:launcher
+npm run test:business
+node --test apps/business/tests/bp-input.test.mjs apps/business/tests/bp-output.test.mjs apps/business/tests/dispatcher.test.mjs apps/business/tests/auth-service.test.mjs
+npm run test:recovery-ui --workspace @exam/desktop
+```
+
+- `transport.reactor`: cap byte/frame, slow reader, timeout **15 giây thật** và
+  ping của peer khỏe; clock điều khiển vẫn dùng cho kiểm biên chính xác.
+- `transport.bp-routing`: pool 112 response reservation, close không trả vé
+  sớm, response cũ không sang target mới, trả vé một lần, terminal ACK sau revoke.
+- Launcher: pipe đầy vẫn ping được; mở lại đầu đọc bằng SIGUSR1 chỉ trong fixture,
+  giữ correlation; BP malformed/EOF/length vượt cap sau ready dừng cả instance.
+  Client C thật nhận `UNKNOWN` khi request đã gửi nhưng BP hỏng trước phản hồi.
+  Sau đó chấp nhận `DISCONNECTED` hoặc `RECONNECTING`; khi shutdown chỉ cho phép
+  một event `local.connection_changed` với reason `STOPPED` còn lại sau ACK,
+  vẫn kiểm cleanup và kết quả thoát.
+- Lifecycle: parent crash khi child còn DB, launcher thứ hai bị khóa; sau cleanup
+  giữ nguyên inode lockfile. Ca này in PID/PPID/RSS/CPU time của đúng C và Node
+  trước crash. Đây là một snapshot, không phải RSS peak hoặc benchmark CPU.
+  Các ca shutdown/kill kiểm child đã được launcher wait/reap và khóa được thả.
+- Business: BP input/output và dispatcher kiểm control cap, partial/EOF,
+  transaction kết thúc trước drain, timer/control vẫn chạy khi stdout đang chờ.
+  Auth test điều khiển callback hash để kiểm kết quả muộn; auth qua TCP dùng
+  entry Node/scrypt/SQLite thật trong `test:business`.
+
+Phạm vi có thêm một sửa lỗi client C phát hiện khi ghép recovery: đọc lại clock
+trước kiểm tra queue treo, sau các nhánh reconnect/NET timeout có thể cập nhật
+progress. Tránh phép trừ unsigned bị tràn và đóng bridge nhầm; giữ nguyên hạn
+15 giây. Hai regression dùng clock hook hiện có tăng giữa các lần đọc, với
+pipe/TCP thật. Test Electron chờ nút đăng nhập thực sự được bật sau đổi instance,
+thay vì suy trạng thái renderer từ status của main; không tăng timeout hay tự
+thử lại thao tác. Vì vậy SCRUM-61 gồm kiểm lỗi bridge và sửa timer này, không
+còn là thay đổi chỉ có test.
+
+Các response cố định, padding, stream chặn callback và tín hiệu mở cổng đọc là
+fixture kiểm ranh giới; không thay nghiệm thu nghiệp vụ hoặc tải 49/50 người.
+Không hứa timer tiếp tục khi Node chết: instance dừng theo 03 §18.4.
+Đối soát lỗi commit/crash/receipt tổng quát thuộc T34; recovery Electron và
+instance fence được kiểm qua suite recovery cùng T27/T62 đã merge. Các ca này
+không thay kiểm tải/recovery 50 người hoặc nghiệm thu toàn bộ LT-13/LT-14.
+Tự kiểm sau tích hợp trên Node 24.15.0: macOS arm64 và Linux aarch64 (Docker)
+đều đạt native 10/10, launcher 23/23 và business 21/21; bridge/auth trên Linux
+đạt 42/42. Electron recovery đạt 3/3 lượt trên macOS. Chưa chạy Electron trên
+Linux vì image test hiện có không chứa runtime Electron/display; không lấy
+kết quả Docker loopback làm kết quả LAN.
+
 ## Bàn giao routing và credit (SCRUM-40)
 
 - Launcher nhận `ready` trước khi tạo reactor. Sau mỗi `reactor_step`,

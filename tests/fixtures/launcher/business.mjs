@@ -123,11 +123,31 @@ function dispatch(message) {
         process.stdin.pause();
         setTimeout(() => process.stdin.resume(), 500);
       }
+      if (mode === 'gated-reader') {
+        process.stdin.pause();
+        process.once('SIGUSR1', () => process.stdin.resume());
+        mark('paused');
+      }
     }, readyDelay);
     return;
   }
   assert.ok(initialized);
   if (message.kind === 'request') {
+    // Chỉ chèn lỗi sau ready/request để kiểm fail-stop trong lúc đang phục vụ.
+    if (mode === 'runtime-log') {
+      process.stdout.write('not BP\n');
+      return;
+    }
+    if (mode === 'runtime-truncated') {
+      process.stdout.write(Buffer.from([0, 0, 0]), () => closeSync(1));
+      return;
+    }
+    if (mode === 'runtime-overcap') {
+      const header = Buffer.alloc(4);
+      header.writeUInt32BE(69633);
+      process.stdout.write(header);
+      return;
+    }
     const request = message.payload;
     const response = {
       v: 1, kind: 'response', request_id: request.request_id, type: request.type,
@@ -162,6 +182,10 @@ function dispatch(message) {
 
 if (mode === 'ignore-shutdown' || mode === 'stopped-stay' || mode === 'no-read') {
   process.on('SIGTERM', () => {});
+  heartbeat = setInterval(() => {}, 100);
+}
+if (mode === 'gated-reader') {
+  // stdin.pause có thể bỏ handle cuối khỏi event loop; fixture phải sống tới tín hiệu mở cổng đọc.
   heartbeat = setInterval(() => {}, 100);
 }
 process.stdin.on('data', (chunk) => {

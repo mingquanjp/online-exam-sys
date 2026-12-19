@@ -1117,6 +1117,8 @@ static void timers(Client *c) {
         (c->net.used < c->net.length && now - c->net.input_at >= PARTIAL_MS)) {
         disconnect(c, "LOCAL_TIMEOUT", "TIMEOUT");
     }
+    /* Reconnect hoặc NET timeout ở trên có thể vừa cập nhật mốc progress. */
+    now = now_ms(c);
     if ((tx_pending(&c->to_main) && now - c->ipc_progress >= SLOW_MS)) {
         c->failed = true;
     }
