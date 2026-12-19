@@ -19,6 +19,7 @@ export function bindDesktopIpc(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, b
     [CHANNELS.logout]: () => bridge.request('auth.logout', {}),
     [CHANNELS.saveAnswer]: (input) => bridge.request('answer.save', input),
     [CHANNELS.submitAttempt]: (input) => bridge.request('attempt.submit', input),
+    [CHANNELS.retryExam]: (input) => bridge.retryExam(input),
     [CHANNELS.getExamReceipt]: (input) => bridge.request('operation.get', input, 'exam'),
     [CHANNELS.getAttempt]: (input) => bridge.request('attempt.get', input),
     [CHANNELS.listAttemptItems]: (input) => bridge.request('attempt.items', input),
