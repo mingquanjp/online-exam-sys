@@ -8,7 +8,7 @@
 
 /** @brief Chọn version, launcher server hoặc một lệnh offline.
  * @param[in] argc Số đối số của CLI.
- * @param[in] argv Chế độ chạy, bộ seed và đường config do operator chọn.
+ * @param[in] argv Chế độ chạy, tham số offline và đường config do operator chọn.
  * @return EXIT_SUCCESS khi thành công; EXIT_FAILURE khi lỗi.
  */
 int main(int argc, char **argv) {
@@ -27,15 +27,20 @@ int main(int argc, char **argv) {
         return launcher_run(argv[2]);
     }
     if (argc == 4 && strcmp(argv[1], "--create-admin") == 0 && strcmp(argv[2], "--config") == 0) {
-        return launcher_offline(argv[3], NULL);
+        return launcher_offline(argv[3], argv[1], NULL);
     }
     if (argc == 5 && strcmp(argv[1], "--seed") == 0 && strcmp(argv[3], "--config") == 0) {
         if (strcmp(argv[2], "F") == 0 || strcmp(argv[2], "S") == 0 ||
             strcmp(argv[2], "M") == 0 || strcmp(argv[2], "E") == 0) {
-            return launcher_offline(argv[4], argv[2]);
+            return launcher_offline(argv[4], argv[1], argv[2]);
         }
     }
+    if (argc == 5 && (strcmp(argv[1], "--backup") == 0 || strcmp(argv[1], "--restore") == 0) &&
+        strcmp(argv[3], "--config") == 0) {
+        return launcher_offline(argv[4], argv[1], argv[2]);
+    }
     fprintf(stderr, "Usage: exam-server --version | --config <server.json> | "
-                    "--create-admin --config <server.json> | --seed <F|S|M|E> --config <server.json>\n");
+                    "--create-admin --config <server.json> | --seed <F|S|M|E> --config <server.json> | "
+                    "--backup <archive> --config <server.json> | --restore <archive> --config <server.json>\n");
     return EXIT_FAILURE;
 }

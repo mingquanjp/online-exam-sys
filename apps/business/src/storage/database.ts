@@ -208,8 +208,8 @@ function migrateDatabase(db: DatabaseSync, currentVersion: number): void {
   }
 }
 
-/** @brief Kiểm bảng, cột bắt buộc và từ chối khởi động khi còn ca dở theo K07. */
-function checkReadiness(db: DatabaseSync): void {
+/** @brief Kiểm bảng và cột bắt buộc chỉ bằng câu đọc, dùng được trên bản sao. */
+export function checkDatabaseSchema(db: DatabaseSync): void {
   const tables = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()
     .map((row) => row.name));
   for (const [table, columns] of Object.entries(requiredColumns)) {
@@ -219,12 +219,22 @@ function checkReadiness(db: DatabaseSync): void {
     // Cho SQLite kiểm tên cột khi prepare, không đọc các hàng dữ liệu.
     db.prepare(`SELECT ${columns} FROM main.${table} LIMIT 0`);
   }
+}
+
+/** @brief Áp dụng K07 cho startup và điều kiện dataset đã chốt khi sao lưu nguội. */
+export function checkNoOpenAttempts(db: DatabaseSync): void {
   if (db.prepare("SELECT 1 FROM rooms WHERE state = 'RUNNING' LIMIT 1").get()) {
     throw new Error('K07: database still contains a RUNNING room');
   }
   if (db.prepare("SELECT 1 FROM attempts WHERE state = 'OPEN' LIMIT 1").get()) {
     throw new Error('K07: database still contains an OPEN attempt');
   }
+}
+
+/** @brief Kiểm các điều kiện bàn giao kết nối cho runtime. */
+function checkReadiness(db: DatabaseSync): void {
+  checkDatabaseSchema(db);
+  checkNoOpenAttempts(db);
 }
 
 /**

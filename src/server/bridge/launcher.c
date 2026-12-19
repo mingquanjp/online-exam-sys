@@ -210,10 +210,11 @@ static bool file_location(const char *path, char out[CONFIG_PATH_BYTES + 1]) {
 
 /** @brief Canonical dataset làm tên khóa chung; không dựa vào file .lock có tồn tại.
  * @param[in] database Đường DB đã resolve từ config. Parent directory phải tồn tại.
- * @return Descriptor khóa CLOEXEC >=4; child nhận bản dup ở fd3, caller chỉ close, không LOCK_UN.
+ * @param[in] minimum_fd Mốc dưới để descriptor chưa đụng fd đích của child.
+ * @return Descriptor khóa CLOEXEC; caller chỉ close, không LOCK_UN.
  * @note Không nhận hardlink DB vì SQLite/WAL qua tên khác không phải hai dataset độc lập.
  */
-static int lock_database(const char *database) {
+static int lock_database(const char *database, int minimum_fd) {
     char canonical[CONFIG_PATH_BYTES + 1], lock_path[CONFIG_PATH_BYTES + 6];
     struct stat info;
     if (stat(database, &info) == 0) {
@@ -237,8 +238,7 @@ static int lock_database(const char *database) {
     if (opened < 0) {
         return -1;
     }
-    /* Chuyển khỏi fd3 trước khi dựng file actions của posix_spawn. */
-    int fd = fcntl(opened, F_DUPFD_CLOEXEC, 4);
+    int fd = fcntl(opened, F_DUPFD_CLOEXEC, minimum_fd);
     close(opened);
     if (fd >= 0 && (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_nlink != 1 ||
                     flock(fd, LOCK_EX | LOCK_NB) != 0)) {
@@ -250,11 +250,12 @@ static int lock_database(const char *database) {
 
 /** @brief Chạy lệnh Node offline bằng cùng config và khóa dữ liệu như server.
  * @param[in] config_path File config do operator chọn.
- * @param[in] seed_profile Bộ F/S/M/E khi seed, NULL khi tạo admin.
+ * @param[in] command Lệnh offline đã kiểm trong main.
+ * @param[in] operand Bộ seed hoặc đường archive, NULL khi tạo admin.
  * @return EXIT_FAILURE khi không lấy được khóa hoặc không exec được Node.
- * @note Khi exec thành công, Node sở hữu fd 3 cho đến sau khi đóng DB.
+ * @note Node giữ fd3 cho dataset config và fd4 cho archive đến sau khi hoàn tất.
  */
-int launcher_offline(const char *config_path, char *seed_profile) {
+int launcher_offline(const char *config_path, char *command, char *operand) {
     ServerConfig config;
     char absolute[CONFIG_PATH_BYTES + 1];
     ConfigError error = {0};
@@ -262,7 +263,7 @@ int launcher_offline(const char *config_path, char *seed_profile) {
         fprintf(stderr, "Offline error: server config\n");
         return EXIT_FAILURE;
     }
-    int fd = lock_database(config.database_path);
+    int fd = lock_database(config.database_path, 4);
     if (fd < 0) {
         fprintf(stderr, "Offline error: database lock\n");
         return EXIT_FAILURE;
@@ -273,16 +274,31 @@ int launcher_offline(const char *config_path, char *seed_profile) {
         return EXIT_FAILURE;
     }
     close(fd);
+    bool archive = strcmp(command, "--backup") == 0 || strcmp(command, "--restore") == 0;
+    if (archive) {
+        int archive_fd = lock_database(operand, 5);
+        if (archive_fd < 0 || dup2(archive_fd, 4) < 0) {
+            if (archive_fd >= 0) {
+                close(archive_fd);
+            }
+            close(3);
+            fprintf(stderr, "Offline error: archive lock\n");
+            return EXIT_FAILURE;
+        }
+        close(archive_fd);
+    }
     char *argv[] = {config.node_executable, config.business_entry_path,
-                    "--create-admin", "--config", absolute, NULL, NULL};
-    if (seed_profile != NULL) {
-        argv[2] = "--seed";
-        argv[3] = seed_profile;
+                    command, "--config", absolute, NULL, NULL};
+    if (operand != NULL) {
+        argv[3] = operand;
         argv[4] = "--config";
         argv[5] = absolute;
     }
     execvp(argv[0], argv);
     close(3);
+    if (archive) {
+        close(4);
+    }
     fprintf(stderr, "Offline error: business entry\n");
     return EXIT_FAILURE;
 }
@@ -794,7 +810,7 @@ int launcher_run(const char *config_path) {
         fprintf(stderr, "Startup error: init or business entry\n");
         return EXIT_FAILURE;
     }
-    l.lock_fd = lock_database(l.config.database_path);
+    l.lock_fd = lock_database(l.config.database_path, 4);
     if (l.lock_fd < 0) {
         tx_frame_free(&init_frame);
         fprintf(stderr, "Startup error: database lock\n");

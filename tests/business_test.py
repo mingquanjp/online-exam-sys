@@ -3,6 +3,7 @@
 import argparse
 from contextlib import closing
 import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -1566,6 +1567,169 @@ class BusinessTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM operations WHERE operation_id IN (?, ?)',
                                         (save_id, submit_id)).fetchone(), (2,))
         stop(child)
+
+
+    def cold_backup_seed(self):
+        """Seed DB tạm qua launcher; dùng timeout sản phẩm cho Node trên /mnt."""
+        self.config.pop('business_startup_timeout_ms')
+        self.config.pop('business_shutdown_timeout_ms')
+        self.write_config()
+        password = secrets.token_urlsafe(18)
+        seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
+                                input=f'{secrets.token_urlsafe(18)}\n{password}\n',
+                                capture_output=True, text=True, timeout=25)
+        self.assertEqual(seeded.returncode, 0, 'temporary seed F failed')
+        return password
+
+    def cold_backup_command(self, mode, archive, config=None):
+        """Gọi cùng binary và lock path như chế độ server."""
+        return subprocess.run([BINARY, mode, str(archive), '--config', str(config or self.path)],
+                              capture_output=True, text=True, timeout=20)
+
+    def test_cold_backup_restores_committed_score_and_receipt(self):
+        """Dừng C/Node sạch rồi backup/restore; đọc lại kết quả và receipt qua TCP."""
+        password = self.cold_backup_seed()
+        archive = self.directory / 'cold copy.sqlite3'
+        restore_path = self.directory / 'restored exam.sqlite3'
+        restore_config = self.directory / 'restore.json'
+        restore_config.write_text(json.dumps(dict(self.config, database_path=str(restore_path))))
+        index = 0
+
+        def call(sock, kind, body, operation_id=None):
+            nonlocal index
+            index += 1
+            request_id = f'{index:032x}'
+            sock.sendall(frame(dict(v=1, kind='request', type=kind, request_id=request_id,
+                                    operation_id=operation_id, body=body)))
+            while True:
+                reply = receive(sock)
+                if reply['kind'] == 'event':
+                    continue
+                self.assertEqual(reply['request_id'], request_id)
+                self.assertTrue(reply['ok'], reply['error'])
+                return reply['body']
+
+        def login(config):
+            child = subprocess.Popen([BINARY, '--config', str(config)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.children.append(child)
+
+            def connect():
+                try:
+                    return socket.create_connection(('127.0.0.1', self.port), timeout=0.25)
+                except OSError:
+                    return None
+
+            sock = wait_for(connect, timeout=10)
+            self.sockets.append(sock)
+            sock.settimeout(5)
+            call(sock, 'sys.hello', {'client_name': 'backup-test', 'client_version': '1'})
+            call(sock, 'auth.login', {'username': 'seed_user_01', 'password': password})
+            return child, sock
+
+        server, sock = login(self.path)
+        locked = self.cold_backup_command('--backup', archive)
+        self.assertNotEqual(locked.returncode, 0)
+        self.assertIn('database lock', locked.stderr)
+        self.assertFalse(archive.exists())
+
+        config = dict(topic_id=None, easy_count=1, medium_count=0, hard_count=0, duration_seconds=60)
+        room = call(sock, 'room.create', {'name': 'Backup fixture', 'config': config}, secrets.token_hex(16))
+        room_ref = {'room_id': room['room_id']}
+        started = call(sock, 'room.start', dict(room_ref, expected_config_version=1), secrets.token_hex(16))
+        attempt = {'attempt_id': started['my_attempt_id']}
+        answer = dict(attempt, position=1, selected_option='A', expected_revision=0)
+        call(sock, 'answer.save', answer, secrets.token_hex(16))
+        submit_id = secrets.token_hex(16)
+        call(sock, 'attempt.submit', attempt, submit_id)
+        call(sock, 'room.end', room_ref, secrets.token_hex(16))
+        score = call(sock, 'result.get', attempt)
+        receipt = call(sock, 'operation.get', {'operation_id': submit_id})
+        server.send_signal(signal.SIGTERM)
+        self.assert_exit(server, 0)
+
+        backed_up = self.cold_backup_command('--backup', archive)
+        self.assertEqual(backed_up.returncode, 0, backed_up.stderr)
+        expected_sha = sha256(archive.read_bytes()).hexdigest()
+        self.assertEqual(backed_up.stdout.strip(), 'SHA-256: ' + expected_sha)
+        self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
+
+        # Cùng chuẩn flock cho phía archive; lỗi không tạo DB đích.
+        with open(str(archive) + '.lock', 'r+b') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            busy_archive = self.cold_backup_command('--restore', archive, restore_config)
+            self.assertNotEqual(busy_archive.returncode, 0)
+            self.assertIn('archive lock', busy_archive.stderr)
+        self.assertFalse(restore_path.exists())
+
+        restored = self.cold_backup_command('--restore', archive, restore_config)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertEqual(restored.stdout, backed_up.stdout)
+        self.assertEqual(sha256(restore_path.read_bytes()).hexdigest(), expected_sha)
+        self.assertNotEqual(self.cold_backup_command('--restore', archive, restore_config).returncode, 0)
+        self.assertEqual(sha256(restore_path.read_bytes()).hexdigest(), expected_sha)
+        with closing(sqlite3.connect(f'{restore_path.as_uri()}?mode=ro', uri=True)) as db:
+            self.assertEqual(db.execute('PRAGMA integrity_check').fetchall(), [('ok',)])
+            self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+            self.assertEqual(db.execute('SELECT revision FROM answers').fetchall(), [(1,)])
+        restored_server, restored_sock = login(restore_config)
+        self.assertEqual(call(restored_sock, 'result.get', attempt), score)
+        self.assertEqual(call(restored_sock, 'operation.get', {'operation_id': submit_id}), receipt)
+        restored_server.send_signal(signal.SIGTERM)
+        self.assert_exit(restored_server, 0)
+
+    def test_cold_backup_rejects_wal_and_open_attempt_k07_still_blocks_restore_startup(self):
+        """Từ chối DB còn WAL/ca mở và giữ ràng buộc K07 sau restore bản OPEN."""
+        self.cold_backup_seed()
+        archive = self.directory / 'open crash fixture.sqlite3'
+        with closing(sqlite3.connect(self.db)) as db:
+            with db:
+                db.execute('''INSERT INTO attempts
+                    (user_id, kind, easy_count, medium_count, hard_count, duration_seconds, total_count, started_at, deadline_at)
+                    VALUES (2, 'PRACTICE', 1, 0, 0, 60, 1, 1, 60001)''')
+            self.assertTrue(Path(str(self.db) + '-wal').is_file())
+            refused = self.cold_backup_command('--backup', archive)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn('sidecar', refused.stderr)
+            self.assertTrue(Path(str(self.db) + '-wal').is_file())
+
+        refused = self.cold_backup_command('--backup', archive)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn('K07', refused.stderr)
+        self.assertFalse(archive.exists())
+
+        # Dựng snapshot thử nghiệm chứa OPEN bằng API SQLite, độc lập với lệnh cold backup.
+        with closing(sqlite3.connect(self.db)) as src, closing(sqlite3.connect(archive)) as dst:
+            src.backup(dst)
+        restore_path = self.directory / 'restored open.sqlite3'
+        restore_config = self.directory / 'open.json'
+        restore_config.write_text(json.dumps(dict(self.config, database_path=str(restore_path))))
+
+        broken = self.directory / 'invalid.sqlite3'
+        broken.write_bytes(b'not an SQLite database')
+        refused = self.cold_backup_command('--restore', broken, restore_config)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertFalse(restore_path.exists())
+
+        orphaned = self.directory / 'foreign key violation.sqlite3'
+        shutil.copyfile(archive, orphaned)
+        with closing(sqlite3.connect(orphaned)) as db:
+            with db:
+                db.execute('PRAGMA foreign_keys = OFF')
+                db.execute('UPDATE attempts SET user_id = 999')
+            self.assertEqual(db.execute('PRAGMA integrity_check').fetchall(), [('ok',)])
+        refused = self.cold_backup_command('--restore', orphaned, restore_config)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn('foreign_key_check', refused.stderr)
+        self.assertFalse(restore_path.exists())
+
+        restored = self.cold_backup_command('--restore', archive, restore_config)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        with closing(sqlite3.connect(restore_path)) as db:
+            self.assertEqual(db.execute('SELECT state FROM attempts').fetchall(), [('OPEN',)])
+        startup = subprocess.run([BINARY, '--config', str(restore_config)], capture_output=True, timeout=15)
+        self.assertNotEqual(startup.returncode, 0)
+        with closing(sqlite3.connect(restore_path)) as db:
+            self.assertEqual(db.execute('SELECT state FROM attempts').fetchall(), [('OPEN',)])
 
 
 if __name__ == '__main__':

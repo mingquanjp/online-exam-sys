@@ -9,7 +9,7 @@
  */
 int launcher_run(const char *config_path);
 
-/* Nhường tiến trình cho Node offline. seed_profile NULL để tạo admin. */
-int launcher_offline(const char *config_path, char *seed_profile);
+/* Nhường tiến trình cho Node offline; archive cách ly lấy thêm khóa ở fd4. */
+int launcher_offline(const char *config_path, char *command, char *operand);
 
 #endif
