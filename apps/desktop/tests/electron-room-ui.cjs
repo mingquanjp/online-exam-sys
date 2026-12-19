@@ -14,6 +14,9 @@ const root = resolve(__dirname, '../../..');
 const node = process.argv[2];
 const clients = [];
 let server;
+let relay;
+let hostRelay;
+const deadlineCase = process.env.EXAM_RECOVERY_DEADLINE === '1';
 let removeIpc;
 let step = 'startup';
 let failed = true;
@@ -114,8 +117,22 @@ app.whenReady().then(async () => {
   const html = resolve(__dirname, '../out/renderer/index.html');
   const url = pathToFileURL(html).href;
   const requests = [];
+  const submissionsOnWire = [];
+  const savesOnWire = [];
+  const { createTcpRelay } = await import('./fixtures/tcp-relay.mjs');
+  relay = await createTcpRelay(port, (row) => {
+    if (row.kind === 'request' && row.type === 'attempt.submit') {
+      submissionsOnWire.push(row);
+    }
+  });
+  // Chia các lần reconnect giữa hai phiên để tuân theo quota auth 5 lần/phút theo username.
+  hostRelay = await createTcpRelay(port, (row) => {
+    if (row.kind === 'request' && row.type === 'answer.save') {
+      savesOnWire.push(row);
+    }
+  });
   for (let index = 0; index < 2; index++) {
-    const config = { server_host: '127.0.0.1', server_port: port, connect_timeout_ms: 5000,
+    const config = { server_host: '127.0.0.1', server_port: index === 0 ? hostRelay.port : relay.port, connect_timeout_ms: 5000,
       request_timeout_ms: 5000, max_payload_bytes: 65536, ipc_tx_max_bytes: 262144 };
     const configPath = resolve(directory, `client-${index}.json`);
     writeFileSync(configPath, JSON.stringify(config));
@@ -328,6 +345,23 @@ app.whenReady().then(async () => {
   host.releaseSave();
   host.holdSave = false;
   await checkpoint(host, 'Đã lưu · A');
+  step = 'SCRUM-54 reload lấy snapshot mới, callback cũ không làm lùi lựa chọn';
+  host.releaseSave = null;
+  host.holdSave = true;
+  await host.window.webContents.executeJavaScript('document.querySelector("input[name=exam-choice][value=B]").click(); true');
+  await waitFor(() => host.releaseSave !== null);
+  const oldAck = host.releaseSave;
+  host.holdSave = false;
+  const hostReloaded = new Promise((done) => host.window.webContents.once('did-finish-load', done));
+  host.window.webContents.reload();
+  await hostReloaded;
+  await checkpoint(host, 'Đã lưu · B');
+  await host.window.webContents.executeJavaScript('document.querySelector("input[name=exam-choice][value=C]").click(); true');
+  await checkpoint(host, 'Đã lưu · C');
+  oldAck();
+  const latest = await host.bridge.request('attempt.get', { attempt_id: a.body.my_attempt_id });
+  assert.equal(latest.body.answers[0].revision, 3);
+  assert.equal(await host.window.webContents.executeJavaScript('document.querySelector("input[name=exam-choice]:checked").value'), 'C');
   await host.window.webContents.executeJavaScript(`window.__examMarker = document.querySelector('.exam-page'); true`);
   await new Promise((done) => setTimeout(done, 6300));
   assert.equal(await host.window.webContents.executeJavaScript(`window.__examMarker === document.querySelector('.exam-page')`), true);
@@ -348,6 +382,38 @@ app.whenReady().then(async () => {
   assert.equal(requests.filter((request) => request.index === 1 && request.type === 'operation.get').length, receiptReads,
     'room operation with colliding resource ID must not enter exam receipt lookup');
   member.pendingFixture = null;
+  step = 'SCRUM-54 mất ACK sau commit, nối lại và thấy revision đã lưu';
+  const savesBeforeFault = savesOnWire.length;
+  hostRelay.hold('answer.save');
+  await host.window.webContents.executeJavaScript('document.querySelector("input[name=exam-choice][value=A]").click(); true');
+  await waitFor(() => hostRelay.hasHeldReply);
+  hostRelay.disconnect();
+  await checkpoint(host, 'Đã lưu · A');
+  const restored = await host.bridge.request('attempt.get', { attempt_id: a.body.my_attempt_id });
+  assert.equal(restored.body.attempt.writable, true);
+  assert.ok(restored.body.attempt.remaining_ms > 0);
+  assert.deepEqual(restored.body.answers.map(({ position, selected_option, revision }) => [position, selected_option, revision]),
+    [[1, 'A', 4]]);
+  assert.equal(savesOnWire.length, savesBeforeFault + 1, 'receipt recovery must not send another save');
+
+  step = 'SCRUM-54 rớt request, hiển thị lựa chọn server và xác nhận gửi cùng op/body';
+  hostRelay.dropRequest('answer.save');
+  await host.window.webContents.executeJavaScript('document.querySelector("input[name=exam-choice][value=B]").click(); true');
+  await checkpoint(host, 'Xác nhận lưu lại câu 1 · B');
+  assert.equal(await host.window.webContents.executeJavaScript('document.querySelector("input[name=exam-choice]:checked").value'), 'A');
+  const dropped = savesOnWire.at(-1);
+  assert.equal(dropped.body.expected_revision, 4);
+  const beforeRetry = savesOnWire.length;
+  await click(host, 'Xác nhận lưu lại câu 1 · B');
+  await checkpoint(host, 'Đã lưu · B');
+  const retried = savesOnWire.at(-1);
+  assert.equal(savesOnWire.length, beforeRetry + 1);
+  assert.equal(retried.operation_id, dropped.operation_id);
+  assert.notEqual(retried.request_id, dropped.request_id);
+  assert.deepEqual(retried.body, dropped.body);
+  const afterRetry = await host.bridge.request('attempt.get', { attempt_id: a.body.my_attempt_id });
+  assert.equal(afterRetry.body.answers[0].revision, 5);
+
   step = 'merged submit UI: cancel confirmation, then submit only member attempt';
   const submissions = () => requests.filter((request) => request.index === 1 && request.type === 'attempt.submit').length;
   await click(member, 'Nộp bài của tôi');
@@ -355,10 +421,33 @@ app.whenReady().then(async () => {
   await click(member, 'Làm tiếp', 'dialog');
   assert.equal(submissions(), 0, 'closing submit dialog must not submit');
   await click(member, 'Nộp bài của tôi');
+  step = 'SCRUM-54 rớt request nộp và kiểm nút xác nhận gửi lại';
+  relay.dropRequest('attempt.submit');
   await click(member, 'Xác nhận nộp bài của tôi', 'dialog');
+  await waitFor(() => submissionsOnWire.length > 0);
+  step = 'SCRUM-54 hiện nút gửi lại sau khi mất request nộp';
+  await checkpoint(member, 'Xác nhận gửi lại lệnh nộp');
+  const firstSubmit = submissionsOnWire.at(-1);
+  step = 'SCRUM-54 gửi lại submit cùng op, đợi ACK từ server';
+  relay.hold('attempt.submit');
+  await click(member, 'Xác nhận gửi lại lệnh nộp');
+  await waitFor(() => relay.hasHeldReply);
+  const secondSubmit = submissionsOnWire.at(-1);
+  assert.equal(secondSubmit.operation_id, firstSubmit.operation_id);
+  assert.deepEqual(secondSubmit.body, firstSubmit.body);
+  assert.notEqual(secondSubmit.request_id, firstSubmit.request_id);
+  step = 'SCRUM-54 mất ACK nộp và hiển thị kết quả đã chốt';
+  // FINALIZED có thể cập nhật DOM trước khi ACK bị mất. Đợi màn offline trước khi cho nối lại.
+  relay.disconnect(true);
+  await waitFor(() => member.bridge.status.transport !== 'CONNECTED');
+  await checkpoint(member, 'Đang kết nối máy chủ…');
+  relay.resume();
+  await waitFor(() => member.bridge.status.transport === 'CONNECTED' && member.bridge.status.auth === 'AUTHENTICATED');
   await checkpoint(member, 'Đã nộp bài.');
+  assert.equal(submissionsOnWire.length, 2);
   assert.equal(submissions(), 1);
   const submitted = await member.bridge.request('attempt.get', { attempt_id: b.body.my_attempt_id });
+  assert.equal(submitted.ok, true, submitted.error?.code);
   assert.equal(submitted.body.attempt.state, 'FINALIZED');
   assert.equal(submitted.body.attempt.finalize_reason, 'EARLY_SUBMIT');
   assert.equal(submitted.body.attempt.result_available, false, 'early submission must not reveal results');
@@ -371,6 +460,34 @@ app.whenReady().then(async () => {
   await checkpoint(member, 'Thời gian thi còn');
   await click(member, 'Mở bài làm');
   await checkpoint(member, 'Đã nộp bài.');
+  if (deadlineCase) {
+    step = 'SCRUM-54 máy chủ chốt đủ 60 giây khi host offline';
+    hostRelay.hold('answer.save');
+    await host.window.webContents.executeJavaScript('document.querySelector("input[name=exam-choice][value=A]").click(); true');
+    await waitFor(() => hostRelay.hasHeldReply);
+    hostRelay.disconnect(true);
+    await waitFor(() => host.bridge.status.transport !== 'CONNECTED');
+    await waitFor(async () => (await member.bridge.request('room.get', { room_id: roomId })).body?.room.state === 'ENDED', 70000);
+
+    step = 'SCRUM-54 host reconnect sau hạn với bài đã chốt';
+    hostRelay.resume();
+    await waitFor(() => host.bridge.status.transport === 'CONNECTED' && host.bridge.status.auth === 'AUTHENTICATED');
+    const expired = await host.bridge.request('attempt.get', { attempt_id: a.body.my_attempt_id });
+    assert.equal(expired.body.attempt.writable, false);
+    assert.equal(expired.body.attempt.remaining_ms, 0);
+    assert.equal(expired.body.attempt.finalize_reason, 'TIME_EXPIRED');
+    assert.deepEqual(expired.body.answers.map(({ position, selected_option, revision }) => [position, selected_option, revision]),
+      [[1, 'A', 6]]);
+    await waitFor(() => host.window.webContents.executeJavaScript(
+      'document.querySelector(".account-page, .results-page") !== null && ' +
+      'document.querySelector(".exam-page fieldset:not([disabled])") === null && ' +
+      '!document.body.textContent.includes("Xác nhận lưu lại")'));
+    const result = await host.bridge.request('result.get', { attempt_id: a.body.my_attempt_id });
+    assert.equal(result.body.result.finalize_reason, 'TIME_EXPIRED');
+    console.log('PASS SCRUM-54 deadline: server finalized while Electron/C was offline, reconnect restored the final answer and did not reopen editing.');
+    failed = false;
+    return;
+  }
   step = 'host end confirmation and publication state';
   // Bỏ event trên máy thành viên để kiểm polling dự phòng. Lượt đọc điểm đầu giả lập lỗi chốt.
   member.dropDomain = true;
@@ -460,12 +577,21 @@ app.whenReady().then(async () => {
     assert.equal(await client.window.webContents.executeJavaScript(`document.documentElement.scrollWidth <= innerWidth`), true);
   }
   console.log(`PASS room UI: ${assertions} checkpoints, two hidden Electron clients with real C/TCP/BP/SQLite on loopback.`);
+  console.log('PASS SCRUM-54: TCP ACK loss after save/submit commit, retry with original operation ID/body and reload with late save callback.');
   console.log('PASS UI fixtures: bank failure, event storm, expired waiting snapshot, activity read failure after ACK and lost create ACK/reload; these do not replace server fault/LAN/load/30-min timer tests.');
   failed = false;
 }).catch(async (error) => {
   console.error(`FAIL room UI at ${step}: ${error.name}: ${error.message}`);
   for (const [index, client] of clients.entries()) {
     if (!client.window.isDestroyed()) {
+      const { auth, transport } = client.bridge.status;
+      const pending = client.bridge.getPendingOperations().items.map(({ type, status }) => ({ type, status }));
+      const ui = await client.window.webContents.executeJavaScript(`({
+        exam: !!document.querySelector('.exam-page'),
+        submitNotice: document.querySelector('.exam-page .notice')?.textContent ?? '',
+        buttons: Array.from(document.querySelectorAll('.exam-page button')).map(x=>[x.textContent.trim(),x.disabled])
+      })`);
+      console.error(JSON.stringify({ index, auth, transport, pending, ui }));
       writeFileSync(resolve(tmpdir(), `exam-scrum43-failure-${index}.png`), (await client.window.webContents.capturePage()).toPNG());
     }
   }
@@ -475,8 +601,10 @@ app.whenReady().then(async () => {
     await client.bridge.shutdown();
   }
   removeIpc?.();
+  await relay?.close();
+  await hostRelay?.close();
   await stop(server);
   rmSync(directory, { recursive: true, force: true });
   app.exit(Number(failed));
 });
-setTimeout(() => app.exit(1), 100000).unref();
+setTimeout(() => app.exit(1), deadlineCase ? 145000 : 100000).unref();

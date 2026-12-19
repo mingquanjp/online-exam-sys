@@ -78,7 +78,7 @@ test('main giữ tối đa 32 pending/UNKNOWN; request vượt cap trả NONE, k
   const bridge = fixture(t, 'unknown');
   await login(bridge);
   for (let i = 0; i < 32; i++) {
-    const result = await bridge.request('answer.save', answer);
+    const result = await bridge.request('answer.save', { ...answer, position: i + 1 });
     assert.equal(result.effect, 'UNKNOWN');
     assert.doesNotMatch(JSON.stringify(result), /raw-secret/);
   }
@@ -179,7 +179,7 @@ test('status/LOGIN đã xếp hàng trước logout không mở lại quyền l�
 test('logout khi main đầy vẫn khóa thao tác mới và dừng phiên local', async (t) => {
   const bridge = fixture(t, 'hold');
   await login(bridge);
-  const saves = Array.from({ length: 32 }, () => bridge.request('answer.save', answer));
+  const saves = Array.from({ length: 32 }, (_, index) => bridge.request('answer.save', { ...answer, position: index + 1 }));
   const logout = await bridge.request('auth.logout', {});
   assert.equal(logout.ok, false);
   assert.equal(logout.effect, 'NONE');
@@ -215,7 +215,7 @@ test('shutdown vẫn đọc ACK cuối khi child đóng stdin trước stdout', 
 test('shutdown drain đủ burst vượt budget 16 frame trước EOF', async (t) => {
   const bridge = fixture(t, 'shutdown-burst');
   await login(bridge);
-  const saves = Array.from({ length: 17 }, () => bridge.request('answer.save', answer));
+  const saves = Array.from({ length: 17 }, (_, index) => bridge.request('answer.save', { ...answer, position: index + 1 }));
   const closing = bridge.shutdown();
   const results = await Promise.all(saves);
   assert.equal(results.filter((reply) => reply.effect === 'APPLIED').length, 17);
@@ -348,8 +348,25 @@ test('chưa tìm thấy receipt của save không mở khóa submit', async (t) 
   const lookup = await bridge.request('operation.get', { operation_id: saved.operation_id });
   assert.deepEqual(lookup.body, { found: false, receipt: null });
   assert.equal(bridge.getPendingOperations().items[0].operation_id, saved.operation_id);
+  assert.equal((await bridge.request('answer.save', { ...answer, selected_option: 'C' })).error.code, 'LOCAL_OPERATION_PENDING');
   const submit = await bridge.request('attempt.submit', { attempt_id: answer.attempt_id });
   assert.equal(submit.error.code, 'LOCAL_OPERATION_PENDING');
+});
+
+test('retry bị từ chối trước khi xét receipt vẫn giữ UNKNOWN và body cũ', async (t) => {
+  const bridge = fixture(t, 'retry-auth-required');
+  await login(bridge);
+  const first = await bridge.request('answer.save', answer);
+  const lookup = { operation_id: first.operation_id };
+  const denied = await bridge.retryExam(lookup);
+  assert.equal(denied.error.code, 'AUTH_REQUIRED');
+  assert.equal(bridge.getPendingOperations().items[0].operation_id, first.operation_id);
+  assert.equal(bridge.getPendingOperations().items[0].status, 'UNKNOWN');
+  const saved = await bridge.retryExam(lookup);
+  assert.equal(saved.ok, true);
+  assert.equal(saved.operation_id, first.operation_id);
+  assert.notEqual(saved.request_id, first.request_id);
+  assert.deepEqual(bridge.getPendingOperations().items, []);
 });
 
 test('client C mất TCP sau submit, nối lại cùng user để đối soát đúng operation', async (t) => {

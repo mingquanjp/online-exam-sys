@@ -21,6 +21,7 @@ const desktopAPI: DesktopAPI = Object.freeze({
   logout: () => ipcRenderer.invoke(CHANNELS.logout),
   saveAnswer: (input: Parameters<DesktopAPI['saveAnswer']>[0]) => ipcRenderer.invoke(CHANNELS.saveAnswer, input),
   submitAttempt: (input: Parameters<DesktopAPI['submitAttempt']>[0]) => ipcRenderer.invoke(CHANNELS.submitAttempt, input),
+  retryExam: (input: Parameters<DesktopAPI['retryExam']>[0]) => ipcRenderer.invoke(CHANNELS.retryExam, input),
   getExamReceipt: (input: Parameters<DesktopAPI['getExamReceipt']>[0]) => ipcRenderer.invoke(CHANNELS.getExamReceipt, input),
   getAttempt: (input: Parameters<DesktopAPI['getAttempt']>[0]) => ipcRenderer.invoke(CHANNELS.getAttempt, input),
   listAttemptItems: (input: Parameters<DesktopAPI['listAttemptItems']>[0]) => ipcRenderer.invoke(CHANNELS.listAttemptItems, input),

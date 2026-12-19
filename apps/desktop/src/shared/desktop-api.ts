@@ -29,6 +29,7 @@ export interface PendingOperation {
   server_instance_id: string | null;
   resource_id: string | null;
   position: number | null;
+  base_revision?: number;
   selected_option: string | null;
   status: 'PENDING' | 'UNKNOWN';
 }
@@ -188,6 +189,7 @@ export interface DesktopAPI {
   startRoom(input: { room_id: string; expected_config_version: number }): Promise<Reply>;
   endRoom(input: { room_id: string }): Promise<Reply>;
   submitAttempt(input: { attempt_id: string }): Promise<Omit<Reply, 'body'> & { body: SubmittedAttempt | null }>;
+  retryExam(input: { operation_id: string }): Promise<Reply>;
   getExamReceipt(input: { operation_id: string }): Promise<Omit<Reply, 'body'> & { body: { found: boolean; receipt: ExamReceipt | null } | null }>;
   getPendingOperations(): Promise<{ items: PendingOperation[] }>;
   onPendingChanged(callback: () => void): () => void;
@@ -200,7 +202,7 @@ export const CHANNELS = {
   connect: 'exam:connect', status: 'exam:status', currentState: 'exam:current-state', register: 'exam:register', login: 'exam:login',
   logout: 'exam:logout', saveAnswer: 'exam:save-answer', pending: 'exam:pending',
   getAttempt: 'exam:attempt', listAttemptItems: 'exam:attempt-items',
-  submitAttempt: 'exam:submit-attempt', getExamReceipt: 'exam:operation-get',
+  retryExam: 'exam:retry-exam', submitAttempt: 'exam:submit-attempt', getExamReceipt: 'exam:operation-get',
   pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
   domainChanged: 'exam:domain-changed',
   listCatalog: 'exam:catalog', listRooms: 'exam:rooms', getRoom: 'exam:room',
