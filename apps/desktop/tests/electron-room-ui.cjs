@@ -16,6 +16,7 @@ const clients = [];
 let server;
 let relay;
 let hostRelay;
+const practiceCase = process.env.EXAM_PRACTICE_UI === '1';
 const deadlineCase = process.env.EXAM_RECOVERY_DEADLINE === '1';
 let removeIpc;
 let step = 'startup';
@@ -118,11 +119,14 @@ app.whenReady().then(async () => {
   const url = pathToFileURL(html).href;
   const requests = [];
   const submissionsOnWire = [];
+  const practiceStarts = [];
   const savesOnWire = [];
   const { createTcpRelay } = await import('./fixtures/tcp-relay.mjs');
   relay = await createTcpRelay(port, (row) => {
     if (row.kind === 'request' && row.type === 'attempt.submit') {
       submissionsOnWire.push(row);
+    } else if (row.kind === 'request' && row.type === 'practice.start') {
+      practiceStarts.push(row);
     }
   });
   // Chia các lần reconnect giữa hai phiên để tuân theo quota auth 5 lần/phút theo username.
@@ -248,6 +252,76 @@ app.whenReady().then(async () => {
     await fill(client, { password: 'fixture-room-pass' });
     await click(client, 'Đăng nhập');
     await checkpoint(client, 'Chưa có phòng phù hợp.');
+  }
+  if (practiceCase) {
+    step = 'SCRUM-56 mất ACK start và lấy lại bài luyện qua reconnect';
+    const config = { topic_id: null, easy_count: 1, medium_count: 0, hard_count: 0, duration_seconds: 60 };
+    const room = await host.bridge.request('room.create', { name: 'Phòng kiểm activity', config });
+    assert.equal(room.ok, true);
+    const blocked = await host.bridge.request('practice.start', { config });
+    assert.equal(blocked.error.code, 'ACTIVE_ACTIVITY');
+
+    await click(member, 'Luyện tập cá nhân');
+    await checkpoint(member, 'Cấu hình luyện tập');
+    await fill(member, { count_0: 1, duration_seconds: 60 });
+    relay.dropRequest('practice.start');
+    await click(member, 'Bắt đầu luyện tập');
+    await checkpoint(member, 'Xác nhận gửi lại lượt luyện tập');
+    const dropped = practiceStarts.at(-1);
+    relay.hold('practice.start');
+    await click(member, 'Xác nhận gửi lại lượt luyện tập');
+    await waitFor(() => relay.hasHeldReply);
+    const retried = practiceStarts.at(-1);
+    assert.equal(practiceStarts.length, 2);
+    assert.equal(retried.operation_id, dropped.operation_id);
+    assert.notEqual(retried.request_id, dropped.request_id);
+    assert.deepEqual(retried.body, dropped.body);
+    relay.disconnect();
+    await checkpoint(member, 'Bạn đang có lượt luyện tập');
+    const current = await member.bridge.request('state.get', {});
+    const id = current.body.activity.attempt_id;
+    assert.equal(current.body.activity.room_id, null);
+    assert.equal((await member.bridge.request('room.join', { room_id: room.body.room_id })).error.code, 'ACTIVE_ACTIVITY');
+    assert.equal(requests.filter((row) => row.index === 1 && row.type === 'practice.start').length, 1);
+    await click(member, 'Mở bài làm');
+    await checkpoint(member, 'Câu 1 / 1');
+    const item = await member.bridge.request('attempt.items', { attempt_id: id, after_position: 0 });
+    assert.doesNotMatch(JSON.stringify(item.body), /correct_option/);
+
+    step = 'SCRUM-56 lưu/nộp dùng engine hiện có, lấy điểm ngay và giải phóng activity';
+    relay.hold('answer.save');
+    await member.window.webContents.executeJavaScript('document.querySelector("input[name=exam-choice][value=A]").click(); true');
+    await waitFor(() => relay.hasHeldReply);
+    relay.disconnect();
+    await checkpoint(member, 'Bạn đang có lượt luyện tập');
+    const afterReconnect = await member.bridge.request('state.get', {});
+    assert.equal(afterReconnect.body.activity.attempt_id, id);
+    await click(member, 'Mở bài làm');
+    await checkpoint(member, 'Đã lưu · A');
+    await click(member, 'Nộp bài của tôi');
+    await click(member, 'Xác nhận nộp bài của tôi', 'dialog');
+    await checkpoint(member, 'Kết quả cá nhân');
+    const result = await member.bridge.request('result.get', { attempt_id: id });
+    assert.equal(result.body.result.kind, 'PRACTICE');
+    assert.equal(result.body.result.finalize_reason, 'EARLY_SUBMIT');
+    assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'NONE');
+    await click(member, '← Về hoạt động');
+
+    step = 'SCRUM-56 lượt luyện mới hết 60 giây và công bố trên UI';
+    await click(member, 'Luyện tập cá nhân');
+    await fill(member, { count_0: 1, duration_seconds: 60 });
+    await click(member, 'Bắt đầu luyện tập');
+    await checkpoint(member, 'Câu 1 / 1');
+    const next = await member.bridge.request('state.get', {});
+    const nextId = next.body.activity.attempt_id;
+    assert.notEqual(nextId, id);
+    await waitFor(() => has(member, 'Kết quả cá nhân'), 70000);
+    const expired = await member.bridge.request('result.get', { attempt_id: nextId });
+    assert.equal(expired.body.result.finalize_reason, 'TIME_EXPIRED');
+    assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'NONE');
+    console.log('PASS SCRUM-56: practice start retry and start/save ACK loss and reconnect, activity exclusion, early submit and real 60-second expiry through Electron/C/TCP/Node/SQLite.');
+    failed = false;
+    return;
   }
   step = 'catalog and room create';
   await click(host, 'Tạo phòng');
@@ -607,4 +681,4 @@ app.whenReady().then(async () => {
   rmSync(directory, { recursive: true, force: true });
   app.exit(Number(failed));
 });
-setTimeout(() => app.exit(1), deadlineCase ? 145000 : 100000).unref();
+setTimeout(() => app.exit(1), deadlineCase || practiceCase ? 145000 : 100000).unref();

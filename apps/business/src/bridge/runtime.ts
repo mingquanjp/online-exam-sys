@@ -16,6 +16,7 @@ import { readAdmissionCapacity, rejectsNewOperation } from '../domain/admission.
 import { AnswerSave } from '../domain/answer-save.js';
 import { AttemptFinalizer } from '../domain/attempt-finalizer.js';
 import { AttemptRead } from '../domain/attempt-read.js';
+import { Practice } from '../domain/practice.js';
 import { AttemptSubmit } from '../domain/attempt-submit.js';
 import { OperationsRepository } from '../storage/operations-repository.js';
 import { RoomService, ROOM_READ_TYPES, ROOM_WRITE_TYPES } from '../domain/room-service.js';
@@ -204,8 +205,19 @@ export function serveBusiness(configPath: string): void {
         const attempts = new AttemptRead(db, dispatcher.timers);
         const answers = new AnswerSave(db, dispatcher.timers,
           (userId, type, resourceId) => rooms!.canReadReceipt(userId, type, resourceId));
-        const submissions = new AttemptSubmit(db, new AttemptFinalizer(db), dispatcher.timers,
+        const finalizer = new AttemptFinalizer(db);
+        const submissions = new AttemptSubmit(db, finalizer, dispatcher.timers,
           (userId, type, resourceId) => rooms!.canReadReceipt(userId, type, resourceId));
+        /** @brief Gửi hint chốt bài cho binding hiện hành sau commit. */
+        function attemptChanged(userId: string, attemptId: string): void {
+          const context = auth!.sessions.currentContext(userId);
+          if (context !== null) {
+            dispatcher!.sendEvent(context, 'attempt.changed', { attempt_id: attemptId, reason: 'FINALIZED' });
+          }
+        }
+        const practice = new Practice(db, dispatcher.timers, finalizer, allowsNewWrite,
+          (userId, type, resourceId) => rooms!.canReadReceipt(userId, type, resourceId), attemptChanged,
+          () => log?.emit('ERROR', 'business_error'));
         auth = new AuthService(dispatcher, {
           passwords: new PasswordQueue({}, (waiting, running) => {
             peak('auth_waiting', waiting);
@@ -229,7 +241,7 @@ export function serveBusiness(configPath: string): void {
             }
             const read = ROOM_READ_TYPES.includes(type as (typeof ROOM_READ_TYPES)[number]);
             const attemptWrite = type === 'answer.save' || type === 'attempt.submit';
-            const write = attemptWrite || ROOM_WRITE_TYPES.includes(type as (typeof ROOM_WRITE_TYPES)[number]);
+            const write = attemptWrite || type === 'practice.start' || ROOM_WRITE_TYPES.includes(type as (typeof ROOM_WRITE_TYPES)[number]);
             if (type === 'attempt.get' || type === 'attempt.items') {
               let attempt;
               if (type === 'attempt.get') {
@@ -246,7 +258,12 @@ export function serveBusiness(configPath: string): void {
               return bankRequests(request, user);
             }
             let result;
-            if (attemptWrite) {
+            if (type === 'practice.start') {
+              if (request.operation_id === null) {
+                return requestError('INVALID_ARGUMENT');
+              }
+              result = practice.start(user.user_id, request.operation_id, request.body);
+            } else if (attemptWrite) {
               if (request.operation_id === null) {
                 return requestError('INVALID_ARGUMENT');
               }
@@ -260,11 +277,7 @@ export function serveBusiness(configPath: string): void {
                   if (activity.kind === 'PRACTICE') {
                     dispatcher!.timers.cancel(activity);
                   }
-                  const context = auth!.sessions.currentContext(user.user_id);
-                  if (context !== null) {
-                    dispatcher!.sendEvent(context, 'attempt.changed',
-                      { attempt_id: submitted.value.body.attempt_id, reason: 'FINALIZED' });
-                  }
+                  attemptChanged(user.user_id, submitted.value.body.attempt_id);
                 }
                 result = submitted;
               }

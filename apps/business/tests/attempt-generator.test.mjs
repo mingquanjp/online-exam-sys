@@ -3,6 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { Practice } from '../dist/domain/practice.js';
+import { AttemptFinalizer } from '../dist/domain/attempt-finalizer.js';
+import { DeadlineTimers } from '../dist/domain/deadline-timers.js';
+import { PublishedResults } from '../dist/domain/published-results.js';
 import { AttemptGenerator } from '../dist/storage/attempt-generator.js';
 import { openDatabase, withTransaction } from '../dist/storage/database.js';
 import { RoomsRepository } from '../dist/storage/rooms-repository.js';
@@ -110,4 +114,41 @@ test('lỗi SQLite khi ghi snapshot người thứ hai rollback cả lượt', (
   assert.equal(db.prepare('SELECT count(*) AS total FROM attempts').get().total, 0);
   assert.equal(db.prepare('SELECT count(*) AS total FROM attempt_items').get().total, 0);
   assert.equal(db.prepare('SELECT state FROM rooms WHERE id = 1').get().state, 'WAITING');
+});
+
+test('practice dùng cùng snapshot, retry start giữ deadline, rollback không giữ chỗ và timer chốt đúng một lần', (t) => {
+  const db = openFixture(t);
+  let now = { utc_ms: 100, mono_ms: 0n };
+  const timers = new DeadlineTimers(db, () => {}, () => now);
+  const changed = [];
+  t.after(() => timers.stop());
+  const practice = new Practice(db, timers, new AttemptFinalizer(db), () => true,
+    (user, type, id) => user === '2' && type === 'practice.start' && typeof id === 'string',
+    (user, attempt) => changed.push({ user, attempt }), () => assert.fail('unexpected expiry error'), () => now);
+  const operation = 'a'.repeat(32);
+  db.exec("CREATE TRIGGER fail_receipt BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+  assert.equal(practice.start('2', operation, { config }).error.code, 'DATABASE_ERROR');
+  for (const table of ['attempts', 'attempt_items', 'operations', 'user_activity']) {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM ' + table).get().n, 0);
+  }
+  assert.equal(timers.size, 0);
+  db.exec('DROP TRIGGER fail_receipt');
+  assert.equal(practice.start('2', operation, { config: { ...config, hard_count: 4 } }).error.code, 'INSUFFICIENT_QUESTIONS');
+  const started = practice.start('2', operation, { config }).value;
+  const id = started.body.attempt.attempt_id;
+  assert.equal(started.body.attempt.room_id, null);
+  assert.equal(started.body.attempt.deadline_at, 60100);
+  assert.equal(timers.getDeadline({ kind: 'PRACTICE', id }), 60000n);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM attempt_items').get().n, 12);
+  assert.equal(practice.start('2', 'b'.repeat(32), { config }).error.code, 'ACTIVE_ACTIVITY');
+  now = { utc_ms: 60100, mono_ms: 60000n };
+  assert.equal(timers.runDue(), 1);
+  assert.equal(timers.runDue(), 0);
+  assert.deepEqual(changed, [{ user: '2', attempt: id }]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM user_activity').get().n, 0);
+  const result = new PublishedResults(db).get('2', { attempt_id: id });
+  assert.equal(result.value.result.finalize_reason, 'TIME_EXPIRED');
+  assert.equal(result.value.result.score.correct_count, 0);
+  assert.deepEqual(practice.start('2', operation, { config }).value, { ...started, replayed: true });
+  assert.equal(practice.start('2', operation, { config: { ...config, duration_seconds: 90 } }).error.code, 'OPERATION_CONFLICT');
 });

@@ -4,6 +4,6 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 // Cùng Electron trong stack; hai cửa sổ ẩn, profile/DB thử được dọn sau chạy.
 const child = spawn(require('electron'), [fileURLToPath(new URL('electron-room-ui.cjs', import.meta.url)), process.execPath],
-  { shell: false, stdio: 'inherit', env: { ...process.env, EXAM_RECOVERY_DEADLINE: String(Number(process.argv[2] === 'deadline')) } });
+  { shell: false, stdio: 'inherit', env: { ...process.env, EXAM_RECOVERY_DEADLINE: String(Number(process.argv[2] === 'deadline')), EXAM_PRACTICE_UI: String(Number(process.argv[2] === 'practice')) } });
 child.once('error', () => { process.exitCode = 1; });
 child.once('exit', (code) => { process.exitCode = code ?? 1; });
