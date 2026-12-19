@@ -27,7 +27,7 @@ export class AttemptGenerator {
     this.insertAttempt = prepareWrite(db, `INSERT INTO attempts
       (room_id, user_id, kind, topic_id, easy_count, medium_count, hard_count, duration_seconds,
         total_count, started_at, deadline_at)
-      VALUES (?, ?, 'EXAM', ?, ?, ?, ?, ?, ?, 0, ? * 1000)`);
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ? * 1000)`);
     // SQLite chép thẳng nội dung và key sang snapshot, không đưa chúng qua JS.
     this.insertItem = prepareWrite(db, `INSERT INTO attempt_items
       (attempt_id, position, source_question_id, source_version, topic_id, topic_name_snapshot,
@@ -48,8 +48,30 @@ export class AttemptGenerator {
    * Caller phải cập nhật started_at/deadline_at chung cho phòng và các bài trước commit.
    */
   prepareRoomAttempts(roomId: DbId, roster: readonly DbId[], config: RoomConfig): TransactionResult<PreparedAttempt[]> {
+    return this.prepare(bindId(roomId), roster, config);
+  }
+
+  /**
+   * @brief Sinh một snapshot PRACTICE trong transaction của caller, không tạo phòng.
+   * @param userId Chính chủ bài luyện tập.
+   * @param config Cấu hình đã validate.
+   * @returns ID bài đã lưu hoặc lỗi thiếu câu hỏi.
+   */
+  preparePractice(userId: DbId, config: RoomConfig): TransactionResult<PreparedAttempt> {
+    const result = this.prepare(null, [userId], config);
+    if (!result.ok) {
+      return result;
+    }
+    return { ok: true, value: result.value[0] };
+  }
+
+  /** @brief Dùng chung chọn và chép snapshot cho phòng thi và luyện tập. */
+  private prepare(room: bigint | null, roster: readonly DbId[], config: RoomConfig): TransactionResult<PreparedAttempt[]> {
     requireTransaction(this.db);
-    const room = bindId(roomId);
+    let kind = 'EXAM';
+    if (room === null) {
+      kind = 'PRACTICE';
+    }
     let topic: bigint | null = null;
     if (config.topic_id !== null) {
       topic = bindId(config.topic_id);
@@ -73,7 +95,7 @@ export class AttemptGenerator {
     const prepared: PreparedAttempt[] = [];
     for (const userId of roster) {
       const { lastInsertRowid: attemptId } = this.insertAttempt.run(
-        room, bindId(userId), topic, easy_count, medium_count, hard_count, duration_seconds, total, duration_seconds,
+        room, bindId(userId), kind, topic, easy_count, medium_count, hard_count, duration_seconds, total, duration_seconds,
       );
       let position = 1;
       for (const { ids, count } of groups) {

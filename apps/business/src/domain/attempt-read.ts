@@ -16,7 +16,7 @@ interface AttemptRow extends RoomConfig {
   finalize_reason: 'EARLY_SUBMIT' | 'TIME_EXPIRED' | 'HOST_END' | null;
 }
 
-type AttemptMeta = Omit<AttemptRow, keyof RoomConfig | 'room_state'> & {
+export type AttemptMeta = Omit<AttemptRow, keyof RoomConfig | 'room_state'> & {
   attempt_id: DbId;
   config: RoomConfig;
   writable: boolean;

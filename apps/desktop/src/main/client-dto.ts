@@ -1,3 +1,4 @@
+import { parseRoomConfig } from '../../../business/src/validation/room-config.js';
 import { ROOM_READS, ROOM_WRITES, roomCommand, roomReply, publicAvailable, pageRows } from './room-dto.js';
 import { exactKeys, text, id, nullableId, hexId, integer, enumeration, boolean, invalid } from '../../../business/src/validation/schema.js';
 import { localBody } from '../../../business/src/validation/envelope.js';
@@ -7,7 +8,7 @@ import type { User, ClientStatus, PublishedResult, Reply } from '../shared/deskt
 
 export const COMMANDS = ['local.connect', 'local.status', 'local.shutdown',
   'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save', 'attempt.get', 'attempt.items',
-  'attempt.submit', 'operation.get', 'result.get', 'room.results', 'admin.question.list', 'admin.topic.list', ...BANK_WRITES, ...ROOM_READS, ...ROOM_WRITES] as const;
+  'attempt.submit', 'practice.start', 'operation.get', 'result.get', 'room.results', 'admin.question.list', 'admin.topic.list', ...BANK_WRITES, ...ROOM_READS, ...ROOM_WRITES] as const;
 export type Command = (typeof COMMANDS)[number];
 export const ACCOUNT_READS: readonly string[] = [
   'state.get', 'attempt.get', 'attempt.items', 'operation.get', 'result.get', 'room.results', 'admin.question.list', 'admin.topic.list', ...ROOM_READS,
@@ -53,6 +54,9 @@ export function commandBody(type: Command, value: unknown): Record<string, unkno
   if (type === 'room.results') {
     const row = exactKeys(value, ['room_id']);
     return { room_id: id(row.room_id, 'room_id') };
+  }
+  if (type === 'practice.start') {
+    return { config: parseRoomConfig(exactKeys(value, ['config']).config) };
   }
   if (type === 'operation.get') {
     const row = exactKeys(value, ['operation_id']);
@@ -156,6 +160,25 @@ function savedBankEntry(type: string, value: unknown) {
   }
   const row = exactKeys(value, [field, 'version']);
   return { [field]: id(row[field], field), version: integer(row.version, 1, MAX_VERSION, 'version') };
+}
+
+/** @brief Kiểm metadata công khai của bài từ attempt.get và practice.start. */
+function attemptMeta(value: unknown) {
+  const meta = exactKeys(value, ['attempt_id', 'room_id', 'total_count', 'writable', 'remaining_ms',
+    'kind', 'state', 'started_at', 'deadline_at', 'finalized_at', 'finalize_reason', 'config',
+    'result_available', 'server_time_ms']);
+  const total = integer(meta.total_count, 1, 100, 'total_count');
+  let finalizedAt: number | null = null;
+  if (meta.finalized_at !== null) {
+    finalizedAt = integer(meta.finalized_at, 0, Number.MAX_SAFE_INTEGER, 'finalized_at');
+  }
+  return { attempt_id: id(meta.attempt_id, 'attempt_id'), room_id: nullableId(meta.room_id, 'room_id'),
+    total_count: total, writable: boolean(meta.writable, 'writable'),
+    state: enumeration(meta.state, ['OPEN', 'FINALIZED'], 'state'),
+    finalized_at: finalizedAt,
+    finalize_reason: meta.finalize_reason === null ? null : enumeration(meta.finalize_reason, FINALIZE_REASONS, 'finalize_reason'),
+    result_available: boolean(meta.result_available, 'result_available'),
+    remaining_ms: integer(meta.remaining_ms, 0, Number.MAX_SAFE_INTEGER, 'remaining_ms') };
 }
 
 /** @brief Lọc response đã qua envelope/correlation; không relay message/details tùy ý. */
@@ -272,23 +295,37 @@ export function publicReply(row: Record<string, unknown>): Reply {
           invalid('found');
         }
         const receipt = exactKeys(data.receipt, ['type', 'body']);
-        const kind = enumeration(receipt.type, ['attempt.submit', 'answer.save', ...BANK_WRITES], 'type');
+        const kind = enumeration(receipt.type, ['attempt.submit', 'answer.save', 'practice.start', ...BANK_WRITES], 'type');
         if (kind === 'attempt.submit') {
           body = { found: true, receipt: { type: kind, body: submittedAttempt(receipt.body) } };
         } else if (kind === 'answer.save') {
           const saved = exactKeys(receipt.body, ['attempt_id', 'position', 'selected_option', 'revision', 'saved_at']);
           body = { found: true, receipt: { type: kind, body: { attempt_id: id(saved.attempt_id, 'attempt_id'), ...savedAnswer(saved) } } };
+        } else if (kind === 'practice.start') {
+          const saved = exactKeys(receipt.body, ['attempt']);
+          const attempt = attemptMeta(saved.attempt);
+          if (attempt.room_id !== null || attempt.state !== 'OPEN') {
+            invalid('attempt');
+          }
+          body = { found: true, receipt: { type: kind, body: { attempt } } };
         } else {
           body = { found: true, receipt: { type: kind, body: savedBankEntry(kind, receipt.body) } };
         }
         break;
       }
+      case 'practice.start': {
+        const data = exactKeys(row.body, ['attempt']);
+        const attempt = attemptMeta(data.attempt);
+        if (attempt.room_id !== null || attempt.state !== 'OPEN') {
+          invalid('attempt');
+        }
+        body = { attempt };
+        break;
+      }
       case 'attempt.get': {
         const data = exactKeys(row.body, ['attempt', 'answers']);
-        const meta = exactKeys(data.attempt, ['attempt_id', 'room_id', 'total_count', 'writable', 'remaining_ms',
-          'kind', 'state', 'started_at', 'deadline_at', 'finalized_at', 'finalize_reason', 'config',
-          'result_available', 'server_time_ms']);
-        const total = integer(meta.total_count, 1, 100, 'total_count');
+        const attempt = attemptMeta(data.attempt);
+        const total = attempt.total_count;
         if (!Array.isArray(data.answers) || data.answers.length > total) {
           invalid('answers');
         }
@@ -297,17 +334,7 @@ export function publicReply(row: Record<string, unknown>): Reply {
         if (answers.some((answer, index) => answer.position > total || (index > 0 && answer.position <= answers[index - 1].position))) {
           invalid('answers');
         }
-        let finalizedAt: number | null = null;
-        if (meta.finalized_at !== null) {
-          finalizedAt = integer(meta.finalized_at, 0, Number.MAX_SAFE_INTEGER, 'finalized_at');
-        }
-        body = { attempt: { attempt_id: id(meta.attempt_id, 'attempt_id'), room_id: nullableId(meta.room_id, 'room_id'),
-          total_count: total, writable: boolean(meta.writable, 'writable'),
-          state: enumeration(meta.state, ['OPEN', 'FINALIZED'], 'state'),
-          finalized_at: finalizedAt,
-          finalize_reason: meta.finalize_reason === null ? null : enumeration(meta.finalize_reason, FINALIZE_REASONS, 'finalize_reason'),
-          result_available: boolean(meta.result_available, 'result_available'),
-          remaining_ms: integer(meta.remaining_ms, 0, Number.MAX_SAFE_INTEGER, 'remaining_ms') }, answers };
+        body = { attempt, answers };
         break;
       }
       case 'attempt.items': {
@@ -394,7 +421,7 @@ export function publicReply(row: Record<string, unknown>): Reply {
   const bankWrite = BANK_WRITES.some((write) => write === type);
   const read = type.startsWith('local.') || ACCOUNT_READS.includes(type);
   if ((!row.ok && effect === 'APPLIED') ||
-      (replayed && (!row.ok || (type !== 'answer.save' && type !== 'attempt.submit' && !roomWrite && !bankWrite))) ||
+      (replayed && (!row.ok || (type !== 'answer.save' && type !== 'attempt.submit' && type !== 'practice.start' && !roomWrite && !bankWrite))) ||
       (row.ok && read && effect !== 'NONE') || (row.ok && !read && effect !== 'APPLIED')) {
     invalid('effect');
   }

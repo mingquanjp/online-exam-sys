@@ -3,7 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { ClientConfig } from '../../../business/src/config/config.js';
 import { exactKeys, enumeration, integer, text, id, hexId, ValidationError } from '../../../business/src/validation/schema.js';
-import type { ClientStatus, ExamReceipt, PendingOperation, Reply, BankReceipt } from '../shared/desktop-api.js';
+import type { ClientStatus, ExamReceipt, PendingOperation, Reply, BankReceipt, PracticeReceipt } from '../shared/desktop-api.js';
 import { ACCOUNT_READS, COMMANDS, AUTH_STATES, TRANSPORTS, commandBody, publicUser, publicReply, type Command } from './client-dto.js';
 import { IpcInput, IpcOutput, encodeIpc, drainDiagnostics } from './client-stream.js';
 
@@ -17,6 +17,7 @@ interface Pending {
   timer: NodeJS.Timeout;
   receiptFor?: Pending;
   retryOf?: Pending;
+  practiceConfig?: unknown;
 }
 
 export interface BridgeOptions {
@@ -61,7 +62,7 @@ export class ClientBridge {
   /**
    * @brief Sở hữu đúng một child và hai codec IPC; không mở TCP hoặc giữ token.
    * @param options Đường binary/argv đã chọn ở main, không nhận từ renderer.
-   * @note Registry chỉ giữ metadata; buffer password được wipe khi write callback trả ownership.
+   * @note Registry giữ dữ liệu tối thiểu để đối soát hoặc gửi lại; buffer password được wipe khi write callback trả ownership.
    */
   constructor(private readonly options: BridgeOptions) {
     this.child = spawn(options.executable, options.args, { shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -106,6 +107,16 @@ export class ClientBridge {
    * @returns ACK hoặc lỗi nếu pending đã đổi, mất quyền hoặc sai kết quả.
    */
   retryExam(input: unknown): Promise<Reply> {
+    return this.retryOperation(input, 'exam');
+  }
+
+  /** @brief Gửi lại ý định bắt đầu luyện tập đã xác nhận, giữ cấu hình gốc trong main. */
+  retryPractice(input: unknown): Promise<Reply> {
+    return this.retryOperation(input, 'practice');
+  }
+
+  /** @brief Chỉ lấy lại thao tác UNKNOWN cùng phiên và đúng loại mà preload cho phép. */
+  private retryOperation(input: unknown, scope: 'exam' | 'practice'): Promise<Reply> {
     const body = exactKeys(input, ['operation_id']);
     const operationId = hexId(body.operation_id, 'operation_id');
     const retry = [...this.pending.values()].find((p) => p.item.operation_id === operationId &&
@@ -113,11 +124,14 @@ export class ClientBridge {
       p.item.server_instance_id === this.state.server_instance_id);
     if (retry && this.state.transport === 'CONNECTED' && this.state.auth === 'AUTHENTICATED') {
       const item = retry.item;
-      if (item.type === 'answer.save') {
+      if (scope === 'practice' && item.type === 'practice.start') {
+        return this.send('practice.start', { config: retry.practiceConfig }, retry);
+      }
+      if (scope === 'exam' && item.type === 'answer.save') {
         return this.send('answer.save', { attempt_id: item.resource_id, position: item.position,
           selected_option: item.selected_option, expected_revision: item.base_revision }, retry);
       }
-      if (item.type === 'attempt.submit') {
+      if (scope === 'exam' && item.type === 'attempt.submit') {
         return this.send('attempt.submit', { attempt_id: item.resource_id }, retry);
       }
     }
@@ -133,12 +147,12 @@ export class ClientBridge {
    * @returns ACK, lỗi local hoặc kết quả chưa rõ nếu mất phản hồi sau khi chuyển lệnh.
    * @note API nội bộ, không xuất type hoặc envelope tùy ý qua preload. Không tự retry/replay.
    */
-  request(type: Command, value: unknown, receiptScope?: 'exam' | 'bank'): Promise<Reply> {
+  request(type: Command, value: unknown, receiptScope?: 'exam' | 'bank' | 'practice'): Promise<Reply> {
     return this.send(type, value, undefined, receiptScope);
   }
 
   /** @brief Dùng chung đường gửi IPC; retry chỉ nhận từ registry nội bộ. */
-  private send(type: Command, value: unknown, retry?: Pending, receiptScope?: 'exam' | 'bank'): Promise<Reply> {
+  private send(type: Command, value: unknown, retry?: Pending, receiptScope?: 'exam' | 'bank' | 'practice'): Promise<Reply> {
     enumeration(type, COMMANDS, 'type');
     const roomWrite = ROOM_WRITES.includes(type as (typeof ROOM_WRITES)[number]);
     const ref = { request_id: randomBytes(16).toString('hex'), operation_id: null as string | null, type };
@@ -157,7 +171,8 @@ export class ClientBridge {
       return Promise.resolve(reply);
     }
     const examWrite = type === 'answer.save' || type === 'attempt.submit';
-    if (examWrite || roomWrite || bankWrite) {
+    const practiceStart = type === 'practice.start';
+    if (examWrite || roomWrite || bankWrite || practiceStart) {
       ref.operation_id = retry?.item.operation_id ?? randomBytes(16).toString('hex');
     }
     if (this.failed || this.exited || this.state.bridge !== 'READY' || (this.closing && type !== 'local.shutdown')) {
@@ -184,7 +199,7 @@ export class ClientBridge {
       }
       return Promise.resolve(localFailure(ref, 'LOCAL_QUEUE_FULL'));
     }
-    if ((examWrite || roomWrite || bankWrite || ACCOUNT_READS.includes(type)) &&
+    if ((examWrite || roomWrite || bankWrite || practiceStart || ACCOUNT_READS.includes(type)) &&
         this.state.auth !== 'AUTHENTICATED') {
       return Promise.resolve(localFailure(ref, 'LOCAL_AUTH_REQUIRED'));
     }
@@ -192,6 +207,9 @@ export class ClientBridge {
       return Promise.resolve(localFailure(ref, 'FORBIDDEN'));
     }
     const items = this.getPendingOperations().items;
+    if (practiceStart && items.some((item) => item.type === 'practice.start' && item.request_id !== retry?.item.request_id)) {
+      return Promise.resolve(localFailure(ref, 'LOCAL_OPERATION_PENDING'));
+    }
     if (bankWrite && items.some((item) => item.operation_id !== null && item.type.startsWith('admin.'))) {
       return Promise.resolve(localFailure(ref, 'LOCAL_OPERATION_PENDING'));
     }
@@ -206,7 +224,8 @@ export class ClientBridge {
       if (tracked === undefined) {
         return Promise.resolve(localFailure(ref, 'INVALID_ARGUMENT'));
       }
-      if ((receiptScope === 'bank' && !tracked.type.startsWith('admin.')) ||
+      if ((receiptScope === 'practice' && tracked.type !== 'practice.start') ||
+          (receiptScope === 'bank' && !tracked.type.startsWith('admin.')) ||
           (receiptScope === 'exam' && tracked.type !== 'answer.save' && tracked.type !== 'attempt.submit')) {
         return Promise.resolve(localFailure(ref, 'INVALID_ARGUMENT'));
       }
@@ -243,6 +262,9 @@ export class ClientBridge {
       }
       const p: Pending = { item, userId: this.state.user?.user_id ?? null, epoch: this.epoch,
         writeVersion: this.writeVersion, forwarded: false, resolve, receiptFor, retryOf: retry, timer: setTimeout(() => this.fail('LOCAL_TIMEOUT'), timeout) };
+      if (practiceStart) {
+        p.practiceConfig = body.config;
+      }
       if (retry !== undefined) {
         this.pending.delete(retry.item.request_id);
       }
@@ -379,7 +401,7 @@ export class ClientBridge {
     }
     if (reply.ok && p.receiptFor && reply.body?.found === true) {
       const tracked = p.receiptFor.item;
-      const receipt = reply.body.receipt as ExamReceipt | BankReceipt;
+      const receipt = reply.body.receipt as ExamReceipt | BankReceipt | PracticeReceipt;
       if (receipt.type !== tracked.type) {
         throw new Error('IPC receipt type');
       }
@@ -389,7 +411,7 @@ export class ClientBridge {
               (receipt.body.position !== tracked.position || receipt.body.selected_option !== tracked.selected_option))) {
           throw new Error('IPC receipt correlation');
         }
-      } else if (tracked.resource_id !== null) {
+      } else if (!('attempt' in receipt.body) && tracked.resource_id !== null) {
         let resourceId: string;
         if ('topic_id' in receipt.body) {
           resourceId = receipt.body.topic_id;

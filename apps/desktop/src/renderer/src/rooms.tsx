@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { Available, CurrentState, Page, Reply, RoomDraft, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
+import type { Available, CurrentState, Page, Reply, RoomConfig, RoomDraft, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
 import { Exam } from './exam';
 import { Results } from './results';
 import './rooms.css';
@@ -211,8 +211,8 @@ function useCatalog(connected: boolean) {
 }
 
 /** @brief Form chỉ dự báo khả dụng; server kiểm lại kho và version khi ghi/start. */
-function RoomForm({ room, disabled, busy, message, submit, back, catalog }: {
-  room: RoomSummary | null; disabled: boolean; busy: boolean; message: string;
+function RoomForm({ room, disabled, busy, message, submit, back, catalog, practice = false }: {
+  room: RoomSummary | null; disabled: boolean; busy: boolean; message: string; practice?: boolean;
   submit: (draft: RoomDraft) => Promise<void>; back: () => void; catalog: ReturnType<typeof useCatalog>;
 }) {
   const { topics, all, catalogError, reload } = catalog;
@@ -226,11 +226,14 @@ function RoomForm({ room, disabled, busy, message, submit, back, catalog }: {
   }
   const total = counts.reduce((sum, count) => sum + count, 0);
   const amount = [available?.easy ?? 0, available?.medium ?? 0, available?.hard ?? 0];
-  const valid = new TextEncoder().encode(name.trim()).length >= 1 && new TextEncoder().encode(name.trim()).length <= 100 &&
+  const nameBytes = new TextEncoder().encode(name.trim()).length;
+  const valid = (practice || (nameBytes >= 1 && nameBytes <= 100)) &&
     total >= 1 && total <= 100 && counts.every((count, index) => Number.isInteger(count) && count >= 0 && count <= amount[index]) &&
     Number.isInteger(seconds) && seconds >= 60 && seconds <= 7200 && available !== null && all !== null;
   let title = 'Tạo phòng thi';
-  if (room !== null) {
+  if (practice) {
+    title = 'Cấu hình luyện tập';
+  } else if (room !== null) {
     title = 'Sửa cấu hình phòng';
   }
   /** @brief Không báo thành công từ preview; chỉ gửi draft khi form hợp lệ và chưa có W đang bay. */
@@ -247,16 +250,16 @@ function RoomForm({ room, disabled, busy, message, submit, back, catalog }: {
       hard_count: counts[2], duration_seconds: seconds } });
   }
   return <section className="room-studio">
-    <button className="link" disabled={busy} onClick={back}>← Quay về phòng</button>
-    <h1>{title}</h1><p className="muted">Chọn nguồn câu hỏi và phân bổ độ khó. Mỗi thí sinh được gán đề riêng khi bắt đầu.</p>
+    <button className="link" disabled={busy} onClick={back}>{practice ? '← Về hoạt động' : '← Quay về phòng'}</button>
+    <h1>{title}</h1><p className="muted">Chọn nguồn câu hỏi và phân bổ độ khó.</p>
     {message && <p role="alert" className="notice error">{message}</p>}
     {catalogError && <p role="alert">{catalogError} <button className="link" onClick={reload}>Tải lại ngân hàng</button></p>}
     <button type="button" className="link" disabled={disabled || busy} onClick={reload}>Cập nhật ngân hàng</button>
     {all === null && !catalogError && <p role="status">Đang tải chủ đề và số câu khả dụng…</p>}
     <form onSubmit={(event) => void save(event)}>
       <fieldset disabled={disabled || busy}>
-        <div className="field"><label htmlFor="room-name">Tên phòng</label>
-          <input id="room-name" name="room_name" required value={name} onChange={(event) => setName(event.target.value)} /></div>
+        {!practice && <div className="field"><label htmlFor="room-name">Tên phòng</label>
+          <input id="room-name" name="room_name" required value={name} onChange={(event) => setName(event.target.value)} /></div>}
         <div className="field"><label htmlFor="room-topic">Chủ đề</label>
           <select id="room-topic" name="topic_id" value={topic} onChange={(event) => setTopic(event.target.value)}>
             <option value="">Tất cả chủ đề</option>
@@ -281,11 +284,20 @@ function RoomForm({ room, disabled, busy, message, submit, back, catalog }: {
             onChange={(event) => setSeconds(event.target.valueAsNumber)} />
           <small>Từ 60 đến 7.200 giây. Ví dụ 900 giây = 15 phút.</small></div>
         <div className="config-summary"><strong>Tổng {Number.isFinite(total) && total} câu</strong>
-          <span>Thời gian {duration(seconds * 1000)}</span><span>Tối đa 50 người, gồm chủ phòng</span></div>
-        <button className="primary" type="submit" disabled={!valid}>Lưu cấu hình</button>
+          <span>Thời gian {duration(seconds * 1000)}</span>{!practice && <span>Tối đa 50 người, gồm chủ phòng</span>}</div>
+        <button className="primary" type="submit" disabled={!valid}>{practice ? 'Bắt đầu luyện tập' : 'Lưu cấu hình'}</button>
       </fieldset>
     </form>
   </section>;
+}
+
+/** @brief Dùng lại bước cấu hình đề và catalog cho luyện tập cá nhân. */
+export function PracticeSetup({ busy, message, onStart, onBack }: {
+  busy: boolean; message: string; onStart: (config: RoomConfig) => Promise<void>; onBack: () => void;
+}) {
+  const catalog = useCatalog(true);
+  return <RoomForm room={null} disabled={false} busy={busy} message={message} catalog={catalog} practice
+    submit={({ config }) => onStart(config)} back={onBack} />;
 }
 
 /** @brief Phòng UI chỉ dùng API public; dữ liệu bền, quyền và hạn vẫn do server quyết định. */
