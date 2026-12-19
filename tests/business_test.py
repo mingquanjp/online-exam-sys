@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """SCRUM-39: entry Node/SQLite và launcher C thật; chỉ dùng DB/thư mục tạm."""
 import argparse
+from contextlib import closing
 import fcntl
 import json
 import os
@@ -544,6 +545,8 @@ class BusinessTests(unittest.TestCase):
 
     def test_real_tcp_attempt_read_save_and_submit(self):
         """Đọc, lưu và nộp bài chính chủ qua C/Auth/SQLite thật."""
+        self.config['business_startup_timeout_ms'] = 5000
+        self.write_config()
         admin_password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
         seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
                                 input=f'{admin_password}\n{user_password}\n', text=True,
@@ -580,7 +583,7 @@ class BusinessTests(unittest.TestCase):
 
         sockets = []
         for _ in range(2):
-            sock = wait_for(connect)
+            sock = wait_for(connect, timeout=8)
             sock.settimeout(5)
             self.sockets.append(sock)
             sockets.append(sock)
@@ -1352,7 +1355,9 @@ class BusinessTests(unittest.TestCase):
         self.assertFalse(relay_errors)
 
     def test_real_tcp_operation_lookup_after_lost_ack(self):
-        """Tra receipt thật sau reconnect và kiểm quyền theo role hiện hành."""
+        """Tra receipt đã commit sau mất ACK, gồm lưu đáp án và nộp bài thật."""
+        self.config['business_startup_timeout_ms'] = 5000
+        self.write_config()
         admin_password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
         seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
                                 input=f'{admin_password}\n{user_password}\n', text=True,
@@ -1378,11 +1383,25 @@ class BusinessTests(unittest.TestCase):
                                     operation_id=operation_id, body=body)))
             return request_id
 
-        def call(sock, kind, body):
-            request_id = send(sock, kind, body)
-            reply = receive(sock)
-            self.assertEqual((reply['request_id'], reply['type'], reply['operation_id']), (request_id, kind, None))
-            return reply
+        def call(sock, kind, body, operation_id=None):
+            """Đọc response khớp request, bỏ qua event phòng/bài xen giữa."""
+            request_id = send(sock, kind, body, operation_id)
+            while True:
+                reply = receive(sock)
+                if reply['kind'] == 'response':
+                    self.assertEqual((reply['request_id'], reply['type'], reply['operation_id']),
+                                     (request_id, kind, operation_id))
+                    return reply
+
+        def lose_ack(sock, kind, body, operation_id):
+            """Xác nhận commit bằng kết nối SQLite chỉ đọc rồi đóng TCP trước khi đọc ACK."""
+            send(sock, kind, body, operation_id)
+            with closing(sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True)) as db:
+                receipt, = wait_for(lambda: db.execute(
+                    'SELECT receipt FROM operations WHERE operation_id = ? AND operation_type = ?',
+                    (operation_id, kind)).fetchone())
+            sock.close()
+            return json.loads(receipt)
 
         def connect():
             try:
@@ -1391,7 +1410,7 @@ class BusinessTests(unittest.TestCase):
                 return None
 
         def hello():
-            sock = wait_for(connect)
+            sock = wait_for(connect, timeout=8)
             self.sockets.append(sock)
             sock.settimeout(5)
             self.assertTrue(call(sock, 'sys.hello', {'client_name': 'operation-test', 'client_version': '1'})['ok'])
@@ -1406,13 +1425,9 @@ class BusinessTests(unittest.TestCase):
         logged_in = call(admin, 'auth.login', credentials)
         self.assertTrue(logged_in['ok'])
         token = logged_in['body']['resume_token']
-        # Bỏ ACK và đóng TCP sau khi một kết nối SQLite chỉ đọc thấy receipt đã commit.
-        send(admin, 'admin.question.create', dict(topic_id='1', difficulty='EASY', prompt='Câu hỏi test',
-             options=dict(A='a', B='b', C='c', D='d'), correct_option='D', active=True), operation)
-        with sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True) as db:
-            receipt = wait_for(lambda: db.execute('SELECT receipt FROM operations WHERE operation_id = ?', (operation,)).fetchone())
-        self.assertIsNotNone(receipt)
-        admin.close()
+        bank_receipt = lose_ack(admin, 'admin.question.create', dict(topic_id='1', difficulty='EASY', prompt='Câu hỏi test',
+                                options=dict(A='a', B='b', C='c', D='d'), correct_option='D', active=True), operation)
+        self.assertEqual(bank_receipt, {'question_id': '13', 'version': 1})
 
         owner = hello()
         self.assertTrue(call(owner, 'auth.resume', {'resume_token': token})['ok'])
@@ -1456,6 +1471,54 @@ class BusinessTests(unittest.TestCase):
         for kind in ('room.join', 'room.create'):
             blocked = call(owner, 'operation.get', {'operation_id': saved_ids[kind]})
             self.assertEqual(blocked['error']['code'], 'FORBIDDEN')
+
+        # SCRUM-60: tạo bài bằng launcher thật trên cùng DB fixture, ghi qua NET.
+        student = hello()
+        auth = call(student, 'auth.login', {'username': 'seed_user_01', 'password': user_password})
+        self.assertTrue(auth['ok'], auth['error'])
+        token = auth['body']['resume_token']
+        config = dict(topic_id='1', easy_count=1, medium_count=0, hard_count=0, duration_seconds=900)
+        created = call(student, 'room.create', {'name': 'Receipt sau commit', 'config': config}, secrets.token_hex(16))
+        self.assertTrue(created['ok'], created['error'])
+        room = {'room_id': created['body']['room_id']}
+        started = call(student, 'room.start', {**room, 'expected_config_version': created['body']['config_version']},
+                       secrets.token_hex(16))
+        self.assertTrue(started['ok'], started['error'])
+        attempt = {'attempt_id': started['body']['my_attempt_id']}
+        save = {**attempt, 'position': 1, 'selected_option': 'A', 'expected_revision': 0}
+        save_id, submit_id = secrets.token_hex(16), secrets.token_hex(16)
+
+        for kind, body, operation_id in [('answer.save', save, save_id), ('attempt.submit', attempt, submit_id)]:
+            committed = lose_ack(student, kind, body, operation_id)
+            self.assertEqual(committed['attempt_id'], attempt['attempt_id'], kind)
+            student = hello()
+            resumed = call(student, 'auth.resume', {'resume_token': token})
+            self.assertTrue(resumed['ok'], resumed['error'])
+            lookup = {'operation_id': operation_id}
+            result = call(student, 'operation.get', lookup)
+            self.assertEqual((result['ok'], result['effect']), (True, 'NONE'), kind)
+            self.assertEqual(result['body'], {'found': True, 'receipt': {'type': kind, 'body': committed}})
+            self.assertEqual(call(owner, 'operation.get', lookup)['body'], missing)
+            replay = call(student, kind, body, operation_id)
+            self.assertEqual((replay['effect'], replay['replayed'], replay['body']), ('APPLIED', True, committed))
+
+        self.assertEqual(call(student, 'result.get', attempt)['error']['code'], 'RESULTS_NOT_RELEASED')
+        ended = call(student, 'room.end', room, secrets.token_hex(16))
+        self.assertTrue(ended['ok'], ended['error'])
+        published = call(student, 'result.get', attempt)
+        self.assertTrue(published['ok'], published['error'])
+        with closing(sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True)) as db:
+            attempt_id = attempt['attempt_id']
+            self.assertEqual(db.execute('SELECT selected_option, revision FROM answers WHERE attempt_id = ?',
+                                        (attempt_id,)).fetchall(), [('A', 1)])
+            final = db.execute('''SELECT a.state, a.finalized_at, a.finalize_reason, a.correct_count,
+                                    i.correct_option_snapshot
+                                    FROM attempts a JOIN attempt_items i ON i.attempt_id = a.id WHERE a.id = ?''',
+                               (attempt_id,)).fetchone()
+            self.assertEqual(final[:4], ('FINALIZED', committed['finalized_at'], 'EARLY_SUBMIT', int(final[4] == 'A')))
+            self.assertEqual(published['body']['result']['score']['correct_count'], final[3])
+            self.assertEqual(db.execute('SELECT count(*) FROM operations WHERE operation_id IN (?, ?)',
+                                        (save_id, submit_id)).fetchone(), (2,))
         stop(child)
 
 
