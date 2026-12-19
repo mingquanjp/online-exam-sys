@@ -1,10 +1,10 @@
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { ClientStatus, CurrentState } from '../../shared/desktop-api';
+import type { ClientStatus, CurrentState, RoomConfig } from '../../shared/desktop-api';
 import { AuthForm, authError } from './auth-form';
 import { Exam } from './exam';
 import { QuestionBank } from './question-bank';
-import { Rooms } from './rooms';
+import { PracticeSetup, Rooms } from './rooms';
 import authArt from './assets/auth-art.svg';
 import './styles.css';
 
@@ -56,6 +56,12 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
   const [confirm, setConfirm] = useState(false);
   const [bankOpen, setBankOpen] = useState(false);
   const [examOpen, setExamOpen] = useState(false);
+  const [practiceOpen, setPracticeOpen] = useState(false);
+  const [practicePending, setPracticePending] = useState(false);
+  const [retryPracticeId, setRetryPracticeId] = useState<string | null>(null);
+  const [practiceMessage, setPracticeMessage] = useState('');
+  const [recentPractice, setRecentPractice] = useState<string | null>(null);
+  const startingPractice = useRef(false);
   const [unconfirmedAttempt, setUnconfirmedAttempt] = useState<string | null>(null);
   const connected = status.transport === 'CONNECTED';
   useEffect(() => {
@@ -71,6 +77,7 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
     });
     /** @brief Chỉ đọc lại khi pending đổi trong lượt sync; state cũ không mở vùng thao tác. */
     async function sync(): Promise<void> {
+      let recoveredPractice: string | null = null;
       while (!disposed) {
         pendingChanged = false;
         const before = await api.getPendingOperations();
@@ -110,6 +117,29 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
             continue;
           }
         }
+        const pendingStart = writesAfter.find((item) => item.type === 'practice.start');
+        let retryId: string | null = null;
+        if (pendingStart?.status === 'UNKNOWN' && pendingStart.operation_id !== null) {
+          const receipt = await api.getPracticeReceipt({ operation_id: pendingStart.operation_id });
+          if (disposed) {
+            return;
+          }
+          if (receipt.ok && receipt.body?.found && receipt.body.receipt !== null) {
+            recoveredPractice = receipt.body.receipt.body.attempt.attempt_id;
+            // Registry vừa đổi; đọc lại state hiện tại, không dùng AttemptMeta trong receipt làm snapshot.
+            continue;
+          }
+          if (receipt.ok && receipt.body?.found === false && reply.body.activity.kind === 'NONE') {
+            retryId = pendingStart.operation_id;
+          }
+        }
+        setRetryPracticeId(retryId);
+        setPracticePending(pendingStart !== undefined);
+        if (reply.body.activity.kind === 'PRACTICE') {
+          setRecentPractice(reply.body.activity.attempt_id);
+        } else if (recoveredPractice !== null) {
+          setRecentPractice(recoveredPractice);
+        }
         setSnapshot(reply.body);
         if (reply.body.activity.attempt_id === null) {
           const submission = writesAfter.find((item) => item.type === 'attempt.submit');
@@ -133,11 +163,61 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
     };
   }, [connected, revision, status.user?.user_id]);
 
-  const attemptId = snapshot?.activity.attempt_id ?? unconfirmedAttempt;
+  /** @brief Gửi đúng một yêu cầu bắt đầu, rồi đồng bộ activity bằng state.get. */
+  async function startPractice(action: Parameters<typeof window.desktop.startPractice>[0] | { operation_id: string }): Promise<void> {
+    const retry = 'operation_id' in action;
+    if (!connected || startingPractice.current || (!retry && practicePending) || snapshot?.activity.kind !== 'NONE') {
+      return;
+    }
+    startingPractice.current = true;
+    setPracticePending(true);
+    setPracticeMessage('');
+    try {
+      let reply;
+      if (retry) {
+        reply = await window.desktop.retryPractice(action);
+      } else {
+        reply = await window.desktop.startPractice(action);
+      }
+      if (reply.ok && reply.body !== null) {
+        setRecentPractice(reply.body.attempt.attempt_id);
+        setPracticeOpen(false);
+        setExamOpen(true);
+        setRevision((value) => value + 1);
+      } else if (reply.effect === 'UNKNOWN' || retry) {
+        setPracticeOpen(false);
+        setRevision((value) => value + 1);
+      } else if (reply.error?.code === 'ACTIVE_ACTIVITY') {
+        setPracticeOpen(false);
+        setRevision((value) => value + 1);
+      } else {
+        let message = 'Chưa bắt đầu được lượt luyện tập. Hãy kiểm tra cấu hình và thử lại.';
+        if (reply.error?.code === 'INSUFFICIENT_QUESTIONS') {
+          message = 'Ngân hàng hiện không đủ câu hỏi. Cập nhật số câu khả dụng để thử lại.';
+        }
+        setPracticeMessage(message);
+        setPracticePending(false);
+      }
+    } catch {
+      setPracticeOpen(false);
+      setRevision((value) => value + 1);
+    } finally {
+      startingPractice.current = false;
+    }
+  }
+
+  const attemptId = snapshot?.activity.attempt_id ?? unconfirmedAttempt ?? recentPractice;
   const accountAttempt = snapshot?.activity.kind === 'PRACTICE' ||
-    (snapshot?.activity.kind === 'NONE' && unconfirmedAttempt !== null);
+    (snapshot?.activity.kind === 'NONE' && attemptId !== null);
   if (connected && !loading && error === '' && examOpen && attemptId && accountAttempt) {
-    return <Exam key={attemptId} attemptId={attemptId} onBack={() => setExamOpen(false)} />;
+    return <Exam key={attemptId} attemptId={attemptId} onBack={() => {
+      setExamOpen(false);
+      setRevision((value) => value + 1);
+    }} />;
+  }
+  if (connected && practiceOpen && snapshot?.activity.kind === 'NONE') {
+    return <main className="account-page"><PracticeSetup busy={practicePending} message={practiceMessage} onStart={(config: RoomConfig) => startPractice({ config })}
+      onBack={() => setPracticeOpen(false)} /></main>;
   }
 
   let activity = 'Bạn chưa tham gia phòng thi hoặc lượt luyện tập nào.';
@@ -177,6 +257,13 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
           {snapshot.activity.attempt_id === null ? 'Kiểm tra bài đã gửi' : 'Mở bài làm'}
         </button>}
       </div>}
+      {snapshot?.activity.kind === 'NONE' && connected && !loading && !practicePending &&
+        <button className="primary" onClick={() => setPracticeOpen(true)}>Luyện tập cá nhân</button>}
+      {snapshot?.activity.kind === 'NONE' && connected && !loading && retryPracticeId !== null &&
+        <button className="secondary" onClick={() => void startPractice({ operation_id: retryPracticeId })}>
+          Xác nhận gửi lại lượt luyện tập
+        </button>}
+      {practicePending && !practiceOpen && <p role="status">Chưa xác nhận lượt luyện tập mới. Chọn Đồng bộ lại để kiểm tra.</p>}
       {!loading && connected && <button className="secondary" onClick={() => setRevision(revision + 1)}>Đồng bộ lại</button>}
       <p className="muted">Hoạt động và bài đã lưu được giữ trên máy chủ khi bạn đăng xuất.</p>
     </section>

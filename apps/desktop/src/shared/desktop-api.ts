@@ -73,6 +73,7 @@ export interface SubmittedAttempt {
   finalized_at: number;
   finalize_reason: FinalizeReason;
 }
+export type PracticeReceipt = { type: 'practice.start'; body: { attempt: AttemptView['attempt'] } };
 export type ExamReceipt = { type: 'answer.save'; body: SavedAnswer & { attempt_id: string } }
   | { type: 'attempt.submit'; body: SubmittedAttempt };
 export interface AttemptView {
@@ -190,6 +191,9 @@ export interface DesktopAPI {
   endRoom(input: { room_id: string }): Promise<Reply>;
   submitAttempt(input: { attempt_id: string }): Promise<Omit<Reply, 'body'> & { body: SubmittedAttempt | null }>;
   retryExam(input: { operation_id: string }): Promise<Reply>;
+  startPractice(input: { config: RoomConfig }): Promise<BodyReply<PracticeReceipt['body']>>;
+  retryPractice(input: { operation_id: string }): Promise<BodyReply<PracticeReceipt['body']>>;
+  getPracticeReceipt(input: { operation_id: string }): Promise<BodyReply<{ found: boolean; receipt: PracticeReceipt | null }>>;
   getExamReceipt(input: { operation_id: string }): Promise<Omit<Reply, 'body'> & { body: { found: boolean; receipt: ExamReceipt | null } | null }>;
   getPendingOperations(): Promise<{ items: PendingOperation[] }>;
   onPendingChanged(callback: () => void): () => void;
@@ -202,6 +206,7 @@ export const CHANNELS = {
   connect: 'exam:connect', status: 'exam:status', currentState: 'exam:current-state', register: 'exam:register', login: 'exam:login',
   logout: 'exam:logout', saveAnswer: 'exam:save-answer', pending: 'exam:pending',
   getAttempt: 'exam:attempt', listAttemptItems: 'exam:attempt-items',
+  startPractice: 'exam:practice-start', retryPractice: 'exam:practice-retry', getPracticeReceipt: 'exam:practice-receipt',
   retryExam: 'exam:retry-exam', submitAttempt: 'exam:submit-attempt', getExamReceipt: 'exam:operation-get',
   pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
   domainChanged: 'exam:domain-changed',

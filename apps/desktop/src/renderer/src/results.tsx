@@ -19,12 +19,12 @@ const decimals = new Intl.NumberFormat('vi-VN', { minimumFractionDigits: 2, maxi
  * @param onPersonal Mở điểm cá nhân từ bảng điểm phòng.
  * @param onBoard Mở bảng điểm phòng từ điểm cá nhân; chỉ truyền cho chủ phòng.
  */
-export function Results({ room, attemptId, released, connected, remaining, finalizedAt, onBack, onRefresh, onPersonal, onBoard }: {
-  room: RoomView; attemptId: string | null; released: boolean; connected: boolean; remaining: number;
+export function Results({ room, attemptId, released, connected, remaining, finalizedAt, onBack, onRefresh, onPersonal, onBoard, backLabel = '← Về phòng thi' }: {
+  room: RoomView | null; backLabel?: string; attemptId: string | null; released: boolean; connected: boolean; remaining: number;
   finalizedAt?: number | null;
   onBack: () => void; onRefresh: () => void; onPersonal?: () => void; onBoard?: () => void;
 }) {
-  const roomId = room.room.room_id;
+  const roomId = room?.room.room_id ?? null;
   const [data, setData] = useState<PublishedResult | RoomResults | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -33,7 +33,7 @@ export function Results({ room, attemptId, released, connected, remaining, final
   useEffect(() => {
     setData(null);
     setError('');
-    if (!released || !connected) {
+    if (!released || !connected || (attemptId === null && roomId === null)) {
       return;
     }
     let disposed = false;
@@ -42,10 +42,12 @@ export function Results({ room, attemptId, released, connected, remaining, final
     async function read(): Promise<void> {
       try {
         let request;
-        if (attemptId === null) {
+        if (attemptId === null && roomId !== null) {
           request = window.desktop.getRoomResults({ room_id: roomId });
-        } else {
+        } else if (attemptId !== null) {
           request = window.desktop.getResult({ attempt_id: attemptId });
+        } else {
+          return;
         }
         const reply = await request;
         if (disposed) {
@@ -110,11 +112,11 @@ export function Results({ room, attemptId, released, connected, remaining, final
   }
   const seconds = Math.max(0, Math.ceil(remaining / 1000));
   const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-  const config = room.room.config;
+  const config = room?.room.config;
 
   return <section className="results-page" aria-labelledby="results-title">
     <header className="results-heading">
-      <div><button className="link" onClick={onBack}>← Về phòng thi</button><h1 id="results-title" aria-live="polite">{title}</h1></div>
+      <div><button className="link" onClick={onBack}>{backLabel}</button><h1 id="results-title" aria-live="polite">{title}</h1></div>
       <div className="results-actions">
         <button className="secondary" disabled={!connected} onClick={() => {
           onRefresh();
@@ -129,7 +131,7 @@ export function Results({ room, attemptId, released, connected, remaining, final
     {connected && error && <p className="notice" role="status">{error}</p>}
     {connected && released && !personal && !board && !error && <p className="notice" role="status">Đang đọc kết quả…</p>}
 
-    {!released && <div className="results-wait">
+    {!released && room && config && <div className="results-wait">
       <div>
         <article className="results-hero">
           <span className="results-tag">✓ Đã xác nhận bài nộp</span>
@@ -160,13 +162,13 @@ export function Results({ room, attemptId, released, connected, remaining, final
         <p><strong>{personal.score.correct_count} / {personal.score.total_count}</strong></p>
         <progress aria-label="Số câu đúng" value={personal.score.correct_count} max={personal.score.total_count} />
       </article>
-      <article className="results-card"><h2>{room.room.name}</h2>
+      <article className="results-card"><h2>{room?.room.name ?? 'Luyện tập cá nhân'}</h2>
         <p>Thời điểm chốt: {dates.format(personal.finalized_at)}</p>
         <p>Cách kết thúc: {reasons[personal.finalize_reason]}</p>
       </article>
     </div>}
 
-    {board && <div className="results-board">
+    {board && room && <div className="results-board">
       <article className="results-hero"><span className="results-tag">✓ Đã công bố</span>
         <h2>{room.room.name}</h2><p>{board.items.length} thành viên có kết quả công bố</p>
       </article>
