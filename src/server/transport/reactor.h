@@ -28,6 +28,9 @@ typedef struct {
     void (*closed)(void *context, ReactorTarget target, const char *reason);
     /* NULL dùng CLOCK_MONOTONIC. Hook chỉ phục vụ test deadline không phải chờ thật. */
     uint64_t (*monotonic_ms)(void *context);
+    /* Chỉ đo test; root borrowed, không gọi lại reactor hoặc thay hành vi dispatch. */
+    void (*observe)(void *context, ReactorTarget target, const cJSON *root,
+                    const char *stage, size_t queue_peak_bytes);
 } ReactorHooks;
 
 /* Caller cấp ServerConfig đã validate và instance 32 hex từ Node ready thật.

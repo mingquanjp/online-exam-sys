@@ -47,6 +47,10 @@ typedef struct {
     size_t max_frames;
     size_t max_bytes;
     size_t control_reserve_bytes;
+    size_t peak_bytes; /* High-water buffer thực, không lấy mẫu theo timer. */
+    /* Hook đo test tùy chọn, borrowed tới khi trả về; không sửa queue/frame hoặc reenter. */
+    void (*sent_frame)(void *context, const TxFrame *frame);
+    void *sent_context;
 } TxQueue;
 
 /* ===== Đóng gói frame ===== */

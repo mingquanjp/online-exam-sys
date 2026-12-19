@@ -14,7 +14,7 @@ import sys
 import tempfile
 import unittest
 
-from driver import run, summarize
+from driver import Bot, run, summarize
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -56,6 +56,10 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
                     reply['request_id'] = '0' * 32
                 if self.mode == 'auth-error' and request['type'] == 'auth.login':
                     reply.update(ok=False, error={'code': 'INVALID_CREDENTIALS'})
+                if self.mode in ('expected-error', 'expected-unknown') and request['type'] == 'answer.save':
+                    reply.update(ok=False, effect='NONE', body=None, error={'code': 'BUSY'})
+                    if self.mode == 'expected-unknown':
+                        reply['effect'] = 'UNKNOWN'
                 event = {'v': 1, 'kind': 'event', 'type': 'room.changed'}
                 for value in [event, reply]:
                     payload = json.dumps(value).encode()
@@ -131,6 +135,25 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((request['type'], request['status'], request['code']),
                          ('answer.save', 'UNKNOWN', 'CancelledError'))
         self.assertTrue(observed[0].writer.is_closing())
+
+    async def test_declared_rejection_does_not_hide_unknown(self):
+        """Chỉ rejection NONE đã khai báo được trả về; UNKNOWN vẫn dừng behavior."""
+        for mode, expected in [('expected-error', 'EXPECTED_REJECTION'), ('expected-unknown', 'UNKNOWN')]:
+            self.mode = mode
+            trace = []
+            bot = Bot(1, '127.0.0.1', self.port, .5, trace)
+            bot.expected_errors = {'answer.save': ['BUSY']}
+            try:
+                await bot.connect()
+                if mode == 'expected-error':
+                    reply = await bot.request('answer.save', {}, operation_id='a' * 32)
+                    self.assertFalse(reply['ok'])
+                else:
+                    with self.assertRaises(RuntimeError):
+                        await bot.request('answer.save', {}, operation_id='a' * 32)
+                self.assertEqual(trace[-1]['status'], expected)
+            finally:
+                await bot.close()
 
     async def test_retry_keeps_one_logical_operation(self):
         trace = [dict(bot_id=1, type='answer.save', logical_id='op1', attempt=1,
