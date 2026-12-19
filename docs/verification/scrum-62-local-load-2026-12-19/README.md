@@ -109,11 +109,15 @@ Ba đợt 50 login đều trace PASS/0 drop; DB không có attempt/activity và 
 | --- | --- |
 | Queue còn chỗ nhưng mutex bị giữ có chủ đích | Bản trylock tạm FAIL đúng assertion; bản mutex_lock PASS, nhận/ghi đúng một dòng và không drop. Hook chỉ có trong EXAM_LOG_TESTING. |
 | Queue đầy, sink lỗi, rotation, stderr budget/EOF, shared vectors | Giữ các test hiện có; rotation không còn cần vòng retry che drop lúc khởi động. |
-| CMake build + CTest trên source cuối | macOS 10/10, Linux 10/10 PASS. Lượt đầu trong sandbox bị chặn bind socket; các kết quả này là lượt chạy lại với quyền loopback. |
+| CMake build + CTest trên snapshot sửa logger | macOS 10/10, Linux 10/10 PASS. Lượt đầu trong sandbox bị chặn bind socket; các kết quả này là lượt chạy lại với quyền loopback. |
 | `python3.11 -m unittest discover -s tools/load -p 'test_*.py' -v` | macOS 38/38, Linux 38/38 PASS. |
 | `node --test apps/business/tests/log.test.mjs apps/business/tests/load-metrics.test.mjs` | macOS 8/8, Linux 8/8 PASS, Node 24.15.0. |
 | `verify_exam.py --db ... --trace ...` trên bốn bản DB đã dừng | 4/4 PASS; kiểm lại hash artifact của cả bảy run đạt. |
 | `python3 tools/jira/prepare_backlog.py` | PASS_LOCAL_VALIDATION: 65 ticket, 101 dependency edges, không cycle; Jira mutations=0. |
+
+### Tính tương thích với main
+
+Bản bàn giao đã ghép main `43aaae3` (SCRUM-55), giữ nguyên phần quản trị và validator dùng chung. Kiểm lại trên macOS/Node 24.15.0: `npm run check` PASS, CTest 10/10, harness 38/38, desktop bridge/DTO 53/53 và business log/metrics/ngân hàng 14/14 PASS. Harness có ca C→Node→SQLite thật trên DB tạm. Chưa chạy lại toàn bộ lượt tải 900 giây sau lần ghép này; các số đo dài phía trên vẫn thuộc source snapshot đã pin.
 
 Bộ raw mới: `test-results/scrum-62-local-load-2026-12-19/raw-evidence-log-lock.tar.gz`, chứa source snapshot, script điều phối, các report/config/DB/log và log kiểm thử; không đưa raw/DB vào Git. Bộ raw cũ giữ nguyên. SHA-256 bộ mới: `b3ebed2110930af40415e52250fcb0a558acb4bee2713cabffba24c65c907fc2`.
 

@@ -11,17 +11,29 @@ const contents = { mainFrame: frame };
 const event = { sender: contents, senderFrame: frame };
 const request = (type = 'local.status', body = {}) => ({ v: 1, kind: 'request', request_id: 'a'.repeat(32), type, operation_id: null, body });
 
-test('S-013 kiểm filter, cursor và chỉ đưa trường dùng để duyệt qua preload', () => {
+test('S-013 kiểm bộ lọc, cursor và dữ liệu Admin cần để chỉnh sửa', () => {
   const filters = { topic_id: null, difficulty: 'EASY', active: false, after_id: null };
   assert.deepEqual(commandBody('admin.question.list', filters), { ...filters, limit: 20 });
   assert.throws(() => commandBody('admin.question.list', { ...filters, role: 'ADMIN' }));
   const row = { question_id: '9007199254740993', topic_id: '2', difficulty: 'EASY', prompt: 'Câu hỏi', active: true };
+  const question = { ...row, options: { A: 'a', B: 'b', C: 'c', D: 'd' }, correct_option: 'A', version: 1 };
   const response = { ...request('admin.question.list'), ok: true, effect: 'NONE', replayed: false, error: null,
-    body: { items: [{ ...row, options: { A: 'a', B: 'b', C: 'c', D: 'd' }, correct_option: 'A', version: 1 }],
+    body: { items: [question],
       has_more: true, next_after: row.question_id } };
-  assert.deepEqual(publicReply(response).body, { items: [row], has_more: true, next_after: row.question_id });
+  assert.deepEqual(publicReply(response).body, { items: [question], has_more: true, next_after: row.question_id });
   assert.throws(() => publicReply({ ...response, effect: 'APPLIED' }));
   assert.throws(() => publicReply({ ...response, body: { ...response.body, next_after: null } }));
+});
+
+test('ghi ngân hàng kiểm version, giới hạn byte và không nhận nội dung thừa trong biên nhận', () => {
+  const update = { topic_id: '2', name: ' Mạng ', active: false, expected_version: 1 };
+  assert.deepEqual(commandBody('admin.topic.update', update), { ...update, name: 'Mạng' });
+  assert.throws(() => commandBody('admin.topic.update', { ...update, expected_version: '1' }));
+  assert.throws(() => commandBody('admin.topic.create', { name: 'ệ'.repeat(34) }));
+  const saved = { topic_id: '2', version: 2 };
+  const ack = { ...request('admin.topic.update'), ok: true, effect: 'APPLIED', replayed: true, error: null, body: saved };
+  assert.deepEqual(publicReply(ack).body, saved);
+  assert.throws(() => publicReply({ ...ack, body: { ...saved, name: 'Mạng' } }));
 });
 
 test('IPC bài thi kiểm cursor và chỉ nhận snapshot công khai', () => {

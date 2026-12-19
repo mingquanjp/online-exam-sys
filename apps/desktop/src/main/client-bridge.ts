@@ -2,8 +2,8 @@ import { ROOM_WRITES } from './room-dto.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { ClientConfig } from '../../../business/src/config/config.js';
-import { exactKeys, enumeration, integer, text, id } from '../../../business/src/validation/schema.js';
-import type { ClientStatus, ExamReceipt, PendingOperation, Reply } from '../shared/desktop-api.js';
+import { exactKeys, enumeration, integer, text, id, ValidationError } from '../../../business/src/validation/schema.js';
+import type { ClientStatus, ExamReceipt, PendingOperation, Reply, BankReceipt } from '../shared/desktop-api.js';
 import { ACCOUNT_READS, COMMANDS, AUTH_STATES, TRANSPORTS, commandBody, publicUser, publicReply, type Command } from './client-dto.js';
 import { IpcInput, IpcOutput, encodeIpc, drainDiagnostics } from './client-stream.js';
 
@@ -101,15 +101,32 @@ export class ClientBridge {
 
   /**
    * @brief Nhận một ý định đã qua source guard; main cấp IPC/op ID, không chờ renderer giữ Promise.
+   * @param type Lệnh đã khai báo trong whitelist.
+   * @param value Input được kiểm theo lệnh trước khi chuyển cho C.
+   * @param receiptScope Giới hạn loại biên nhận theo API đọc do preload gọi.
+   * @returns ACK, lỗi local hoặc kết quả chưa rõ nếu mất phản hồi sau khi chuyển lệnh.
    * @note API nội bộ, không xuất type hoặc envelope tùy ý qua preload. Không tự retry/replay.
    */
-  request(type: Command, value: unknown): Promise<Reply> {
+  request(type: Command, value: unknown, receiptScope?: 'exam' | 'bank'): Promise<Reply> {
     enumeration(type, COMMANDS, 'type');
-    const body = commandBody(type, value);
     const roomWrite = ROOM_WRITES.includes(type as (typeof ROOM_WRITES)[number]);
     const ref = { request_id: randomBytes(16).toString('hex'), operation_id: null as string | null, type };
+    const bankWrite = type.startsWith('admin.') && !ACCOUNT_READS.includes(type);
+    let body: Record<string, unknown>;
+    try {
+      body = commandBody(type, value);
+    } catch (error) {
+      if (!bankWrite || !(error instanceof ValidationError)) {
+        throw error;
+      }
+      const reply = localFailure(ref, 'INVALID_ARGUMENT');
+      if (reply.error !== null && error.field !== null) {
+        reply.error.details.field = error.field;
+      }
+      return Promise.resolve(reply);
+    }
     const examWrite = type === 'answer.save' || type === 'attempt.submit';
-    if (examWrite || roomWrite) {
+    if (examWrite || roomWrite || bankWrite) {
       ref.operation_id = randomBytes(16).toString('hex');
     }
     if (this.failed || this.exited || this.state.bridge !== 'READY' || (this.closing && type !== 'local.shutdown')) {
@@ -136,11 +153,17 @@ export class ClientBridge {
       }
       return Promise.resolve(localFailure(ref, 'LOCAL_QUEUE_FULL'));
     }
-    if ((examWrite || roomWrite || ACCOUNT_READS.includes(type)) &&
+    if ((examWrite || roomWrite || bankWrite || ACCOUNT_READS.includes(type)) &&
         this.state.auth !== 'AUTHENTICATED') {
       return Promise.resolve(localFailure(ref, 'LOCAL_AUTH_REQUIRED'));
     }
+    if (type.startsWith('admin.') && this.state.user?.role !== 'ADMIN') {
+      return Promise.resolve(localFailure(ref, 'FORBIDDEN'));
+    }
     const items = this.getPendingOperations().items;
+    if (bankWrite && items.some((item) => item.operation_id !== null && item.type.startsWith('admin.'))) {
+      return Promise.resolve(localFailure(ref, 'LOCAL_OPERATION_PENDING'));
+    }
     if (examWrite && items.some((item) => item.resource_id === body.attempt_id &&
         (item.type === 'attempt.submit' || (type === 'attempt.submit' && item.type === 'answer.save')))) {
       return Promise.resolve(localFailure(ref, 'LOCAL_OPERATION_PENDING'));
@@ -150,6 +173,13 @@ export class ClientBridge {
       const tracked = items.find((item) => item.operation_id === body.operation_id && item.status === 'UNKNOWN');
       if (tracked === undefined) {
         return Promise.resolve(localFailure(ref, 'INVALID_ARGUMENT'));
+      }
+      if ((receiptScope === 'bank' && !tracked.type.startsWith('admin.')) ||
+          (receiptScope === 'exam' && tracked.type !== 'answer.save' && tracked.type !== 'attempt.submit')) {
+        return Promise.resolve(localFailure(ref, 'INVALID_ARGUMENT'));
+      }
+      if (tracked.type.startsWith('admin.') && this.state.user?.role !== 'ADMIN') {
+        return Promise.resolve(localFailure(ref, 'FORBIDDEN'));
       }
       receiptFor = this.pending.get(tracked.request_id);
     }
@@ -169,6 +199,11 @@ export class ClientBridge {
       if (type === 'answer.save') {
         item.position = body.position as number;
         item.selected_option = body.selected_option as string;
+      }
+      if (type === 'admin.topic.update') {
+        item.resource_id = body.topic_id as string;
+      } else if (type === 'admin.question.update') {
+        item.resource_id = body.question_id as string;
       }
       if (type.startsWith('room.')) {
         item.resource_id = (body.room_id as string | undefined) ?? null;
@@ -284,6 +319,10 @@ export class ClientBridge {
       this.finish(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
       return;
     }
+    if (reply.type.startsWith('admin.') && ACCOUNT_READS.includes(reply.type) && this.state.user?.role !== 'ADMIN') {
+      this.finish(p, localFailure(p.item, 'FORBIDDEN'));
+      return;
+    }
     if (reply.type === 'state.get' && p.writeVersion !== this.writeVersion) {
       // Pending đổi giữa lượt đọc: caller phải đọc registry + state mới trước mở sửa.
       this.finish(p, localFailure(p.item, 'LOCAL_OPERATION_PENDING'));
@@ -304,11 +343,26 @@ export class ClientBridge {
     }
     if (reply.ok && p.receiptFor && reply.body?.found === true) {
       const tracked = p.receiptFor.item;
-      const receipt = reply.body.receipt as ExamReceipt;
-      if (receipt.type !== tracked.type || receipt.body.attempt_id !== tracked.resource_id ||
-          (receipt.type === 'answer.save' &&
-            (receipt.body.position !== tracked.position || receipt.body.selected_option !== tracked.selected_option))) {
-        throw new Error('IPC receipt correlation');
+      const receipt = reply.body.receipt as ExamReceipt | BankReceipt;
+      if (receipt.type !== tracked.type) {
+        throw new Error('IPC receipt type');
+      }
+      if ('attempt_id' in receipt.body) {
+        if (receipt.body.attempt_id !== tracked.resource_id ||
+            (receipt.type === 'answer.save' &&
+              (receipt.body.position !== tracked.position || receipt.body.selected_option !== tracked.selected_option))) {
+          throw new Error('IPC receipt correlation');
+        }
+      } else if (tracked.resource_id !== null) {
+        let resourceId: string;
+        if ('topic_id' in receipt.body) {
+          resourceId = receipt.body.topic_id;
+        } else {
+          resourceId = receipt.body.question_id;
+        }
+        if (resourceId !== tracked.resource_id) {
+          throw new Error('IPC bank receipt correlation');
+        }
       }
       this.pending.delete(tracked.request_id);
       this.writeVersion++;

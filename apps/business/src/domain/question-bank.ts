@@ -1,11 +1,10 @@
 import { withTransaction, type TransactionResult } from '../storage/database.js';
 import { OperationsRepository, type OperationReceipt } from '../storage/operations-repository.js';
-import { DIFFICULTIES, OPTIONS, QuestionsRepository, type Question, type QuestionDraft, type QuestionFilters } from '../storage/questions-repository.js';
+import { QuestionsRepository, type Question, type QuestionFilters } from '../storage/questions-repository.js';
 import type { DbId, DbReadContext } from '../storage/storage-types.js';
-import { TopicsRepository, type Topic, type TopicChange } from '../storage/topics-repository.js';
-import {
-  boolean, enumeration, exactKeys, id, integer, nullableId, optionalInteger, text, ValidationError,
-} from '../validation/schema.js';
+import { TopicsRepository, type Topic } from '../storage/topics-repository.js';
+import { ValidationError } from '../validation/schema.js';
+import { adminTopicListBody, MAX_VERSION, parseQuestionWrite, parseTopicWrite } from '../validation/admin-bank.js';
 import { adminQuestionListBody } from '../validation/question-reads.js';
 import { channelLimits } from '../validation/strict-json.js';
 import { canonicalOperation } from './operation-fingerprint.js';
@@ -13,50 +12,16 @@ import { canonicalOperation } from './operation-fingerprint.js';
 type Authority = { user_id: DbId; role: 'ADMIN' | 'USER' };
 type QuestionWrite = 'admin.question.create' | 'admin.question.update';
 type TopicWrite = 'admin.topic.create' | 'admin.topic.update';
-type Change = { question_id: DbId; expected_version: number };
 type SavedEntry = { question_id: DbId; version: number } | { topic_id: DbId; version: number };
 type BankWriteResult = { body: SavedEntry; replayed: boolean };
 type TopicPage = { items: Topic[]; next_after: DbId | null; has_more: boolean };
 type QuestionPage = { items: Question[]; next_after: DbId | null; has_more: boolean };
 
-const MAX_VERSION = 2147483647;
-const QUESTION_FIELDS = ['topic_id', 'difficulty', 'prompt', 'options', 'correct_option', 'active'];
 // request_id có đúng 32 byte ASCII; trừ null (4 byte) để chừa đúng chi phí envelope NET.
 const LIST_BODY_BYTES = channelLimits('NET').bytes - (Buffer.byteLength(JSON.stringify({
   v: 1, kind: 'response', request_id: '0'.repeat(32), type: 'admin.question.list',
   operation_id: null, ok: true, effect: 'NONE', replayed: false, body: null, error: null,
 })) - 4);
-
-/**
- * @brief Kiểm toàn bộ nội dung câu, gồm số byte UTF-8 của prompt và bốn phương án.
- * @param type Lệnh tạo hoặc sửa đã phân loại ở dispatcher.
- * @param body Object từ request đã giải mã.
- * @returns Nội dung để lưu và ID/version khi sửa.
- */
-function parseWrite(type: QuestionWrite, body: unknown): { draft: QuestionDraft; change: Change | null } {
-  let fields = QUESTION_FIELDS;
-  if (type === 'admin.question.update') {
-    fields = [...QUESTION_FIELDS, 'question_id', 'expected_version'];
-  }
-  const row = exactKeys(body, fields);
-  const options = exactKeys(row.options, OPTIONS, [], 'options');
-  const textRules = { allowLineTab: true };
-  const draft = {
-    topic_id: id(row.topic_id, 'topic_id'), difficulty: enumeration(row.difficulty, DIFFICULTIES, 'difficulty'),
-    prompt: text(row.prompt, 'prompt', 1, 4096, textRules),
-    options: {
-      A: text(options.A, 'options.A', 1, 1024, textRules), B: text(options.B, 'options.B', 1, 1024, textRules),
-      C: text(options.C, 'options.C', 1, 1024, textRules), D: text(options.D, 'options.D', 1, 1024, textRules),
-    },
-    correct_option: enumeration(row.correct_option, OPTIONS, 'correct_option'), active: boolean(row.active, 'active'),
-  };
-  let change: Change | null = null;
-  if (type === 'admin.question.update') {
-    change = { question_id: id(row.question_id, 'question_id'),
-      expected_version: integer(row.expected_version, 0, MAX_VERSION, 'expected_version') };
-  }
-  return { draft, change };
-}
 
 /**
  * @brief Đổi lỗi schema thành lỗi nghiệp vụ, không trả giá trị đầu vào.
@@ -106,13 +71,9 @@ export class QuestionBank {
       return { ok: false, error: { code: 'FORBIDDEN', effect: 'NONE' } };
     }
     try {
-      const row = exactKeys(body, ['active', 'after_id'], ['limit']);
-      let active: boolean | null = null;
-      if (row.active !== null) {
-        active = boolean(row.active, 'active');
-      }
-      const limit = optionalInteger(row, 'limit', 20, 1, 20);
-      const rows = this.topics.list({ active, after_id: nullableId(row.after_id, 'after_id'), limit });
+      const filters = adminTopicListBody(body);
+      const { limit } = filters;
+      const rows = this.topics.list(filters);
       // 20 tên, mỗi tên tối đa 100 byte, luôn vừa một frame NET kể cả sau escape.
       const items = rows.slice(0, limit);
       const has_more = rows.length > limit;
@@ -143,23 +104,13 @@ export class QuestionBank {
     if (authority.role !== 'ADMIN') {
       return { ok: false, error: { code: 'FORBIDDEN', effect: 'NONE' } };
     }
-    let name: string;
-    let change: TopicChange | null = null;
+    let payload: ReturnType<typeof parseTopicWrite>;
     try {
-      let fields = ['name'];
-      if (type === 'admin.topic.update') {
-        fields = ['name', 'topic_id', 'expected_version', 'active'];
-      }
-      const row = exactKeys(body, fields);
-      name = text(row.name, 'name', 1, 100, { trim: true });
-      if (type === 'admin.topic.update') {
-        change = { topic_id: id(row.topic_id, 'topic_id'),
-          expected_version: integer(row.expected_version, 0, MAX_VERSION, 'expected_version'),
-          active: boolean(row.active, 'active') };
-      }
+      payload = parseTopicWrite(body, type === 'admin.topic.update');
     } catch (error) {
       return invalidBody(error);
     }
+    const { name, change } = payload;
 
     return this.commitWrite(authority, type, operationId, { name, ...change }, now, () => {
       let version = 1;
@@ -241,9 +192,9 @@ export class QuestionBank {
     if (authority.role !== 'ADMIN') {
       return { ok: false, error: { code: 'FORBIDDEN', effect: 'NONE' } };
     }
-    let payload: ReturnType<typeof parseWrite>;
+    let payload: ReturnType<typeof parseQuestionWrite>;
     try {
-      payload = parseWrite(type, body);
+      payload = parseQuestionWrite(body, type === 'admin.question.update');
     } catch (error) {
       return invalidBody(error);
     }
