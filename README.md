@@ -93,7 +93,9 @@ ctest --preset dev
 CMake tải cJSON pin checksum, libsodium từ package manager. SQLite dùng module
 node:sqlite của Node 24.15.0 trong apps/business.
 `exam-client --config <client.json>` đã có vòng IPC/TCP, hello/ping, mapping,
-timeout/retry giới hạn và lọc token. Child đợi framed `local.connect` qua stdin,
+timeout/retry giới hạn và lọc token. SCRUM-53 bổ sung reconnect có backoff và
+resume phiên cùng instance; pending/sync bài tiếp tục ở các ticket recovery.
+Child đợi framed `local.connect` qua stdin,
 không tự kết nối khi chạy CLI. Xem [hướng dẫn client](src/client/README.md).
 Kiểm binary client độc lập bằng `npm run test:client` sau khi build native.
 

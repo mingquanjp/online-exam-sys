@@ -1,5 +1,5 @@
 /** @file client.h
- * @brief Một vòng poll cho pipe IPC và TCP; không thực thi nghiệp vụ hoặc tự resume.
+ * @brief Một vòng poll cho pipe IPC và TCP; reconnect/resume nội bộ, không thực thi nghiệp vụ.
  */
 #ifndef EXAM_CLIENT_H
 #define EXAM_CLIENT_H
