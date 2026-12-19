@@ -26,6 +26,9 @@ export async function createExamPeer({ holdAnswers = false, dropSubmitAck = fals
         } else if (r.type === 'auth.login') {
           body = { user, resume_token: 'c'.repeat(64), idle_ttl_ms: 86400000 };
           effect = 'APPLIED';
+        } else if (r.type === 'auth.resume') {
+          body = { user, idle_ttl_ms: 86400000 };
+          effect = 'APPLIED';
         } else if (r.type === 'answer.save') {
           if (holdAnswers) {
             continue;
@@ -51,6 +54,10 @@ export async function createExamPeer({ holdAnswers = false, dropSubmitAck = fals
           }
         } else if (r.type === 'state.get') {
           body = { user, activity: { kind: 'NONE', room_id: null, attempt_id: null }, server_time_ms: 10 };
+        } else if (r.type === 'room.list') {
+          body = { items: [], next_after: null, has_more: false };
+        } else if (r.type === 'catalog.list') {
+          body = { items: [], next_after: null, has_more: false, all_available: { easy: 0, medium: 0, hard: 0 } };
         } else if (r.type === 'attempt.get') {
           body = { attempt: { attempt_id: r.body.attempt_id, room_id: '1', total_count: 1, writable: true,
             remaining_ms: 50000, kind: 'EXAM', state: 'OPEN', started_at: 10, deadline_at: 60010,

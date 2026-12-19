@@ -47,6 +47,9 @@ typedef struct {
     BpRouter *router;
     LogWriter *log;
     LogStderr stderr_reader;
+    const char *load_run_id;
+    size_t bp_peak, tcp_peak;
+    uint64_t last_metric_ms;
 } Launcher;
 
 static volatile sig_atomic_t stop_requested;
@@ -68,6 +71,69 @@ static uint64_t monotonic_ms(void) {
         abort();
     }
     return (uint64_t)value.tv_sec * 1000 + (uint64_t)value.tv_nsec / 1000000;
+}
+
+/** @brief Ghi metadata đo test bằng logger có bound; lỗi log không sửa kết quả request.
+ * @param[in,out] context Launcher sở hữu logger; chỉ bật khi có run ID hex hợp lệ.
+ * @param[in] target Identity nội bộ, không lấy user/role từ request.
+ * @param[in] root NET borrowed đã validate, không serialize body/token.
+ * @param[in] stage Literal nội bộ, được logger kiểm allowlist.
+ * @param[in] queue_peak_bytes Peak buffer từng TCP, không là tổng RSS/credit BP.
+ */
+static void observe_load(void *context, ReactorTarget target, const cJSON *root,
+                         const char *stage, size_t queue_peak_bytes) {
+    Launcher *l = context;
+    if (!l->load_run_id) {
+        return;
+    }
+    char connection[21];
+    snprintf(connection, sizeof connection, "%" PRIu64, target.connection_id);
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        return;
+    }
+    LogRecord record = {.severity = LOG_INFO, .event = LOG_LOAD_METRIC,
+        .run_id = l->load_run_id, .stage = stage,
+        .mono_us = (uint64_t)now.tv_sec * 1000000 + (uint64_t)now.tv_nsec / 1000};
+    if (target.connection_id) {
+        record.connection_id = connection;
+        record.generation = target.generation;
+    }
+    if (root) {
+        record.request_id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "request_id"));
+        record.operation_id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "operation_id"));
+    }
+    log_emit(l->log, &record);
+    size_t peak = l->tx.peak_bytes;
+    if (peak > l->bp_peak) {
+        l->bp_peak = peak;
+        record.stage = "bp_tx_bytes";
+        record.value = peak;
+        log_emit(l->log, &record);
+    }
+    if (queue_peak_bytes > l->tcp_peak) {
+        l->tcp_peak = queue_peak_bytes;
+        record.stage = "tcp_tx_bytes";
+        record.value = queue_peak_bytes;
+        log_emit(l->log, &record);
+    }
+}
+
+/** @brief TX gọi sau byte cuối của BP request; không thay ownership frame hoặc credit. */
+static void observe_bp_sent(void *context, const TxFrame *frame) {
+    cJSON *root = cJSON_ParseWithLength((const char *)frame->data + 4, frame->len - 4);
+    if (root) {
+        const char *kind = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "kind"));
+        if (kind && strcmp(kind, "request") == 0) {
+            const char *connection = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "connection_id"));
+            const cJSON *generation = cJSON_GetObjectItemCaseSensitive(root, "generation");
+            if (connection && generation) {
+                ReactorTarget target = {strtoumax(connection, NULL, 10), (uint32_t)generation->valueint};
+                observe_load(context, target, cJSON_GetObjectItemCaseSensitive(root, "payload"), "bp_sent", 0);
+            }
+        }
+        cJSON_Delete(root);
+    }
 }
 
 /** @brief Đóng descriptor thuộc launcher và bỏ nó khỏi các lượt poll sau.
@@ -405,6 +471,7 @@ static ReactorAdmission peer_request(void *context, ReactorTarget target, const 
     cJSON_Delete(root);
     tx_frame_free(&frame);
     if (accepted) {
+        observe_load(l, target, request, "bp_enqueue", 0);
         return REACTOR_ACCEPTED;
     }
     return REACTOR_BUSY;
@@ -453,6 +520,9 @@ static bool receive_frame(Launcher *l, const RxFrame *frame) {
         if (ok) {
             strcpy(l->instance, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "server_instance_id")));
             ReactorHooks hooks = {.context = l, .opened = peer_opened, .request = peer_request, .closed = peer_closed};
+            if (l->load_run_id) {
+                hooks.observe = observe_load;
+            }
             l->reactor = reactor_create(&l->config, l->instance, hooks);
             if (l->reactor) {
                 l->router = bp_router_create(l->reactor);
@@ -573,6 +643,14 @@ static bool io_step(Launcher *l) {
         return false;
     }
     uint64_t now = monotonic_ms();
+    if (l->load_run_id && now - l->last_metric_ms >= 1000) {
+        l->last_metric_ms = now;
+        LogStats stats = log_writer_stats(l->log);
+        LogRecord metric = {.severity = LOG_INFO, .event = LOG_LOAD_METRIC,
+            .run_id = l->load_run_id, .stage = "log_dropped", .mono_us = now * 1000,
+            .value = stats.dropped_log};
+        log_emit(l->log, &metric);
+    }
     if ((tx_pending(&l->tx) && now - l->write_progress >= BP_STALL_MS) ||
         (l->frame_started && now - l->frame_started >= l->config.rx_frame_timeout_ms)) {
         return false;
@@ -732,6 +810,18 @@ int launcher_run(const char *config_path) {
         return EXIT_FAILURE;
     }
     l.log = log_writer_create(l.config.log_directory);
+    const char *run_id = getenv("EXAM_LOAD_RUN_ID");
+    const char *run_text = "";
+    if (run_id && strnlen(run_id, 33) == 32) {
+        run_text = run_id;
+    }
+    cJSON *run = cJSON_CreateString(run_text);
+    if (json_hex_id(run)) {
+        l.load_run_id = run_id;
+        l.tx.sent_frame = observe_bp_sent;
+        l.tx.sent_context = &l;
+    }
+    cJSON_Delete(run);
     struct sigaction action = {.sa_handler = request_stop}, old_int, old_term;
     sigemptyset(&action.sa_mask);
     stop_requested = 0;

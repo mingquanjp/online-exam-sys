@@ -1,0 +1,109 @@
+"""Kiểm runner/scheduler/trace trên server C→BP→Node→SQLite thật, DB seed tạm."""
+import asyncio
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from driver import EXAM_CONFIG, run, exam_behavior
+from report import enrich, read_metrics
+from schedule import Schedule, make_plan
+from verify_exam import verify
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests'))
+from launcher_test import wait_for
+
+
+class ProfileIntegrationTests(unittest.TestCase):
+    def test_scheduled_saves_and_cross_process_metrics(self):
+        binary = ROOT / 'build/dev/bin/exam-server'
+        with tempfile.TemporaryDirectory(prefix='exam-profile-') as temp:
+            directory = Path(temp)
+            with socket.socket() as probe:
+                probe.bind(('127.0.0.1', 0))
+                port = probe.getsockname()[1]
+            config = directory / 'server.json'
+            config.write_text(json.dumps({'bind_host': '127.0.0.1', 'port': port,
+                'database_path': str(directory / 'test.sqlite3'), 'log_directory': str(directory / 'logs'),
+                'node_executable': shutil.which('node'),
+                'business_entry_path': str(ROOT / 'apps/business/dist/main.js')}))
+            password = secrets.token_urlsafe(16)
+            seeded = subprocess.run([str(binary), '--seed', 'S', '--config', str(config)],
+                                    input=f'{secrets.token_urlsafe(16)}\n{password}\n', text=True,
+                                    capture_output=True, timeout=45)
+            self.assertEqual(seeded.returncode, 0, 'temporary seed failed')
+            run_id = secrets.token_hex(16)
+            child = subprocess.Popen([str(binary), '--config', str(config)],
+                                     env={**os.environ, 'EXAM_LOAD_RUN_ID': run_id},
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            grouped_report = None
+            try:
+                def ready():
+                    """Probe listener test, không tạo hoặc sửa dữ liệu."""
+                    try:
+                        with socket.create_connection(('127.0.0.1', port), timeout=.1):
+                            return True
+                    except OSError:
+                        return False
+                wait_for(ready)
+                for dataset, duration, interval, expected_saves, questions in [
+                    ('S', 6, 1, 30, 30), ('M', 6, 1, 30, 100)]:
+                    with self.subTest(dataset=dataset):
+                        plan = make_plan('steady50', 12, dataset)
+                        plan['bots'] = plan['bots'][:5]
+                        # Chỉ kiểm config M 100 câu trên seed S hợp lệ, không nghiệm thu max-text M.
+                        schedule = Schedule(plan, duration=duration, interval=interval)
+                        accounts = [f'seed_user_{index:02d}' for index in range(1, 6)]
+                        groups = None
+                        if dataset == 'S':
+                            groups = [{'kind': 'EXAM', 'bots': count, 'config': EXAM_CONFIG} for count in (2, 3)]
+                        report = asyncio.run(run('127.0.0.1', port, accounts, password, schedule=schedule,
+                                                 behavior=exam_behavior(schedule), run_id=run_id, groups=groups))
+                        self.assertEqual(report['status'], 'PASS', {
+                            'bots': report['bots'], 'schedule': report['schedule'], 'steady': report.get('steady')})
+                        self.assertEqual(report['steady']['logical_operations'], expected_saves)
+                        self.assertEqual(report['steady']['outcomes'], {'ACK': expected_saves})
+                        self.assertTrue(report['schedule']['preview'])
+                        self.assertEqual(report['steady']['latency_gate'], 'NOT_RUN')
+                        for bot in report['bots']:
+                            self.assertEqual(bot['exam']['questions'], questions)
+                            self.assertGreater(bot['exam']['items_payload_bytes'], 0)
+                        if dataset == 'S':
+                            grouped_report = report
+                            self.assertEqual([bot['exam']['group_id'] for bot in report['bots']], [1, 1, 2, 2, 2])
+                            self.assertEqual(len({bot['exam']['room_id'] for bot in report['bots']}), 2)
+                            self.assertTrue(any(row.get('phase') == 'read' for row in report['trace']))
+                            self.assertTrue(any(row.get('phase') == 'ping' for row in report['trace']))
+            finally:
+                child.send_signal(signal.SIGTERM)
+                child.wait(timeout=15)
+            self.assertEqual(child.returncode, 0)
+            self.assertIsNotNone(grouped_report)
+            with closing(sqlite3.connect(f'{(directory / "test.sqlite3").as_uri()}?mode=ro', uri=True)) as db:
+                db.row_factory = sqlite3.Row
+                checked = verify(db, grouped_report)
+            self.assertEqual(checked['status'], 'PASS', checked['failures'])
+            metrics, invalid = read_metrics(directory / 'logs', run_id)
+            enriched = enrich(report, metrics, invalid)
+            self.assertEqual(invalid, 0)
+            # Logger có quyền drop: coverage thiếu phải BLOCKED, không giả PASS để đủ AC.
+            stages = {row['stage'] for row in metrics}
+            for stage in ['net_frame', 'bp_enqueue', 'bp_sent', 'node_dispatch', 'commit_done',
+                          'node_response', 'bp_response', 'tcp_enqueue', 'auth_running']:
+                self.assertIn(stage, stages)
+            self.assertGreater(len([row for row in metrics if row['stage'] == 'commit_done']), 0)
+            self.assertNotIn(password, json.dumps(enriched))
+            self.assertEqual(enriched['acceptance']['AC-16'], 'NOT_RUN')
+            if any(count != enriched['server_metrics']['expected_correlated_requests']
+                   for count in enriched['server_metrics']['coverage'].values()):
+                self.assertEqual(enriched['server_metrics']['status'], 'BLOCKED')

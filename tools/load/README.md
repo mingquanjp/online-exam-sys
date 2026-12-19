@@ -1,4 +1,4 @@
-# Driver và đối soát ca thi TCP
+# Driver và kiểm tải NET
 
 Python **3.11+**, chỉ dùng thư viện chuẩn (`asyncio.Barrier` có từ 3.11).
 Đây là công cụ kiểm thử NET đã cho phép ở 04 §6, không thay client C sản phẩm.
@@ -7,13 +7,14 @@ login xong mới chạy behavior, cùng giữ stream tới khi nhóm hoàn tất
 
 ## Chạy
 
-Build server và business theo hướng dẫn setup. Tạo **DB test riêng** bằng
-[lệnh seed S](../../db/seeds/README.md) khi server dừng, rồi chạy server test:
+Build server và business theo hướng dẫn setup. Dùng **DB test riêng**, seed
+S bằng CLI hiện có khi server dừng (không seed lên DB đang sử dụng):
 
 ```sh
 npm run build:business
 npm run configure:native
 npm run build:native
+build/dev/bin/exam-server --seed S --config /absolute/test/server.json
 build/dev/bin/exam-server --config /absolute/test/server.json
 ```
 
@@ -112,16 +113,10 @@ và cleanup, behavior gọi `await bot.request(type, body, operation_id=None,
 logical_id=None)`; nhận response đầy đủ **chỉ trong RAM**. Một bot chỉ gửi một
 request đang chờ tại một thời điểm; không gọi request song song trên cùng bot.
 
-Context có `run_id`, `seed`, `random` (Random riêng từng bot, tái lập từ seed + bot ID),
+Context có `seed`, `random` (Random riêng từng bot, tái lập từ seed + bot ID),
 `barrier` (`await context['barrier'].wait()`, chỉ gồm bot auth thành công).
-Có thể dùng `asyncio.sleep` với deadline monotonic cho lịch tiếp theo. Behavior
-mặc định giới hạn `4 * timeout` giây. T32 có thể truyền `behavior_timeout`
-và `groups` kèm coroutine `workload(bot, context, attempt, positions, save)`
-cho `run`. Sau khi bot nhận đủ đề, coroutine nhận `group_id` trong context,
-gọi `await save(position)` để dùng lại revision, hoặc `bot.request` cho read/ping.
-Mỗi lần `save` trả ACK, body và operation ID. Coroutine trả về sau khi các lượt
-gửi hoàn tất để behavior đọc lại, nộp và lấy kết quả. T32 sở hữu lịch gửi, nhãn
-đo và heartbeat cho ca dài.
+Probe S1 giữ giới hạn `4 * timeout` giây. Scheduler steady/burst SCRUM-58 và
+cửa sổ dài được mô tả bên dưới; behavior S2 dùng scheduler chung thay sleep sau ACK.
 Barrier bị thiếu peer được timeout behavior giải phóng, không treo runner.
 
 Request ghi request ID mới mỗi lần gửi. Nếu behavior chủ động retry một thao
@@ -168,5 +163,182 @@ replay, nộp bài và report. Fixture TCP kiểm split frame/event/correlation,
 connection/auth failure, timeout/EOF, đếm logical/retry và không lộ secret.
 Run thực cần ghi commit/build, config test, Python/Node/SQLite, máy/topology
 cùng report. Kết quả loopback 5 bot không thay LAN hai máy, oracle hay 50
-thí sinh; các profile/lịch 9000 save và phép đo tài nguyên đầy đủ thuộc T24/T32/T61.
+thí sinh. Lịch/metrics S2 ở phần dưới; behavior/oracle tổng quát và các lượt
+nghiệm thu được ghép trong những ticket consumer.
 Các probe echo cũ ở tools/ giữ nguyên, không dùng làm nghiệm thu sản phẩm.
+
+## Scheduler và số đo Sprint 2 — SCRUM-58
+
+Dùng tiếp runner và `Bot.request()` ở trên. Python vẫn là công cụ kiểm NET;
+TCP của ứng dụng vẫn do C sở hữu. Không cần cài package Python.
+
+### Profile và lịch
+
+| `--profile` | Nhóm khỏe | Steady saves dự kiến |
+| --- | --- | --- |
+| `steady50` | 50 thi cùng phòng | 9000 |
+| `steady49` | 49 người khỏe | 8820 |
+| `mixed` | 30 phòng A / 10 phòng B / 10 luyện tập | 5400 / 1800 / 1800 |
+| `login-burst` | 50 tài khoản đăng nhập | Không phải ca save |
+
+Xem lịch trước khi tác động server:
+
+```sh
+python3.11 tools/load/driver.py --profile mixed --seed 42 --dataset S \
+  --plan-only --output test-results/load-plan.json
+```
+
+Phase sinh một lần từ seed; save tại `T0 + 5*k + phase`, k=0..179. Setup/sync
+xong mới mở barrier T0; mỗi bài phải còn ít nhất 905 giây tại T0. Read RoomView
+mỗi 5 giây, ping mỗi 10 giây có phase riêng. Một request/bot đang chờ; slot
+bị pending hoặc đã qua cửa sổ 5 giây được ghi MISSED, không gửi bù. Lag thực
+được ghi kể cả slot vẫn gửi được. Lỗi callback dừng các slot tiếp theo của bot,
+không đoán revision sau UNKNOWN. Drain 5 giây chỉ chờ kết quả đã gửi.
+
+Behavior thi S1 được tái sử dụng cho ca một phòng `steady50`/`steady49`; đổi lại
+các câu đã trả lời để chạy đủ cửa sổ. Dùng DB test seed S đã chuẩn bị, tài khoản
+USER khác nhau và cùng run ID với server:
+
+```sh
+python3.11 tools/load/driver.py --host SERVER_IP --port 5550 \
+  --accounts /absolute/test/accounts.json --profile steady50 --seed 42 \
+  --dataset S --run-id RUN_ID_32_HEX --manifest /absolute/test/environment.json \
+  --output test-results/RUN_ID/driver.json
+```
+
+Thay `SERVER_IP`, port và `RUN_ID_32_HEX` bằng giá trị test. Mật khẩu nhập tại
+prompt, không đưa vào argv/manifest. `--dataset M` ghi đúng nhãn dataset; operator
+chạy seed M bằng [launcher offline](../../db/seeds/README.md). Behavior một phòng
+dùng S: 30 câu 10/10/10, 1200 giây; M: 100 câu 34/33/33, 7200 giây. Không sửa
+deadline trong ca để lượt đo đạt. Report ghi config thực, byte payload các trang
+đề, byte frame request/event và payload response (cộng 4 byte header khi đối
+chiếu frame). Các số này chưa gồm TCP/IP headers.
+
+`--burst-save` thêm 20 đợt tại giây 20, 60, …, 780, không thay 180 slot/bot.
+Đo skew từ lần gửi thật đầu tiên của mỗi bot, completion đến ACK cuối; cùng
+ràng buộc pending/revision. Pending làm lỡ steady hoặc burst vẫn FAIL. Với S,
+steady p95≤250ms/p99≤1s, mỗi burst skew≤100ms và completion≤2s; M báo số đo,
+không áp SLA S. `login-burst` mở hello trước barrier rồi mới phát 50 login;
+timeout login là 60 giây, không tăng số hash chạy đồng thời trên server.
+
+`mixed` CLI hiện trả BLOCKED trước kết nối, chờ hành vi `practice.start` từ T30.
+`steady49` mới chạy nhóm khỏe; peer lỗi và việc ghép 49+1 do
+consumer cung cấp. Các nhãn này không tự chứng minh LT-06/07 đã chạy.
+
+### Interface bàn giao SCRUM-59
+
+`run(..., behavior=..., schedule=schedule, run_id=...)` vẫn cấp context random/
+barrier cũ, thêm `run_id`, `schedule` và tuple `bots`. Behavior chuẩn bị bài,
+snapshot/revision, bảo đảm không còn request pending rồi gọi:
+
+```python
+await context['schedule'].run_bot(bot, save_slot, refresh_view,
+                                 remaining_ms=remaining_ms)
+```
+
+`save_slot(index)` giữ operation ID/revision, kiểm ACK và cập nhật latest ACK;
+`refresh_view()` gọi API đọc phù hợp nhóm. Cả hai dùng `bot.request()`, không
+mở TCP thứ hai. Khi truyền `groups` và `schedule` cùng lúc, nhóm dùng cùng lịch và
+barrier T0. Có thể thay lịch bằng `workload(bot, context, attempt, positions, save)`
+cho ca nhỏ. Callback `save(position)` trả ACK, body và operation ID.
+`remaining_ms` trừ thời gian từ lúc gửi request đọc trạng thái
+đến lúc gọi lịch, để không tính dư thời gian do RTT/setup. Scheduler giữ T0,
+lịch và nhãn trace; behavior giữ dữ liệu nghiệp vụ và đối soát.
+
+Burst submit dùng **ca bài OPEN riêng**, sau khi mọi save đã ACK: host behavior
+có thể gọi `await schedule.burst(context['bots'], submit_bot, 'burst-submit')`
+khi các bot khác đang đợi barrier, không có request khác. Auth/reconnect xen
+tải dùng cùng helper với nhãn `auth`/`reconnect` và nhóm được chốt trước run;
+consumer cung cấp thao tác, không được làm mất slot steady mà vẫn báo đạt.
+Expected rejection được khai báo trước trong plan theo
+`expected_rejections[group][request_type] = [code]`; chỉ effect NONE đúng code
+mới được nhận EXPECTED_REJECTION. UNKNOWN không được nhận là lỗi dự kiến hoặc
+ACK thành công. Mặc định không có rejection dự kiến.
+
+`Schedule(..., duration=..., interval=...)` chỉ dành regression ngắn; report ghi
+`preview: true`, không áp latency gate hoặc nghiệm thu steady 900 giây. CLI tải
+chuẩn không có cờ giảm thời lượng. Giới hạn behavior `4*timeout` của probe được
+thay bằng thời lượng lịch + setup/drain hữu hạn khi dùng schedule.
+
+### Trace server và tài nguyên Linux
+
+Bật trace đo **chỉ trên server test** trước khi chạy launcher:
+
+```sh
+EXAM_LOAD_RUN_ID=RUN_ID_32_HEX build/dev/bin/exam-server --config /absolute/test/server.json
+```
+
+Không đổi wire hay bảng V03. Run ID phải đúng 32 hex thường; thiếu/sai thì tắt đo.
+Node kế thừa biến từ launcher. Metadata đi qua logger JSONL/rotation/cap sẵn có:
+`net_frame` (NET đã validate), `bp_enqueue`, `bp_sent` (byte cuối vào pipe),
+`node_dispatch`, `commit_done` (COMMIT trả thành công), `node_response`,
+`bp_response` (C route response hợp lệ), `tcp_enqueue`. ID/generation nối request;
+không ghi body/password/token/key. Monotonic microseconds **chỉ trừ trong cùng
+source/process**, không coi C và Node hoặc máy generator dùng cùng gốc clock.
+
+Counter peak cập nhật lúc enqueue: BP TX C, TCP TX lớn nhất một peer, Node input/
+output và auth waiting/running. Đây là buffer thực, không cộng response reservation
+vào TX lần nữa. Peak tính từ startup test, gồm setup; TCP peak không phải tổng
+mọi socket hoặc RSS. Node ghi event-loop lag và C/Node ghi dropped-log mỗi giây.
+Trace bật có overhead; giữ cùng cách đo giữa các lượt. Nếu drop/rotation làm
+thiếu correlation, report ghi BLOCKED phần server metrics; không bịa mốc còn thiếu.
+
+Lấy mẫu tại **máy server Linux**, cùng user sở hữu C và Node; chọn đúng NIC và
+block device chứa DB test (không tự chọn interface/device đầu tiên):
+
+```sh
+python3.11 tools/load/resources.py --server-pid C_PID --business-pid NODE_PID \
+  --interface eth0 --disk-device nvme0n1 --database /absolute/test/exam.sqlite3 \
+  --seconds 1100 --run-id RUN_ID_32_HEX --output /absolute/test/resources.json
+```
+
+PID lấy từ hai process test do operator khởi chạy. Tool chỉ đọc `/proc`, kích
+thước DB/WAL và dung lượng trống, mỗi giây một mẫu; không đọc cmdline/environ
+hoặc gửi tín hiệu. CPU tính theo một logical CPU, có thể >100%; RSS ghi riêng
+C/Node và tổng cùng mẫu. NIC/block I/O là **toàn host/interface/device**, process
+I/O có counter riêng; không gọi toàn lưu lượng NIC là payload ứng dụng. PID bị
+thay, không đủ quyền hoặc lỡ mẫu được báo FAIL. macOS không giả số Linux bằng 0;
+chạy sampler trên server Linux, chép file về sau lượt thử.
+
+Manifest `environment.json` chỉ chứa bảy trường công khai dưới đây; điền giá trị
+thực (ví dụ minh họa không là bằng chứng). `config_artifact` dẫn tới config test
+đã lưu cùng run, hash SHA-256 của chính file đó; không dùng `.env`/credential:
+
+```json
+{
+  "server_commit": "0000000000000000000000000000000000000000",
+  "node_version": "24.15.0",
+  "sqlite_version": "3.51.3",
+  "server_machine": "Ubuntu; arm64; CPU model/core count; RAM size",
+  "topology": "LAN",
+  "server_config_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "config_artifact": "server-test.json"
+}
+```
+
+Sau khi thu đủ file, ghép tại máy giữ report (output khác input):
+
+```sh
+python3.11 tools/load/report.py --report test-results/RUN_ID/driver.json \
+  --logs /absolute/test/copied-log-directory --resources /absolute/test/resources.json \
+  --output test-results/RUN_ID/combined.json
+```
+
+Chỉ ghép đúng run ID. Report giữ raw metadata, số lượng correlation/commit, các
+khoảng xử lý cùng clock, peak và resource samples. Thiếu manifest ghi
+NOT_RECORDED; máy không có Git ghi commit generator là null và vẫn giữ report;
+thiếu resources ghi NOT_RUN; mất trace ghi BLOCKED. Driver status
+là kết quả harness, **không là PASS toàn LT**: oracle dữ liệu, LAN, tài nguyên và
+các run đầy đủ còn được kiểm ở SCRUM-59/62/64/72/73 và ticket đối soát tương ứng.
+Exit của tool ghép chỉ nói bằng chứng ghép có đủ theo kiểm tra của tool, không
+thay kết luận nghiệp vụ. Lưu config/build/version, raw report và oracle cùng run ID.
+
+Regression gồm lịch 50/49/mixed, callback chậm, burst, correlation, percentile,
+proc fixture, logger và ca server/SQLite thật ngắn; ca ngắn không thay 900 giây:
+
+```sh
+npm run build:business
+npm run build:native
+python3.11 -m unittest discover -s tools/load -p 'test_*.py' -v
+node --test apps/business/tests/load-metrics.test.mjs apps/business/tests/log.test.mjs
+```

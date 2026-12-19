@@ -11,6 +11,7 @@ interface Pending {
   item: PendingOperation;
   userId: string | null;
   epoch: number;
+  writeVersion: number;
   forwarded: boolean;
   resolve: ((reply: Reply) => void) | null;
   timer: NodeJS.Timeout;
@@ -43,6 +44,11 @@ export class ClientBridge {
   private readonly readyTimer: NodeJS.Timeout;
   private eventSeq = 0n;
   private epoch = 0;
+  // epoch tách phiên/dataset; writeVersion chỉ phát hiện pending đổi giữa một lượt đọc state.
+  private writeVersion = 0;
+  private contextUserId: string | null = null;
+  private statusRequest: Promise<ClientStatus> | undefined;
+  private statusDirty = false;
   private closing = false;
   private logoutRequested = false;
   private failed = false;
@@ -116,6 +122,8 @@ export class ClientBridge {
       // Tách UI context ngay khi có logout intent; không đợi ACK mới khóa lưu bài.
       this.logoutRequested = true;
       this.changeContext();
+      this.contextUserId = null;
+      this.state.user = null;
       this.state.auth = 'PENDING';
       this.options.onChanged('status');
     }
@@ -166,8 +174,11 @@ export class ClientBridge {
         item.resource_id = (body.room_id as string | undefined) ?? null;
       }
       const p: Pending = { item, userId: this.state.user?.user_id ?? null, epoch: this.epoch,
-        forwarded: false, resolve, receiptFor, timer: setTimeout(() => this.fail('LOCAL_TIMEOUT'), timeout) };
+        writeVersion: this.writeVersion, forwarded: false, resolve, receiptFor, timer: setTimeout(() => this.fail('LOCAL_TIMEOUT'), timeout) };
       this.pending.set(item.request_id, p);
+      if (item.operation_id !== null) {
+        this.writeVersion++;
+      }
       if (!this.output.enqueue(buffer, () => {
         p.forwarded = true;
       })) {
@@ -186,6 +197,30 @@ export class ClientBridge {
   /** @brief Kết nối đúng endpoint config; renderer không chọn host/binary/path qua API public. */
   connect(): Promise<Reply> {
     return this.request('local.connect', { host: this.options.config.server_host, port: this.options.config.server_port });
+  }
+
+  /**
+   * @brief Đọc lại C theo một request chung; event reconnect không phụ thuộc renderer còn sống.
+   * @returns Snapshot public đã copy, không trả state/token nội bộ cho caller sửa.
+   */
+  refreshStatus(): Promise<ClientStatus> {
+    if (this.statusRequest !== undefined) {
+      this.statusDirty = true;
+      return this.statusRequest;
+    }
+    if (this.state.bridge !== 'READY') {
+      return Promise.resolve(this.status);
+    }
+    this.statusRequest = (async () => {
+      do {
+        this.statusDirty = false;
+        await this.request('local.status', {});
+      } while (this.statusDirty && !this.logoutRequested && this.state.bridge === 'READY');
+      return this.status;
+    })().finally(() => {
+      this.statusRequest = undefined;
+    });
+    return this.statusRequest;
   }
 
   /**
@@ -249,6 +284,11 @@ export class ClientBridge {
       this.finish(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
       return;
     }
+    if (reply.type === 'state.get' && p.writeVersion !== this.writeVersion) {
+      // Pending đổi giữa lượt đọc: caller phải đọc registry + state mới trước mở sửa.
+      this.finish(p, localFailure(p.item, 'LOCAL_OPERATION_PENDING'));
+      return;
+    }
     if (reply.type === 'local.status' && (this.logoutRequested || p.epoch !== this.epoch)) {
       // Snapshot đọc trước logout/user switch không được mở lại auth hoặc đưa user cũ vào main.
       this.finish(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
@@ -271,16 +311,15 @@ export class ClientBridge {
         throw new Error('IPC receipt correlation');
       }
       this.pending.delete(tracked.request_id);
+      this.writeVersion++;
     }
     if (reply.ok && reply.type === 'local.connect') {
       const instance = reply.body!.server_instance_id as string;
-      if (this.state.server_instance_id !== null && this.state.server_instance_id !== instance) {
-        this.changeContext();
-      }
-      this.state.server_instance_id = instance;
+      this.applyInstance(instance);
       this.state.transport = 'CONNECTED';
     } else if (reply.ok && reply.type === 'local.status') {
       // Không cho snapshot cũ vượt qua event auth mới: client trả FIFO, main áp ngay khi đọc.
+      this.applyInstance(reply.body!.server_instance_id as string | null);
       this.applyUser(publicUserOrNull(reply.body!.user));
       Object.assign(this.state, reply.body);
     } else if (reply.ok && reply.type === 'auth.login' && !this.logoutRequested && p.epoch === this.epoch) {
@@ -317,7 +356,22 @@ export class ClientBridge {
     if (row.type === 'local.connection_changed') {
       const body = exactKeys(row.body, ['transport', 'reason']);
       this.state.transport = enumeration(body.transport, TRANSPORTS, 'transport');
-      enumeration(body.reason, ['START', 'NETWORK_ERROR', 'TIMEOUT', 'RETRY', 'CONNECTED', 'STOPPED', 'SERVER_CHANGED'], 'reason');
+      const reason = enumeration(body.reason, ['START', 'NETWORK_ERROR', 'TIMEOUT', 'RETRY', 'CONNECTED', 'STOPPED', 'SERVER_CHANGED'], 'reason');
+      if (reason === 'SERVER_CHANGED') {
+        // ID tài nguyên có thể trùng ở DB khác; tách UNKNOWN cũ, không coi là rollback.
+        this.changeContext();
+        this.contextUserId = null;
+        this.state.server_instance_id = null;
+        this.state.user = null;
+        this.state.auth = 'REAUTH_REQUIRED';
+      } else if (this.state.transport !== 'CONNECTED' && !this.logoutRequested) {
+        // C đã đóng stream: không cho user cũ tiếp tục ghi trong lúc đợi status/resume.
+        this.state.user = null;
+        this.state.auth = 'UNAUTHENTICATED';
+      }
+      if (this.state.transport === 'CONNECTED') {
+        void this.refreshStatus();
+      }
     } else if (row.type === 'local.auth_changed') {
       const body = exactKeys(row.body, ['auth', 'user', 'reason']);
       const reason = enumeration(body.reason, ['LOGIN', 'RESUME', 'LOGOUT', 'REPLACED', 'EXPIRED', 'PROCESS_START', 'SERVER_CHANGED'], 'reason');
@@ -330,8 +384,15 @@ export class ClientBridge {
       if (reason === 'LOGOUT') {
         this.logoutRequested = false;
       }
+      if (reason === 'REPLACED' || reason === 'EXPIRED') {
+        this.changeContext();
+        this.contextUserId = null;
+      }
       this.applyUser(user);
       this.state.auth = auth;
+      if (reason === 'RESUME' || reason === 'SERVER_CHANGED') {
+        void this.refreshStatus();
+      }
     } else if (row.type === 'room.changed' || row.type === 'attempt.changed') {
       let field = 'room_id';
       let reasons = ['MEMBERSHIP', 'PRESENCE', 'CONFIG', 'STARTED', 'ENDED', 'CANCELLED'];
@@ -350,26 +411,30 @@ export class ClientBridge {
     this.options.onChanged('status');
   }
 
-  /** @brief Thay user chỉ theo dữ liệu C đã validate; các request login terminal vẫn nhận ACK của nó. */
+  /** @brief Instance chỉ lấy từ hello/status C; đổi instance tách toàn bộ ý định cũ. */
+  private applyInstance(instance: string | null): void {
+    if (instance !== null && this.state.server_instance_id !== null && instance !== this.state.server_instance_id) {
+      this.changeContext();
+      this.contextUserId = null;
+    }
+    this.state.server_instance_id = instance;
+  }
+
+  /** @brief User null khi mất TCP chỉ ẩn registry; cùng user/instance resume vẫn giữ UNKNOWN. */
   private applyUser(user: ClientStatus['user']): void {
-    if ((user?.user_id ?? null) !== (this.state.user?.user_id ?? null)) {
-      const disconnected = user === null && this.state.transport === 'DISCONNECTED' && !this.logoutRequested;
-      this.changeContext(disconnected || this.state.user === null,
-        user?.user_id ?? this.state.user?.user_id ?? null);
+    if (user !== null && user.user_id !== this.contextUserId) {
+      this.changeContext();
+      this.contextUserId = user.user_id;
     }
     this.state.user = user;
   }
 
   /** @brief Tách registry cũ khỏi renderer mới, giữ request đang bay tới response/cleanup. */
-  private changeContext(keepExamIntent = false, userId: string | null = null): void {
+  private changeContext(): void {
     this.epoch++;
+    this.writeVersion++;
     for (const [key, p] of this.pending) {
       if (p.resolve === null) {
-        if (keepExamIntent && userId !== null && p.userId === userId &&
-            p.item.server_instance_id === this.state.server_instance_id && p.item.operation_id !== null) {
-          p.epoch = this.epoch;
-          continue;
-        }
         this.pending.delete(key);
       }
     }
@@ -381,6 +446,9 @@ export class ClientBridge {
     clearTimeout(p.timer);
     const resolve = p.resolve;
     p.resolve = null;
+    if (p.item.operation_id !== null) {
+      this.writeVersion++;
+    }
     if (reply.effect === 'UNKNOWN' && p.item.operation_id !== null && p.epoch === this.epoch) {
       p.item.status = 'UNKNOWN';
     } else {

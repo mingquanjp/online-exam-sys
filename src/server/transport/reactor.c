@@ -243,6 +243,9 @@ static void dispatch(Reactor *r, Peer *p, const RxFrame *frame, uint64_t now) {
         cJSON_Delete(root);
         return;
     }
+    if (r->hooks.observe) {
+        r->hooks.observe(r->hooks.context, p->target, root, "net_frame", p->tx.peak_bytes);
+    }
     const char *type = text(root, "type");
     const char *id = text(root, "request_id");
     const char *failure = NULL;
@@ -733,9 +736,15 @@ ReactorSend reactor_send(Reactor *r, ReactorTarget target, const cJSON *root) {
     } else if (strcmp(kind, "event") != 0) {
         return REACTOR_INVALID;
     }
+    if (r->hooks.observe) {
+        r->hooks.observe(r->hooks.context, target, root, "bp_response", p->tx.peak_bytes);
+    }
     if (!enqueue(p, root, TX_NORMAL, now_ms(r))) {
         close_peer(r, p, "TX_FULL");
         return REACTOR_FULL;
+    }
+    if (r->hooks.observe) {
+        r->hooks.observe(r->hooks.context, target, root, "tcp_enqueue", p->tx.peak_bytes);
     }
     if (slot) {
         complete_response(p, slot);

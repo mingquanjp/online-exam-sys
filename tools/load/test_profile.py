@@ -126,8 +126,8 @@ class BehaviorProfileTests(unittest.IsolatedAsyncioTestCase):
                                                 for n in range(1, count + 1)))
                 self.assertEqual([row['group_id'] for row in report],
                                  [group for group, size in enumerate(sizes, 1) for _ in range(size)])
-                self.assertEqual([call.args[2].parties for call in factory.call_args_list], list(sizes))
-                self.assertEqual(factory.call_args.args[3], len(sizes) > 1)
+                self.assertEqual([call.kwargs['group_barrier'].parties for call in factory.call_args_list], list(sizes))
+                self.assertEqual(factory.call_args.kwargs['practice'], len(sizes) > 1)
 
     async def test_practice_uses_individual_attempt_contract(self):
         """Kiểm đường gọi practice theo contract, chuẩn bị cho khi T30 lên main."""
@@ -149,7 +149,8 @@ class BehaviorProfileTests(unittest.IsolatedAsyncioTestCase):
             {'body': {'result': published}},
         ])
         behavior = profile_behavior([{'kind': 'PRACTICE', 'bots': 1, 'config': CONFIG}], workload=AsyncMock())
-        report = await behavior(SimpleNamespace(bot_id=1, request=request), {'barrier': asyncio.Barrier(1)})
+        bot = SimpleNamespace(bot_id=1, request=request, measurement={}, group='practice', trace=[])
+        report = await behavior(bot, {'barrier': asyncio.Barrier(1)})
         self.assertEqual(request.await_args_list[0].args, ('practice.start', {'config': CONFIG}))
         self.assertEqual([call.args[0] for call in request.await_args_list],
                          ['practice.start', 'state.get', 'attempt.get', 'attempt.items',

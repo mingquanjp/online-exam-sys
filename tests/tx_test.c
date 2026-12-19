@@ -307,6 +307,34 @@ static void interrupted_write(void) {
 }
 #endif
 
+/** @brief Observer mượn frame đầy đủ; partial write không được báo sent sớm. */
+static void count_sent(void *context, const TxFrame *frame) {
+    unsigned *count = context;
+    CHECK(frame->len == 6 && frame->data[4] == '{');
+    (*count)++;
+}
+
+/** @brief Peak ghi ngay khi enqueue, callback chỉ sau byte cuối và không đổi payload. */
+static void measurement_hook(void) {
+    int ends[2];
+    CHECK(pipe(ends) == 0);
+    TxQueue queue = tx_queue_init(2, 100, 0);
+    unsigned count = 0;
+    queue.sent_frame = count_sent;
+    queue.sent_context = &count;
+    TxFrame frame = encode_object();
+    CHECK(tx_enqueue(&queue, &frame, TX_NORMAL) == TX_ACCEPTED);
+    frame = encode_object();
+    CHECK(tx_enqueue(&queue, &frame, TX_NORMAL) == TX_ACCEPTED);
+    CHECK(queue.peak_bytes == 12);
+    CHECK(tx_drain(&queue, ends[1], 5).sent == 5 && count == 0);
+    CHECK(tx_drain(&queue, ends[1], 1).sent == 1 && count == 1);
+    CHECK(tx_drain(&queue, ends[1], 6).sent == 6 && count == 2);
+    CHECK(queue.bytes == 0 && queue.peak_bytes == 12);
+    close(ends[0]);
+    close(ends[1]);
+}
+
 /**
  * @brief Chạy các ca kiểm thử của module TX.
  * @return EXIT_SUCCESS khi tất cả ca kiểm đạt.
@@ -314,6 +342,7 @@ static void interrupted_write(void) {
 int main(void) {
     CHECK(signal(SIGPIPE, SIG_DFL) != SIG_ERR);
     CHECK(tx_ignore_sigpipe() == 0);
+    measurement_hook();
     encoding();
     queue_limits();
     control_limits();
