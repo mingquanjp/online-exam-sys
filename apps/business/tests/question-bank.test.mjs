@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { QuestionBank } from '../dist/domain/question-bank.js';
+import { CatalogRepository } from '../dist/storage/catalog-repository.js';
 import { openDatabase, withTransaction } from '../dist/storage/database.js';
 import { OperationsRepository } from '../dist/storage/operations-repository.js';
 import { channelLimits } from '../dist/validation/strict-json.js';
@@ -95,6 +96,38 @@ test('lỗi ghi receipt rollback câu hỏi và version max trả RESOURCE_LIMIT
   db.exec('UPDATE questions SET version = 2147483647');
   assert.equal(bank.write(admin, update, op(3), { ...draft, question_id: '1', expected_version: 2147483647 }, 12)
     .error.code, 'RESOURCE_LIMIT');
+});
+
+test('ngừng chủ đề đổi nguồn câu mới, giữ snapshot và rollback nếu không ghi được receipt', (t) => {
+  const { bank, db } = fixture(t);
+  const catalog = new CatalogRepository(db);
+  assert.equal(bank.write(admin, create, op(1), draft, 10).ok, true);
+  db.exec(`INSERT INTO attempts (id, user_id, kind, topic_id, easy_count, medium_count, hard_count,
+      duration_seconds, total_count, started_at, deadline_at) VALUES (1, 2, 'PRACTICE', 1, 1, 0, 0, 60, 1, 1, 60001);
+    INSERT INTO attempt_items VALUES (1, 1, 1, 1, 1, 'Mạng', 'EASY', 'Câu hỏi', 'a', 'b', 'c', 'd', 'A');
+    CREATE TRIGGER fixture_receipt BEFORE INSERT ON operations
+    BEGIN SELECT RAISE(ABORT, 'fixture receipt error'); END;`);
+  const snapshot = db.prepare('SELECT * FROM attempt_items WHERE attempt_id = 1');
+  const before = snapshot.get();
+  const retire = { topic_id: '1', expected_version: 1, name: 'Mạng mới', active: false };
+  const updateTopic = 'admin.topic.update';
+  assert.equal(bank.writeTopic(admin, updateTopic, op(2), retire, 11).error.code, 'DATABASE_ERROR');
+  const page = { active: true, after_id: null };
+  assert.deepEqual(bank.listTopics(admin, page).value.items,
+    [{ topic_id: '1', name: 'Mạng', active: true, version: 1 }]);
+  assert.deepEqual(catalog.available('1'), { easy: 1, medium: 0, hard: 0 });
+
+  db.exec('DROP TRIGGER fixture_receipt');
+  assert.deepEqual(bank.writeTopic(admin, updateTopic, op(2), retire, 12).value.body,
+    { topic_id: '1', version: 2 });
+  assert.deepEqual(catalog.available('1'), { easy: 0, medium: 0, hard: 0 });
+  assert.deepEqual(snapshot.get(), before);
+  assert.equal(bank.list(admin, filters).value.items[0].active, true);
+  assert.equal(bank.writeTopic(admin, updateTopic, op(3), { ...retire, expected_version: 2, name: 'Cũ' }, 13)
+    .error.details.field, 'name');
+  assert.equal(bank.writeTopic(admin, 'admin.topic.create', op(3), { name: 'ệ'.repeat(34) }, 13)
+    .error.details.field, 'name');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n, 2);
 });
 
 test('kiểm quyền tài nguyên gốc trước khi báo trùng operation_id với lệnh khác', (t) => {

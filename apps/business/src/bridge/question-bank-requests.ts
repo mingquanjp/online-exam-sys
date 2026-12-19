@@ -47,18 +47,30 @@ export function questionBankRequests(db: DbReadContext, allowsNewWrite: (type: s
       const { after_id, limit } = catalogListBody(body);
       return { ok: true, effect: 'NONE', replayed: false, body: { ...catalog.list(after_id, limit) }, error: null };
     }
-    if (type === 'admin.question.list') {
-      const result = bank.list(user, body);
+    if (type === 'admin.question.list' || type === 'admin.topic.list') {
+      let result;
+      if (type === 'admin.question.list') {
+        result = bank.list(user, body);
+      } else {
+        result = bank.listTopics(user, body);
+      }
       if (!result.ok) {
         return errorReply(result.error);
       }
       return { ok: true, effect: 'NONE', replayed: false, body: { ...result.value }, error: null };
     }
-    if (type === 'admin.question.create' || type === 'admin.question.update') {
+    if (type === 'admin.question.create' || type === 'admin.question.update' ||
+      type === 'admin.topic.create' || type === 'admin.topic.update') {
       if (operation_id === null) {
         return requestError('INVALID_ARGUMENT');
       }
-      const result = bank.write(user, type, operation_id, body, clockNow().utc_ms);
+      const now = clockNow().utc_ms;
+      let result;
+      if (type === 'admin.question.create' || type === 'admin.question.update') {
+        result = bank.write(user, type, operation_id, body, now);
+      } else {
+        result = bank.writeTopic(user, type, operation_id, body, now);
+      }
       if (!result.ok) {
         return errorReply(result.error);
       }

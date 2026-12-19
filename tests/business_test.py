@@ -292,7 +292,10 @@ class BusinessTests(unittest.TestCase):
         self.assertTrue(self.db.exists())
 
     def test_real_tcp_question_bank_authority_catalog_and_receipts(self):
-        """SCRUM-45 qua C/BP/Auth/SQLite thật trên seed F tạm."""
+        """SCRUM-23/45 qua C/BP/Auth/SQLite thật trên seed F tạm."""
+        # Ca tích hợp dùng timeout startup mặc định để Node có thời gian nạp qua /mnt trên WSL.
+        self.config.pop('business_startup_timeout_ms')
+        self.write_config()
         admin_password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
         seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
                                 input=f'{admin_password}\n{user_password}\n', text=True,
@@ -319,7 +322,7 @@ class BusinessTests(unittest.TestCase):
                 return None
 
         def hello():
-            sock = wait_for(connect)
+            sock = wait_for(connect, timeout=10)
             self.sockets.append(sock)
             sock.settimeout(5)
             self.assertTrue(call(sock, 'sys.hello', {'client_name': 'bank-test', 'client_version': '1'})['ok'])
@@ -365,6 +368,45 @@ class BusinessTests(unittest.TestCase):
         self.assertEqual(call(admin, 'admin.question.update', dict(updated_body, active=True), update_op)['error']['code'],
                          'OPERATION_CONFLICT')
 
+        topics = dict(active=None, after_id=None, limit=1)
+        original = call(admin, 'admin.topic.list', topics)['body']['items'][0]
+        topic_op, retire_op = (secrets.token_hex(16) for _ in range(2))
+        name = 'Chủ đề test TCP'
+        retire = dict(topic_id=original['topic_id'], name=original['name'],
+                      expected_version=original['version'], active=False)
+        self.assertEqual(call(user, 'admin.topic.list', topics)['error']['code'], 'FORBIDDEN')
+        self.assertEqual(call(user, 'admin.topic.create', dict(name=name), topic_op)['error']['code'], 'FORBIDDEN')
+        self.assertEqual(call(user, 'admin.topic.update', retire, retire_op)['error']['code'], 'FORBIDDEN')
+        topic_created = call(admin, 'admin.topic.create', dict(name=f' {name} '), topic_op)
+        self.assertTrue(topic_created['ok'], topic_created['error'])
+        self.assertEqual(topic_created['body']['version'], 1)
+        first = call(admin, 'admin.topic.list', topics)['body']
+        self.assertTrue(first['has_more'])
+        self.assertEqual(first['next_after'], original['topic_id'])
+        second = call(admin, 'admin.topic.list', dict(topics, after_id=first['next_after']))['body']
+        self.assertEqual(second['items'], [dict(topic_created['body'], name=name, active=True)])
+        catalog_next = call(user, 'catalog.list', dict(catalog, after_id=first['next_after']))['body']
+        self.assertEqual(catalog_next['items'][0]['available'], dict(easy=0, medium=0, hard=0))
+        self.assertEqual(catalog_next['all_available'], baseline['all_available'])
+        self.assertTrue(call(admin, 'admin.topic.create', dict(name=name), topic_op)['replayed'])
+        duplicate = call(admin, 'admin.topic.create', dict(name=name), secrets.token_hex(16))
+        self.assertEqual((duplicate['error']['code'], duplicate['error']['details']),
+                         ('INVALID_ARGUMENT', {'field': 'name'}))
+        retired = call(admin, 'admin.topic.update', retire, retire_op)
+        self.assertEqual(retired['body'], dict(topic_id=original['topic_id'], version=original['version'] + 1))
+        stale = call(admin, 'admin.topic.update', retire, secrets.token_hex(16))
+        self.assertEqual((stale['error']['code'], stale['error']['details']),
+                         ('VERSION_CONFLICT', {'current_version': retired['body']['version']}))
+        self.assertEqual(call(admin, 'admin.topic.list', dict(topics, active=False))['body']['items'],
+                         [dict(original, active=False, version=retired['body']['version'])])
+        after_retire = call(user, 'catalog.list', catalog)['body']
+        self.assertNotEqual(after_retire['items'][0]['topic_id'], original['topic_id'])
+        self.assertEqual(after_retire['all_available'],
+                         {level: total - baseline['items'][0]['available'][level]
+                          for level, total in baseline['all_available'].items()})
+        receipt = call(admin, 'operation.get', dict(operation_id=retire_op))['body']['receipt']
+        self.assertEqual(receipt, dict(type='admin.topic.update', body=retired['body']))
+
         child.send_signal(signal.SIGTERM)
         child.communicate(timeout=5)
         self.assertEqual(child.returncode, 0)
@@ -373,6 +415,10 @@ class BusinessTests(unittest.TestCase):
             receipts = db.execute('SELECT receipt FROM operations WHERE resource_id = ? ORDER BY committed_at, operation_type',
                                   (question_id,)).fetchall()
             self.assertEqual([json.loads(row[0]) for row in receipts], [created['body'], updated['body']])
+            self.assertEqual(db.execute('SELECT name, name_key, active, version FROM topics WHERE id = ?',
+                                        (topic_created['body']['topic_id'],)).fetchone(), (name, name, 1, 1))
+            self.assertEqual(db.execute("SELECT count(*) FROM operations WHERE operation_type LIKE 'admin.topic.%'")
+                             .fetchone()[0], 2)
 
     def test_real_tcp_published_results_require_owner_and_host(self):
         """SCRUM-30: đọc điểm đã chốt qua TCP, Auth và SQLite trên DB tạm."""
