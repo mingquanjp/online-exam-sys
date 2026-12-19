@@ -4,6 +4,7 @@ import type { ClientStatus, CurrentState, RoomConfig } from '../../shared/deskto
 import { AuthForm, authError } from './auth-form';
 import { Exam } from './exam';
 import { QuestionBank } from './question-bank';
+import { ResultsHistory } from './results';
 import { PracticeSetup, Rooms } from './rooms';
 import authArt from './assets/auth-art.svg';
 import './styles.css';
@@ -54,6 +55,7 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [confirm, setConfirm] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [bankOpen, setBankOpen] = useState(false);
   const [examOpen, setExamOpen] = useState(false);
   const [practiceOpen, setPracticeOpen] = useState(false);
@@ -235,6 +237,11 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
           onClick={() => setBankOpen(false)}>Về hoạt động</button>}
         <button className="secondary" onClick={() => setConfirm(true)}>Đăng xuất</button>
       </div></header>;
+  if (connected && historyOpen) {
+    return <main className="account-page">{header}<ResultsHistory onBack={() => setHistoryOpen(false)} />
+      {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
+    </main>;
+  }
   if (status.user?.role === 'ADMIN' && bankOpen) {
     return <main className="account-page">
       {header}
@@ -265,6 +272,8 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
         </button>}
       {practicePending && !practiceOpen && <p role="status">Chưa xác nhận lượt luyện tập mới. Chọn Đồng bộ lại để kiểm tra.</p>}
       {!loading && connected && <button className="secondary" onClick={() => setRevision(revision + 1)}>Đồng bộ lại</button>}
+      {connected && snapshot?.activity.kind === 'NONE' &&
+        <button className="secondary" onClick={() => setHistoryOpen(true)}>Lịch sử cá nhân</button>}
       <p className="muted">Hoạt động và bài đã lưu được giữ trên máy chủ khi bạn đăng xuất.</p>
     </section>
     {snapshot && connected && !loading && error === '' && <Rooms userId={snapshot.user.user_id} connected={connected} activity={snapshot.activity} onState={setSnapshot} />}

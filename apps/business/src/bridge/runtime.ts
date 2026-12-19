@@ -227,10 +227,14 @@ export function serveBusiness(configPath: string): void {
           presenceChanged: (userId) => rooms!.presenceChanged(userId),
           handleBusiness: (request, user) => {
             const type = request.type;
-            if (type === 'result.get' || type === 'room.results') {
+            if (type === 'result.get' || type === 'room.results' || type === 'result.items' || type === 'history.list') {
               let published;
               if (type === 'result.get') {
                 published = results.get(user.user_id, request.body);
+              } else if (type === 'result.items') {
+                published = results.items(user.user_id, request.body);
+              } else if (type === 'history.list') {
+                published = results.history(user.user_id, request.body);
               } else {
                 published = results.roomResults(user.user_id, request.body);
               }

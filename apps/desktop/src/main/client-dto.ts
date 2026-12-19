@@ -1,3 +1,4 @@
+import { attemptPageBody, idPageBody } from '../../../business/src/validation/paging.js';
 import { parseRoomConfig } from '../../../business/src/validation/room-config.js';
 import { ROOM_READS, ROOM_WRITES, roomCommand, roomReply, publicAvailable, pageRows } from './room-dto.js';
 import { exactKeys, text, id, nullableId, hexId, integer, enumeration, boolean, invalid } from '../../../business/src/validation/schema.js';
@@ -8,10 +9,10 @@ import type { User, ClientStatus, PublishedResult, Reply } from '../shared/deskt
 
 export const COMMANDS = ['local.connect', 'local.status', 'local.shutdown',
   'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save', 'attempt.get', 'attempt.items',
-  'attempt.submit', 'practice.start', 'operation.get', 'result.get', 'room.results', 'admin.question.list', 'admin.topic.list', ...BANK_WRITES, ...ROOM_READS, ...ROOM_WRITES] as const;
+  'attempt.submit', 'practice.start', 'operation.get', 'result.get', 'result.items', 'history.list', 'room.results', 'admin.question.list', 'admin.topic.list', ...BANK_WRITES, ...ROOM_READS, ...ROOM_WRITES] as const;
 export type Command = (typeof COMMANDS)[number];
 export const ACCOUNT_READS: readonly string[] = [
-  'state.get', 'attempt.get', 'attempt.items', 'operation.get', 'result.get', 'room.results', 'admin.question.list', 'admin.topic.list', ...ROOM_READS,
+  'state.get', 'attempt.get', 'attempt.items', 'operation.get', 'result.get', 'result.items', 'history.list', 'room.results', 'admin.question.list', 'admin.topic.list', ...ROOM_READS,
 ];
 export const TRANSPORTS = ['DISCONNECTED', 'CONNECTING', 'HANDSHAKING', 'CONNECTED', 'RECONNECTING'] as const;
 export const AUTH_STATES = ['UNAUTHENTICATED', 'PENDING', 'AUTHENTICATED', 'REAUTH_REQUIRED'] as const;
@@ -62,14 +63,11 @@ export function commandBody(type: Command, value: unknown): Record<string, unkno
     const row = exactKeys(value, ['operation_id']);
     return { operation_id: hexId(row.operation_id, 'operation_id') };
   }
-  if (type === 'attempt.items') {
-    const row = exactKeys(value, ['attempt_id', 'after_position'], ['limit']);
-    const body: Record<string, unknown> = { attempt_id: id(row.attempt_id, 'attempt_id'),
-      after_position: integer(row.after_position, 0, 100, 'after_position') };
-    if (Object.hasOwn(row, 'limit')) {
-      body.limit = integer(row.limit, 1, 5, 'limit');
-    }
-    return body;
+  if (type === 'attempt.items' || type === 'result.items') {
+    return attemptPageBody(value);
+  }
+  if (type === 'history.list') {
+    return idPageBody(value);
   }
   const fields = ['username', 'password'];
   if (type === 'auth.register') {
@@ -181,6 +179,22 @@ function attemptMeta(value: unknown) {
     remaining_ms: integer(meta.remaining_ms, 0, Number.MAX_SAFE_INTEGER, 'remaining_ms') };
 }
 
+/**
+ * @brief Kiểm vị trí tăng dần và cursor chung cho trang đề hoặc trang chấm.
+ * @param row Envelope body đã kiểm danh sách trường.
+ * @param items Các mục đã qua validator riêng.
+ * @returns Trang có cursor khớp vị trí cuối nếu còn dữ liệu.
+ */
+function positionPage<T extends { position: number }>(row: Record<string, unknown>, items: T[]) {
+  const has_more = boolean(row.has_more, 'has_more');
+  const cursor = row.next_after_position;
+  if (items.some((item, index) => index > 0 && item.position <= items[index - 1].position) ||
+      (has_more && (items.length === 0 || cursor !== items.at(-1)?.position)) || (!has_more && cursor !== null)) {
+    invalid('next_after_position');
+  }
+  return { attempt_id: id(row.attempt_id, 'attempt_id'), items, has_more, next_after_position: cursor };
+}
+
 /** @brief Lọc response đã qua envelope/correlation; không relay message/details tùy ý. */
 export function publicReply(row: Record<string, unknown>): Reply {
   const type = enumeration(row.type, COMMANDS, 'type');
@@ -191,6 +205,31 @@ export function publicReply(row: Record<string, unknown>): Reply {
       case 'result.get': {
         const data = exactKeys(row.body, ['result']);
         body = { result: publishedResult(data.result) };
+        break;
+      }
+      case 'history.list': {
+        const page = pageRows(exactKeys(row.body, ['items', 'has_more', 'next_after']), 'attempt_id');
+        body = { ...page, items: page.items.map(publishedResult) };
+        break;
+      }
+      case 'result.items': {
+        const data = exactKeys(row.body, ['attempt_id', 'items', 'has_more', 'next_after_position']);
+        if (!Array.isArray(data.items) || data.items.length > 5) {
+          invalid('items');
+        }
+        const items = data.items.map((value) => {
+          const item = exactKeys(value, ['position', 'selected_option', 'is_correct']);
+          let selected_option = null;
+          if (item.selected_option !== null) {
+            selected_option = enumeration(item.selected_option, ['A', 'B', 'C', 'D'] as const, 'selected_option');
+          }
+          const is_correct = boolean(item.is_correct, 'is_correct');
+          if (selected_option === null && is_correct) {
+            invalid('is_correct');
+          }
+          return { position: integer(item.position, 1, 100, 'position'), selected_option, is_correct };
+        });
+        body = positionPage(data, items);
         break;
       }
       case 'room.results': {
@@ -352,13 +391,7 @@ export function publicReply(row: Record<string, unknown>): Reply {
             options: { A: text(options.A, 'A', 1, 1024, rules), B: text(options.B, 'B', 1, 1024, rules),
               C: text(options.C, 'C', 1, 1024, rules), D: text(options.D, 'D', 1, 1024, rules) } };
         });
-        const has_more = boolean(data.has_more, 'has_more');
-        const cursor = data.next_after_position;
-        if (items.some((item, index) => index > 0 && item.position <= items[index - 1].position) ||
-            (has_more && (items.length === 0 || cursor !== items.at(-1)?.position)) || (!has_more && cursor !== null)) {
-          invalid('next_after_position');
-        }
-        body = { attempt_id: id(data.attempt_id, 'attempt_id'), items, has_more, next_after_position: cursor };
+        body = positionPage(data, items);
         break;
       }
       case 'state.get': {
