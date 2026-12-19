@@ -18,6 +18,7 @@ let connected = false;
 let instance = 'a'.repeat(32);
 let reconnecting = false;
 let lostOperation = null;
+let retryDenied = false;
 const userA = { user_id: '9223372036854775807', username: 'student_a', display_name: 'Minh Quân', role: 'USER' };
 const userB = { ...userA, user_id: '2', username: 'student_b' };
 const encode = (value) => {
@@ -218,7 +219,20 @@ process.stdin.on('data', (chunk) => {
           oldSave = r;
         } else if (mode === 'die') {
           process.exit(1);
-        } else if (mode === 'unknown') {
+        } else if (mode === 'retry-auth-required' && lostOperation !== null) {
+          if (r.operation_id !== lostOperation.operation_id || JSON.stringify(r.body) !== JSON.stringify(lostOperation.body)) {
+            throw new Error('Retry changed the original operation');
+          }
+          if (retryDenied) {
+            reply(r, saveBody(r), 'APPLIED');
+          } else {
+            retryDenied = true;
+            send({ v: 1, kind: 'response', request_id: r.request_id, operation_id: r.operation_id,
+              type: r.type, ok: false, effect: 'NONE', replayed: false, body: null,
+              error: { code: 'AUTH_REQUIRED', message: 'ignored', details: {}, retry_after_ms: null } });
+          }
+        } else if (mode === 'unknown' || mode === 'retry-auth-required') {
+          lostOperation = r;
           send({ v: 1, kind: 'response', request_id: r.request_id, operation_id: r.operation_id,
             type: r.type, ok: false, effect: 'UNKNOWN', replayed: false, body: null,
             error: { code: 'LOCAL_CONNECTION_LOST', message: 'raw-secret', details: {}, retry_after_ms: null } });

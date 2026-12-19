@@ -4,12 +4,13 @@ import { createServer, createConnection } from 'node:net';
  * @brief Relay chỉ dùng loopback test: giữ một ACK thật hoặc cắt TCP để tái hiện mất phản hồi.
  * @note Không tạo response nghiệp vụ; server C/Node/SQLite vẫn quyết định kết quả.
  */
-export async function createTcpRelay(port) {
+export async function createTcpRelay(port, onRequest = () => {}) {
   const sockets = new Set();
   let connections = 0;
   let paused = false;
   let held = null;
   let holdType = null;
+  let dropType = null;
   const server = createServer((client) => {
     connections++;
     if (paused) {
@@ -30,21 +31,35 @@ export async function createTcpRelay(port) {
         upstream.destroy();
       });
     }
-    client.pipe(upstream);
-    let bytes = Buffer.alloc(0);
-    upstream.on('data', (chunk) => {
-      bytes = Buffer.concat([bytes, chunk]);
-      while (bytes.length >= 4 && bytes.length >= bytes.readUInt32BE() + 4) {
-        const end = bytes.readUInt32BE() + 4;
-        const frame = bytes.subarray(0, end);
-        bytes = bytes.subarray(end);
-        const row = JSON.parse(frame.subarray(4));
-        if (row.kind === 'response' && row.type === holdType) {
-          holdType = null;
-          held = { client, frame };
-        } else {
-          client.write(frame);
+    /** @brief Ghép frame TCP trước khi giữ phản hồi hoặc bỏ lệnh test. */
+    function forward(source, handle) {
+      let bytes = Buffer.alloc(0);
+      source.on('data', (chunk) => {
+        bytes = Buffer.concat([bytes, chunk]);
+        while (bytes.length >= 4 && bytes.length >= bytes.readUInt32BE() + 4) {
+          const end = bytes.readUInt32BE() + 4;
+          const frame = bytes.subarray(0, end);
+          bytes = bytes.subarray(end);
+          handle(frame, JSON.parse(frame.subarray(4)));
         }
+      });
+    }
+    forward(client, (frame, row) => {
+      onRequest(row);
+      if (row.kind === 'request' && row.type === dropType) {
+        dropType = null;
+        client.destroy();
+        upstream.destroy();
+      } else if (!upstream.destroyed) {
+        upstream.write(frame);
+      }
+    });
+    forward(upstream, (frame, row) => {
+      if (row.kind === 'response' && row.type === holdType) {
+        holdType = null;
+        held = { client, frame };
+      } else {
+        client.write(frame);
       }
     });
   });
@@ -54,6 +69,7 @@ export async function createTcpRelay(port) {
     get connections() { return connections; },
     get hasHeldReply() { return held !== null; },
     hold(type) { holdType = type; },
+    dropRequest(type) { dropType = type; },
     release() {
       const reply = held;
       held = null;
