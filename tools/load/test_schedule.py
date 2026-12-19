@@ -81,7 +81,8 @@ class SchedulingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_short_success_and_error_preserve_expected_count(self):
         for fail in [False, True]:
-            schedule = Schedule(small_plan(1), duration=.15, interval=.05)
+            # Giữ đúng ba slot và chừa thời gian cho event loop trên WSL.
+            schedule = Schedule(small_plan(1), duration=.9, interval=.3)
             class Peer:
                 bot_id = 1
                 measurement = {}

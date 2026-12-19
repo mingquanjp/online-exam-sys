@@ -30,11 +30,12 @@ int main(int argc, char **argv) {
         return launcher_offline(argv[3], NULL);
     }
     if (argc == 5 && strcmp(argv[1], "--seed") == 0 && strcmp(argv[3], "--config") == 0) {
-        if (strcmp(argv[2], "F") == 0 || strcmp(argv[2], "S") == 0 || strcmp(argv[2], "E") == 0) {
+        if (strcmp(argv[2], "F") == 0 || strcmp(argv[2], "S") == 0 ||
+            strcmp(argv[2], "M") == 0 || strcmp(argv[2], "E") == 0) {
             return launcher_offline(argv[4], argv[2]);
         }
     }
     fprintf(stderr, "Usage: exam-server --version | --config <server.json> | "
-                    "--create-admin --config <server.json> | --seed <F|S|E> --config <server.json>\n");
+                    "--create-admin --config <server.json> | --seed <F|S|M|E> --config <server.json>\n");
     return EXIT_FAILURE;
 }

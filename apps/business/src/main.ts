@@ -17,6 +17,6 @@ if (args.length === 1 && args[0] === '--version') {
   await runCreateAdmin(args[2]!);
 } else {
   process.stderr.write('Usage: node dist/main.js --version | --serve --config <absolute-path> | '
-    + '--seed <F|S|E> --config <absolute-path> | --create-admin --config <absolute-path>\n');
+    + '--seed <F|S|M|E> --config <absolute-path> | --create-admin --config <absolute-path>\n');
   process.exitCode = 1;
 }
