@@ -1,7 +1,8 @@
 import type { TransactionResult } from '../storage/database.js';
 import { RoomsRepository } from '../storage/rooms-repository.js';
-import { bindId, type DbId, type DbReadContext, type RoomState } from '../storage/storage-types.js';
+import { bindId, type DbId, type DbReadContext } from '../storage/storage-types.js';
 import { exactKeys, id } from '../validation/schema.js';
+import { attemptPageBody, idPageBody } from '../validation/paging.js';
 import type { FinalizedAttempt } from './attempt-finalizer.js';
 import { makeScore, type Score } from './score.js';
 
@@ -25,6 +26,8 @@ type FinalizedRow = Omit<PublishedResult, 'score'> & {
 };
 type ResultRow = FinalizedRow | { state: 'OPEN' | null };
 type RoomResults = { room_id: DbId; items: { user: ResultUser; result: PublishedResult }[] };
+type ResultDetails = { position: number; selected_option: 'A' | 'B' | 'C' | 'D' | null; is_correct: boolean };
+const PUBLICATION = "a.state = 'FINALIZED' AND (a.kind = 'PRACTICE' OR r.state = 'ENDED')";
 
 const RESULT_COLUMNS = `CAST(a.id AS TEXT) AS attempt_id, a.kind, CAST(a.room_id AS TEXT) AS room_id,
   a.state, a.finalized_at, a.finalize_reason, a.correct_count, a.total_count`;
@@ -44,16 +47,27 @@ export class PublishedResults {
   private readonly rooms: RoomsRepository;
   private readonly ownResult;
   private readonly roomResultsRows;
+  private readonly ownHistory;
+  private readonly ownDetails;
 
   /**
-   * @brief Chuẩn bị câu đọc không truy vấn key snapshot hoặc lựa chọn của thí sinh.
+   * @brief Chuẩn bị câu đọc điểm và chi tiết; SQLite chỉ dùng key để tính cờ đúng/sai.
    * @param db Kết nối đã migrate của dispatcher, các câu đọc chạy trong cùng lượt đồng bộ.
    */
   constructor(db: DbReadContext) {
     this.rooms = new RoomsRepository(db);
-    this.ownResult = db.prepare(`SELECT ${RESULT_COLUMNS}, r.state AS room_state
+    this.ownResult = db.prepare(`SELECT ${RESULT_COLUMNS}, (${PUBLICATION}) AS published
       FROM attempts AS a LEFT JOIN rooms AS r ON r.id = a.room_id
       WHERE a.id = ? AND a.user_id = ?`);
+    this.ownHistory = db.prepare(`SELECT ${RESULT_COLUMNS}
+      FROM attempts AS a LEFT JOIN rooms AS r ON r.id = a.room_id
+      WHERE a.user_id = ? AND (? IS NULL OR a.id < ?) AND ${PUBLICATION}
+      ORDER BY a.id DESC LIMIT ?`);
+    this.ownDetails = db.prepare(`SELECT i.position, ans.selected_option,
+      COALESCE(ans.selected_option = i.correct_option_snapshot, 0) AS is_correct
+      FROM attempt_items AS i LEFT JOIN answers AS ans
+        ON ans.attempt_id = i.attempt_id AND ans.position = i.position
+      WHERE i.attempt_id = ? AND i.position > ? ORDER BY i.position LIMIT ?`);
     this.roomResultsRows = db.prepare(`SELECT ${RESULT_COLUMNS},
       CAST(m.user_id AS TEXT) AS user_id, u.username_key AS username, u.display_name, u.role
       FROM room_members AS m JOIN users AS u ON u.id = m.user_id
@@ -72,15 +86,86 @@ export class PublishedResults {
       return { ok: false, error: { code: 'AUTH_REQUIRED', effect: 'NONE' } };
     }
     const attemptId = id(exactKeys(body, ['attempt_id']).attempt_id, 'attempt_id');
+    const result = this.published(userId, attemptId);
+    if (!result.ok) {
+      return result;
+    }
+    return { ok: true, value: { result: toPublishedResult(result.value) } };
+  }
+
+  /**
+   * @brief Đọc lịch sử của chính user theo ID bài giảm dần, chỉ lấy bài đã công bố.
+   * @param userId User đã xác thực, hoặc null.
+   * @param body Cursor và limit từ history.list.
+   * @returns Trang kết quả, cursor là ID cuối thực trả nếu còn trang.
+   */
+  history(userId: DbId | null, body: unknown): TransactionResult<{
+    items: PublishedResult[]; next_after: DbId | null; has_more: boolean;
+  }> {
+    if (userId === null) {
+      return { ok: false, error: { code: 'AUTH_REQUIRED', effect: 'NONE' } };
+    }
+    const { after_id, limit } = idPageBody(body);
+    let cursor: bigint | null = null;
+    if (after_id !== null) {
+      cursor = bindId(after_id);
+    }
+    // Mỗi hàng chỉ có ID, trạng thái, số và nhãn enum; 20 hàng luôn vừa một frame.
+    const rows = this.ownHistory.all(bindId(userId), cursor, cursor, limit + 1) as unknown as FinalizedRow[];
+    const items = rows.slice(0, limit).map(toPublishedResult);
+    const has_more = rows.length > limit;
+    let next_after: DbId | null = null;
+    if (has_more) {
+      next_after = items[items.length - 1].attempt_id;
+    }
+    return { ok: true, value: { items, next_after, has_more } };
+  }
+
+  /**
+   * @brief Đọc lựa chọn và đúng/sai theo vị trí, sau cùng phép kiểm công bố của result.get.
+   * @param userId User đã xác thực, hoặc null.
+   * @param body ID bài, cursor và limit từ result.items.
+   * @returns Trang của chính chủ. SQLite chỉ trả kết quả so sánh, không trả key.
+   */
+  items(userId: DbId | null, body: unknown): TransactionResult<{
+    attempt_id: DbId; items: ResultDetails[]; next_after_position: number | null; has_more: boolean;
+  }> {
+    if (userId === null) {
+      return { ok: false, error: { code: 'AUTH_REQUIRED', effect: 'NONE' } };
+    }
+    const { attempt_id, after_position, limit = 5 } = attemptPageBody(body);
+    const result = this.published(userId, attempt_id);
+    if (!result.ok) {
+      return result;
+    }
+    const rows = this.ownDetails.all(bindId(attempt_id), after_position, limit + 1);
+    const items = rows.slice(0, limit).map(({ position, selected_option, is_correct }) => ({
+      position: position as number, selected_option: selected_option as ResultDetails['selected_option'], is_correct: is_correct === 1,
+    }));
+    const has_more = rows.length > limit;
+    let next_after_position: number | null = null;
+    if (has_more) {
+      next_after_position = items[items.length - 1].position;
+    }
+    return { ok: true, value: { attempt_id, items, has_more, next_after_position } };
+  }
+
+  /**
+   * @brief Phân biệt bài ngoài quyền với bài chưa công bố trước khi đọc điểm/chi tiết.
+   * @param userId Chính chủ cần đối chiếu từ phiên đã xác thực.
+   * @param attemptId ID bài cần kiểm.
+   * @returns Hàng kết quả đã công bố hoặc lỗi theo hợp đồng NET.
+   */
+  private published(userId: DbId, attemptId: DbId): TransactionResult<FinalizedRow> {
     const row = this.ownResult.get(bindId(attemptId), bindId(userId)) as unknown as
-      (ResultRow & { room_state: RoomState | null }) | undefined;
+      (ResultRow & { published: number | null }) | undefined;
     if (row === undefined) {
       return { ok: false, error: { code: 'NOT_FOUND', effect: 'NONE' } };
     }
-    if (row.state !== 'FINALIZED' || (row.kind === 'EXAM' && row.room_state !== 'ENDED')) {
+    if (row.state !== 'FINALIZED' || row.published !== 1) {
       return { ok: false, error: { code: 'RESULTS_NOT_RELEASED', effect: 'NONE' } };
     }
-    return { ok: true, value: { result: toPublishedResult(row) } };
+    return { ok: true, value: row };
   }
 
   /**

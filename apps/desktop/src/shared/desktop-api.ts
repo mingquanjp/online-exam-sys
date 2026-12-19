@@ -63,6 +63,17 @@ export interface PublishedResult {
   finalize_reason: FinalizeReason;
   score: { correct_count: number; total_count: number; score_text: string };
 }
+export interface ResultItem {
+  position: number;
+  selected_option: Choice | null;
+  is_correct: boolean;
+}
+export interface ResultItemPage {
+  attempt_id: string;
+  items: ResultItem[];
+  has_more: boolean;
+  next_after_position: number | null;
+}
 export interface RoomResults {
   room_id: string;
   items: { user: User; result: PublishedResult }[];
@@ -181,6 +192,8 @@ export interface DesktopAPI {
   listRooms(input: { state: RoomState | null; after_id: string | null; limit?: number }): Promise<BodyReply<Page<RoomSummary>>>;
   getRoom(input: { room_id: string }): Promise<BodyReply<RoomView>>;
   getResult(input: { attempt_id: string }): Promise<BodyReply<{ result: PublishedResult }>>;
+  listResultItems(input: { attempt_id: string; after_position: number; limit?: number }): Promise<BodyReply<ResultItemPage>>;
+  listHistory(input: { after_id: string | null; limit?: number }): Promise<BodyReply<Page<PublishedResult>>>;
   getRoomResults(input: { room_id: string }): Promise<BodyReply<RoomResults>>;
   createRoom(input: RoomDraft): Promise<BodyReply<{ room_id: string; config_version: number }>>;
   configureRoom(input: ConfigureRoom): Promise<BodyReply<{ room_id: string; config_version: number }>>;
@@ -218,6 +231,7 @@ export const CHANNELS = {
   updateQuestion: 'exam:updateQuestion',
   getBankReceipt: 'exam:getBankReceipt',
   listAdminQuestions: 'exam:admin-question-list',
+  listHistory: 'exam:history', listResultItems: 'exam:result-items',
   getResult: 'exam:result', getRoomResults: 'exam:room-results',
   createRoom: 'exam:room-create', configureRoom: 'exam:room-configure', joinRoom: 'exam:room-join',
   leaveRoom: 'exam:room-leave', cancelRoom: 'exam:room-cancel', startRoom: 'exam:room-start', endRoom: 'exam:room-end',

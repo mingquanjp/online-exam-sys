@@ -63,11 +63,17 @@ test('chỉ xuất điểm thi sau khi phòng ENDED và trả đúng DTO cho ch�
   assert.deepEqual(results.get(host, personal), { ok: false, error: { code: 'RESULTS_NOT_RELEASED', effect: 'NONE' } });
   assert.equal(results.roomResults(host, board).error.code, 'RESULTS_NOT_RELEASED');
   assert.equal(results.get(student, personal).error.code, 'NOT_FOUND');
+  assert.equal(results.items(host, { ...personal, after_position: 0 }).error.code, 'RESULTS_NOT_RELEASED');
+  assert.equal(results.items(student, { ...personal, after_position: 0 }).error.code, 'NOT_FOUND');
+  assert.deepEqual(results.history(host, { after_id: null }).value.items, []);
 
   assert.equal(withTransaction(db, () => finalizer.finalizeRoom(roomId, 'HOST_END', 2000)).ok, true);
   const result = { attempt_id: '1', kind: 'EXAM', room_id: roomId, finalized_at: 1020,
     finalize_reason: 'EARLY_SUBMIT', score: { correct_count: 1, total_count: 16, score_text: '0.63' } };
   assert.deepEqual(results.get(host, personal), { ok: true, value: { result } });
+  assert.deepEqual(results.history(host, { after_id: null, limit: 1 }).value,
+    { items: [result], has_more: false, next_after: null });
+  assert.equal(results.items(host, { attempt_id: '2', after_position: 0 }).error.code, 'NOT_FOUND');
   assert.equal(results.get(host, { attempt_id: '2' }).error.code, 'NOT_FOUND');
   assert.equal(results.get(outsider, personal).error.code, 'NOT_FOUND');
   assert.equal(results.get(host, { attempt_id: '99' }).error.code, 'NOT_FOUND');
@@ -131,4 +137,40 @@ test('bảng đủ 50 thành viên vừa một frame và từ chối roster vư�
   assert.ok(Buffer.byteLength(JSON.stringify(envelope)) <= channelLimits('NET').bytes);
   insertMember.run(BigInt(roomId), Number(outsider));
   assert.equal(results.roomResults(host, board).error.code, 'INTERNAL_ERROR');
+});
+
+test('chi tiết giữ lựa chọn và đúng/sai, lịch sử dùng cursor ID int64 giảm dần', (t) => {
+  const { db, finalizer, results } = fixture(t);
+  startRoom(db);
+  db.exec("INSERT INTO answers VALUES (1, 1, 'D', 1, 1010), (1, 2, 'A', 1, 1010)");
+  assert.equal(withTransaction(db, () => finalizer.finalizeRoom(roomId, 'HOST_END', 2000)).ok, true);
+  const first = results.items(host, { ...personal, after_position: 0, limit: 2 }).value;
+  assert.deepEqual(first, { ...personal, has_more: true, next_after_position: 2, items: [
+    { position: 1, selected_option: 'D', is_correct: true },
+    { position: 2, selected_option: 'A', is_correct: false },
+  ] });
+  assert.deepEqual(results.items(host, { ...personal, after_position: 2, limit: 1 }).value.items,
+    [{ position: 3, selected_option: null, is_correct: false }]);
+  assert.deepEqual(results.items(host, { ...personal, after_position: 16 }).value,
+    { ...personal, items: [], has_more: false, next_after_position: null });
+
+  // Fixture lưu hai lượt luyện của chính chủ và một lượt chưa chốt để kiểm lọc trước phân trang.
+  db.exec(`INSERT INTO attempts (id, user_id, kind, state, topic_id, easy_count, medium_count, hard_count,
+    duration_seconds, total_count, started_at, deadline_at, finalized_at, finalize_reason, correct_count)
+    VALUES (9007199254740993, 2, 'PRACTICE', 'FINALIZED', 1, 16, 0, 0, 60, 16, 2001, 62001, 3000, 'EARLY_SUBMIT', 1),
+           (9007199254740994, 2, 'PRACTICE', 'FINALIZED', 1, 16, 0, 0, 60, 16, 3001, 63001, 4000, 'EARLY_SUBMIT', 2),
+           (9007199254740995, 2, 'PRACTICE', 'OPEN', 1, 16, 0, 0, 60, 16, 4001, 64001, NULL, NULL, NULL)`);
+  const newest = results.history(host, { after_id: null, limit: 1 }).value;
+  assert.equal(newest.next_after, '9007199254740994');
+  assert.equal(newest.items[0].score.score_text, '1.25');
+  const older = results.history(host, { after_id: newest.next_after, limit: 1 }).value;
+  assert.equal(older.next_after, '9007199254740993');
+  assert.equal(older.items[0].score.score_text, '0.63');
+  const last = results.history(host, { after_id: older.next_after, limit: 1 }).value;
+  assert.equal(last.items[0].attempt_id, '1');
+  assert.equal(last.next_after, null);
+  assert.deepEqual(results.history(host, { after_id: '1' }).value,
+    { items: [], has_more: false, next_after: null });
+  assert.equal(results.history(student, { after_id: null }).value.items.length, 1);
+  assert.throws(() => results.history(host, { after_id: 1 }), { field: 'after_id' });
 });

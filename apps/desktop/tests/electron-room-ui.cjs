@@ -319,6 +319,23 @@ app.whenReady().then(async () => {
     const expired = await member.bridge.request('result.get', { attempt_id: nextId });
     assert.equal(expired.body.result.finalize_reason, 'TIME_EXPIRED');
     assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'NONE');
+    step = 'SCRUM-57 lịch sử luyện tập trả trang theo ID và điểm từ server';
+    const history = await member.bridge.request('history.list', { after_id: null, limit: 1 });
+    assert.deepEqual(history.body.items, [expired.body.result]);
+    assert.equal(history.body.next_after, nextId);
+    const older = await member.bridge.request('history.list', { after_id: nextId, limit: 1 });
+    assert.deepEqual(older.body.items, [result.body.result]);
+    assert.equal(older.body.next_after, null);
+    assert.deepEqual((await member.bridge.request('history.list', { after_id: id, limit: 1 })).body.items, []);
+    await click(member, '← Về hoạt động', '.results-page');
+    await click(member, 'Lịch sử cá nhân');
+    await checkpoint(member, '2 lượt đã tải');
+    await click(member, 'Xem kết quả #' + id, '.history-list');
+    await checkpoint(member, 'Luyện tập cá nhân');
+    step = 'SCRUM-57 mở chi tiết bài luyện từ lịch sử';
+    await click(member, 'Xem lại từng câu', '.results-page:has([data-testid="personal-score"])');
+    await checkpoint(member, 'Đã chọn A');
+    console.log('PASS SCRUM-57 practice history through real TCP: cursor, displayed chart count, selected attempt and detail.');
     console.log('PASS SCRUM-56: practice start retry and start/save ACK loss and reconnect, activity exclusion, early submit and real 60-second expiry through Electron/C/TCP/Node/SQLite.');
     failed = false;
     return;
@@ -416,6 +433,7 @@ app.whenReady().then(async () => {
   const backButtons = await host.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')]
     .filter(x=>x.textContent.trim()==='Về phòng thi').map(x=>x.disabled)`);
   assert.deepEqual(backButtons, [true], 'no second back button may bypass saving guard');
+  assert.equal(await has(host, 'Lịch sử cá nhân'), false, 'history must not bypass the in-flight save guard');
   host.releaseSave();
   host.holdSave = false;
   await checkpoint(host, 'Đã lưu · A');
@@ -489,6 +507,8 @@ app.whenReady().then(async () => {
   assert.equal(afterRetry.body.answers[0].revision, 5);
 
   step = 'merged submit UI: cancel confirmation, then submit only member attempt';
+  await member.window.webContents.executeJavaScript('document.querySelector("input[name=exam-choice][value=B]").click(); true');
+  await checkpoint(member, 'Đã lưu · B');
   const submissions = () => requests.filter((request) => request.index === 1 && request.type === 'attempt.submit').length;
   await click(member, 'Nộp bài của tôi');
   await checkpoint(member, 'Nộp bài của tôi?');
@@ -556,6 +576,11 @@ app.whenReady().then(async () => {
     failed = false;
     return;
   }
+  step = 'SCRUM-57 chưa công bố, history và chi tiết đều giữ quyền';
+  const memberAttempt = { attempt_id: b.body.my_attempt_id, after_position: 0 };
+  assert.equal((await member.bridge.request('result.items', memberAttempt)).error.code, 'RESULTS_NOT_RELEASED');
+  assert.equal((await host.bridge.request('result.items', memberAttempt)).error.code, 'NOT_FOUND');
+  assert.deepEqual((await member.bridge.request('history.list', { after_id: null })).body.items, []);
   step = 'host end confirmation and publication state';
   // Bỏ event trên máy thành viên để kiểm polling dự phòng. Lượt đọc điểm đầu giả lập lỗi chốt.
   member.dropDomain = true;
@@ -580,6 +605,21 @@ app.whenReady().then(async () => {
   assert.equal(await member.window.webContents.executeJavaScript(
     `Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Bảng kết quả phòng')`), false);
   assert.equal((await member.bridge.request('room.results', { room_id: roomId })).error.code, 'FORBIDDEN');
+  step = 'SCRUM-57 công bố chi tiết chính chủ và mở lại bài thi từ lịch sử';
+  const details = await member.bridge.request('result.items', { ...memberAttempt, limit: 1 });
+  assert.equal(details.body.next_after_position, 1);
+  assert.deepEqual(details.body.items, [{ position: 1, selected_option: 'B', is_correct: details.body.items[0].is_correct }]);
+  assert.equal((await host.bridge.request('result.items', memberAttempt)).error.code, 'NOT_FOUND');
+  await click(member, 'Xem lại từng câu', '.results-page');
+  await checkpoint(member, 'Đã chọn B');
+  await checkpoint(member, 'Chưa trả lời');
+  await click(member, 'Lịch sử cá nhân', '.results-page');
+  await checkpoint(member, '1 lượt đã tải');
+  await click(member, 'Xem kết quả #' + b.body.my_attempt_id, '.history-list');
+  await waitFor(() => member.window.webContents.executeJavaScript('document.querySelector("[data-testid=personal-score]") !== null'));
+  await click(member, '← Về lịch sử', '.results-page:has([data-testid="personal-score"])');
+  await click(member, '← Quay lại', '.results-page');
+  await checkpoint(member, 'Kết quả cá nhân');
   await click(host, 'Bảng kết quả phòng');
   await checkpoint(host, '2 thành viên có kết quả công bố');
   await checkpoint(host, 'Chủ phòng kết thúc');
