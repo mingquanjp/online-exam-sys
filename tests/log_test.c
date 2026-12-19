@@ -286,7 +286,7 @@ static void test_shared_vectors(const char *directory) {
     close(fds[1]);
     log_stderr_drain(&reader, fds[0], writer);
     close(fds[0]);
-    CHECK(accepted == 3 && rejected == 11);
+    CHECK(accepted == 4 && rejected == 16);
     LogStats stats;
     log_writer_close(writer, &stats);
     CHECK(stats.written == accepted && stats.dropped_log == rejected);
@@ -294,7 +294,7 @@ static void test_shared_vectors(const char *directory) {
     char path[512];
     snprintf(path, sizeof path, "%s/exam.log", directory);
     CHECK(unlink(path) == 0);
-    puts("PASS: 14 shared C/TS log schema vectors");
+    puts("PASS: 20 shared C/TS log schema vectors");
 }
 
 /** @brief Short read không vượt 64 KiB; dòng cắt ngang budget/EINTR được đọc tiếp đúng một lần. */

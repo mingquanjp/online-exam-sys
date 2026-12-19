@@ -32,6 +32,7 @@
 typedef struct {
     Client *client;
     uint64_t now;
+    bool ticking;
     int input[2], output[2], listener, peer;
     uint16_t port;
     RxState main_rx, peer_rx;
@@ -41,7 +42,12 @@ typedef struct {
 
 /** @brief Chỉ thay clock, mọi descriptor/framing đều thật. */
 static uint64_t clock_hook(void *context) {
-    return ((Fixture *)context)->now;
+    Fixture *fixture = context;
+    uint64_t now = fixture->now;
+    if (fixture->ticking) {
+        fixture->now++;
+    }
+    return now;
 }
 
 /** @brief Đặt fd fixture nonblocking để ca lỗi không treo vô hạn. */
@@ -464,7 +470,7 @@ static void heartbeat_and_partial(void) {
     pump(&f);
     request(&f, 20, "local.status", NULL, "{}");
     pump(&f);
-    CHECK(strcmp(text(cJSON_GetObjectItemCaseSensitive(response(&f, 20), "body"), "transport"), "DISCONNECTED") == 0);
+    CHECK(strcmp(text(cJSON_GetObjectItemCaseSensitive(response(&f, 20), "body"), "transport"), "RECONNECTING") == 0);
     cleanup(&f);
 
     setup(&f);
@@ -478,7 +484,7 @@ static void heartbeat_and_partial(void) {
     pump(&f);
     request(&f, 20, "local.status", NULL, "{}");
     pump(&f);
-    CHECK(strcmp(text(cJSON_GetObjectItemCaseSensitive(response(&f, 20), "body"), "transport"), "DISCONNECTED") == 0);
+    CHECK(strcmp(text(cJSON_GetObjectItemCaseSensitive(response(&f, 20), "body"), "transport"), "RECONNECTING") == 0);
     cleanup(&f);
 }
 
@@ -846,7 +852,273 @@ static void buffered_partial_deadline(void) {
     pump(&f);
     request(&f, 20, "local.status", NULL, "{}");
     pump(&f);
-    CHECK(strcmp(text(cJSON_GetObjectItemCaseSensitive(response(&f, 20), "body"), "transport"), "DISCONNECTED") == 0);
+    CHECK(strcmp(text(cJSON_GetObjectItemCaseSensitive(response(&f, 20), "body"), "transport"), "RECONNECTING") == 0);
+    cleanup(&f);
+}
+
+/** @brief Ngắt peer thật và dọn RX của fixture trước khi nhận TCP mới. */
+static void drop_peer(Fixture *f) {
+    CHECK(close(f->peer) == 0);
+    f->peer = -1;
+    rx_clear(&f->peer_rx);
+    pump(f);
+}
+
+/** @brief Nhận TCP của lần tự nối; clock do test tăng trước, không gọi local.connect lần hai. */
+static cJSON *accept_reconnect(Fixture *f) {
+    for (int i = 0; i < 100 && f->peer < 0; i++) {
+        CHECK(step(f) == CLIENT_RUNNING);
+        f->peer = accept(f->listener, NULL, NULL);
+    }
+    CHECK(f->peer >= 0);
+    prepare(f->peer);
+    int enabled = 1;
+    CHECK(setsockopt(f->peer, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof enabled) == 0);
+    cJSON *hello = net_request(f);
+    CHECK(strcmp(text(hello, "type"), "sys.hello") == 0);
+    return hello;
+}
+
+/** @brief Trả hello cho lần tự nối, instance test có thể thay để kiểm hàng rào token. */
+static void reconnect_hello(Fixture *f, const cJSON *hello, const char *instance) {
+    char body[256];
+    snprintf(body, sizeof body, "{\"server_instance_id\":\"%s\",\"protocol_version\":1,"
+             "\"max_payload_bytes\":65536,\"heartbeat_interval_ms\":10000,\"idle_timeout_ms\":35000}", instance);
+    answer(f, hello, body, NULL, "NONE", 0);
+    pump(f);
+}
+
+/** @brief Kiểm snapshot đúng cả auth lẫn transport mà không đọc state riêng của client. */
+static void status_is(Fixture *f, unsigned id, const char *transport, const char *auth) {
+    request(f, id, "local.status", NULL, "{}");
+    pump(f);
+    const cJSON *body = cJSON_GetObjectItemCaseSensitive(response(f, id), "body");
+    CHECK(strcmp(text(body, "transport"), transport) == 0);
+    CHECK(strcmp(text(body, "auth"), auth) == 0);
+}
+
+/** @brief Mất TCP trả UNKNOWN một lần; resume dùng token cũ, không replay mutation hoặc local.connect ACK. */
+static void reconnect_resume(void) {
+    Fixture f;
+    setup(&f);
+    connected(&f);
+    login(&f);
+    request(&f, 10, "attempt.submit", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "{\"attempt_id\":\"1\"}");
+    cJSON *mutation = net_request(&f);
+    CHECK(strcmp(text(mutation, "type"), "attempt.submit") == 0);
+    /* Header NET dở cũng phải bị dọn cùng stream cũ. */
+    CHECK(write(f.peer, "\0\0", 2) == 2);
+    pump(&f);
+    drop_peer(&f);
+    failure(&f, 10, "LOCAL_CONNECTION_LOST", "UNKNOWN");
+    status_is(&f, 20, "RECONNECTING", "UNAUTHENTICATED");
+    request(&f, 21, "state.get", NULL, "{}");
+    pump(&f);
+    failure(&f, 21, "LOCAL_NOT_CONNECTED", "NONE");
+    f.now += 600;
+    cJSON *hello = accept_reconnect(&f);
+    reconnect_hello(&f, hello, INSTANCE);
+    cJSON_Delete(hello);
+    cJSON *resume = net_request(&f);
+    CHECK(strcmp(text(resume, "type"), "auth.resume") == 0);
+    CHECK(strcmp(text(cJSON_GetObjectItemCaseSensitive(resume, "body"), "resume_token"), TOKEN) == 0);
+    status_is(&f, 22, "CONNECTED", "PENDING");
+    request(&f, 23, "state.get", NULL, "{}");
+    pump(&f);
+    failure(&f, 23, "AUTH_IN_PROGRESS", "NONE");
+    /* Mất ACK resume: token không rotate; lần sau gửi cùng token, ID NET mới. */
+    drop_peer(&f);
+    f.now += 1200;
+    hello = accept_reconnect(&f);
+    reconnect_hello(&f, hello, INSTANCE);
+    cJSON_Delete(hello);
+    cJSON *again = net_request(&f);
+    CHECK(strcmp(text(again, "type"), "auth.resume") == 0);
+    CHECK(strcmp(text(cJSON_GetObjectItemCaseSensitive(again, "body"), "resume_token"), TOKEN) == 0);
+    CHECK(strcmp(text(resume, "request_id"), text(again, "request_id")) != 0);
+    /* ACK của attempt resume cũ không được xác thực stream mới. */
+    answer(&f, resume, "{\"user\":" USER ",\"idle_ttl_ms\":86400000}", NULL, "APPLIED", 0);
+    pump(&f);
+    status_is(&f, 25, "CONNECTED", "PENDING");
+    answer(&f, again, "{\"user\":" USER ",\"idle_ttl_ms\":86400000}", NULL, "APPLIED", 0);
+    pump(&f);
+    status_is(&f, 24, "CONNECTED", "AUTHENTICATED");
+    bool resumed = false;
+    for (size_t i = 0; i < f.out_count; i++) {
+        if (strcmp(text(f.out[i], "type"), "local.auth_changed") == 0 &&
+            strcmp(text(cJSON_GetObjectItemCaseSensitive(f.out[i], "body"), "reason"), "RESUME") == 0) {
+            resumed = true;
+        }
+    }
+    CHECK(resumed && response(&f, 1) && response(&f, 10));
+    CHECK(receive(f.peer, &f.peer_rx) == NULL);
+    cJSON_Delete(mutation);
+    cJSON_Delete(resume);
+    cJSON_Delete(again);
+    cleanup(&f);
+}
+
+/** @brief Backoff có jitter đúng từng khoảng và không gia hạn đợt hai phút khi hello liên tục lỗi. */
+static void reconnect_budget(void) {
+    Fixture f;
+    setup(&f);
+    connected(&f);
+    drop_peer(&f);
+    uint64_t began = f.now;
+    const unsigned delays[] = {500, 1000, 2000, 4000, 8000, 10000, 10000};
+    for (size_t i = 0; i < sizeof delays / sizeof delays[0]; i++) {
+        unsigned spread = delays[i] / 5;
+        f.now += delays[i] - spread - 1;
+        pump(&f);
+        CHECK(accept(f.listener, NULL, NULL) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+        f.now += 2 * spread + 1;
+        cJSON *hello = accept_reconnect(&f);
+        cJSON_Delete(hello);
+        /* Không trả hello; cùng budget reconnect phải tiếp tục thay vì reset. */
+        f.now += 5000;
+        pump(&f);
+        drop_peer(&f);
+    }
+    f.now = began + 120000;
+    pump(&f);
+    status_is(&f, 90, "DISCONNECTED", "UNAUTHENTICATED");
+    f.now += 60000;
+    pump(&f);
+    CHECK(accept(f.listener, NULL, NULL) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+    /* Người dùng chủ động thử lại sau khi hết budget. */
+    char body[128];
+    snprintf(body, sizeof body, "{\"host\":\"127.0.0.1\",\"port\":%u}", f.port);
+    request(&f, 91, "local.connect", NULL, body);
+    cJSON *hello = accept_reconnect(&f);
+    reconnect_hello(&f, hello, INSTANCE);
+    cJSON_Delete(hello);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(response(&f, 91), "ok")));
+    cleanup(&f);
+}
+
+/** @brief Resume timeout và BUSY chỉ dùng budget còn lại; body sai không được xác thực user. */
+static void resume_errors(void) {
+    Fixture f;
+    setup(&f);
+    connected(&f);
+    login(&f);
+    drop_peer(&f);
+    uint64_t began = f.now;
+    f.now += 600;
+    cJSON *hello = accept_reconnect(&f);
+    reconnect_hello(&f, hello, INSTANCE);
+    cJSON_Delete(hello);
+    cJSON *resume = net_request(&f);
+    f.now += 5000;
+    pump(&f);
+    status_is(&f, 20, "RECONNECTING", "UNAUTHENTICATED");
+    drop_peer(&f);
+    f.now += 1200;
+    hello = accept_reconnect(&f);
+    reconnect_hello(&f, hello, INSTANCE);
+    cJSON_Delete(hello);
+    cJSON *again = net_request(&f);
+    answer(&f, again, "null", "RATE_LIMITED", "NONE", 3000);
+    pump(&f);
+    drop_peer(&f);
+    f.now += 2999;
+    pump(&f);
+    CHECK(accept(f.listener, NULL, NULL) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+    f.now++;
+    hello = accept_reconnect(&f);
+    reconnect_hello(&f, hello, INSTANCE);
+    cJSON_Delete(hello);
+    cJSON *malformed = net_request(&f);
+    answer(&f, malformed, "{\"user\":" USER ",\"idle_ttl_ms\":86400000,\"resume_token\":\"" TOKEN "\"}",
+           NULL, "APPLIED", 0);
+    pump(&f);
+    status_is(&f, 21, "RECONNECTING", "UNAUTHENTICATED");
+    f.now = began + 120000;
+    pump(&f);
+    status_is(&f, 22, "DISCONNECTED", "UNAUTHENTICATED");
+    cJSON_Delete(resume);
+    cJSON_Delete(again);
+    cJSON_Delete(malformed);
+    cleanup(&f);
+
+    setup(&f);
+    connected(&f);
+    login(&f);
+    drop_peer(&f);
+    f.now += 600;
+    hello = accept_reconnect(&f);
+    reconnect_hello(&f, hello, INSTANCE);
+    cJSON_Delete(hello);
+    resume = net_request(&f);
+    /* Logout trong lúc đang resume phải thắng; ACK muộn không được hồi sinh phiên. */
+    request(&f, 20, "auth.logout", NULL, "{}");
+    pump(&f);
+    failure(&f, 20, "AUTH_IN_PROGRESS", "NONE");
+    f.now += 60000;
+    pump(&f);
+    status_is(&f, 21, "DISCONNECTED", "UNAUTHENTICATED");
+    CHECK(accept(f.listener, NULL, NULL) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+    cJSON_Delete(resume);
+    cleanup(&f);
+}
+
+/** @brief Instance mới/phiên terminal/logout đều ngăn gửi lại token; shutdown dừng cả đợt retry. */
+static void reconnect_fences(void) {
+    const char *codes[] = {"SESSION_INVALID", "SESSION_EXPIRED", "SESSION_REPLACED"};
+    for (size_t i = 0; i < 4; i++) {
+        Fixture f;
+        setup(&f);
+        connected(&f);
+        login(&f);
+        drop_peer(&f);
+        f.now += 600;
+        cJSON *hello = accept_reconnect(&f);
+        if (i == 3) {
+            reconnect_hello(&f, hello, "11111111111111111111111111111111");
+            CHECK(receive(f.peer, &f.peer_rx) == NULL);
+            status_is(&f, 20, "CONNECTED", "REAUTH_REQUIRED");
+            /* Token đã bị xóa nên lần mất mạng kế tiếp chỉ hello, không resume. */
+            drop_peer(&f);
+            f.now += 600;
+            cJSON *next = accept_reconnect(&f);
+            reconnect_hello(&f, next, "11111111111111111111111111111111");
+            cJSON_Delete(next);
+            CHECK(receive(f.peer, &f.peer_rx) == NULL);
+        } else {
+            reconnect_hello(&f, hello, INSTANCE);
+            cJSON *resume = net_request(&f);
+            answer(&f, resume, "null", codes[i], "NONE", 0);
+            cJSON_Delete(resume);
+            pump(&f);
+            status_is(&f, 20, "DISCONNECTED", "REAUTH_REQUIRED");
+            f.now += 60000;
+            pump(&f);
+            CHECK(accept(f.listener, NULL, NULL) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+        }
+        cJSON_Delete(hello);
+        cleanup(&f);
+    }
+    Fixture f;
+    setup(&f);
+    connected(&f);
+    login(&f);
+    drop_peer(&f);
+    request(&f, 20, "auth.logout", NULL, "{}");
+    pump(&f);
+    failure(&f, 20, "LOCAL_NOT_CONNECTED", "NONE");
+    f.now += 60000;
+    pump(&f);
+    status_is(&f, 21, "DISCONNECTED", "UNAUTHENTICATED");
+    CHECK(accept(f.listener, NULL, NULL) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+    cleanup(&f);
+    setup(&f);
+    connected(&f);
+    drop_peer(&f);
+    client_stop(f.client);
+    CHECK(step(&f) != CLIENT_ERROR);
+    f.now += 60000;
+    CHECK(step(&f) == CLIENT_DONE);
+    CHECK(accept(f.listener, NULL, NULL) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
     cleanup(&f);
 }
 
@@ -883,6 +1155,31 @@ static void real_reactor(void) {
     cleanup(&f);
 }
 
+/** @brief Reconnect sang mili giây mới không làm queue IPC vừa tạo bị coi là treo. */
+static void reconnect_progress_clock(void) {
+    Fixture f;
+    setup(&f);
+    connected(&f);
+    drop_peer(&f);
+    f.now += 600;
+    f.ticking = true;
+    CHECK(step(&f) == CLIENT_RUNNING);
+    cleanup(&f);
+}
+
+/** @brief NET frame hết hạn có thể phát event IPC sau thời điểm vào hàm timer. */
+static void partial_timeout_progress_clock(void) {
+    Fixture f;
+    setup(&f);
+    connected(&f);
+    CHECK(write(f.peer, "\0\0", 2) == 2);
+    pump(&f);
+    f.now += 10000;
+    f.ticking = true;
+    CHECK(step(&f) == CLIENT_RUNNING);
+    cleanup(&f);
+}
+
 /** @brief Chạy các nhóm test độc lập; assertion luôn bật trong mọi build. */
 int main(void) {
     CHECK(sodium_init() >= 0 && tx_ignore_sigpipe() == 0);
@@ -901,7 +1198,13 @@ int main(void) {
     slow_main();
     auth_deadline();
     buffered_partial_deadline();
+    reconnect_resume();
+    reconnect_budget();
+    reconnect_fences();
+    resume_errors();
     real_reactor();
-    puts("client: 16 groups PASS (real pipe/TCP, logical deadlines, production reactor)");
+    reconnect_progress_clock();
+    partial_timeout_progress_clock();
+    puts("client: 22 groups PASS (real pipe/TCP, logical deadlines, production reactor)");
     return 0;
 }

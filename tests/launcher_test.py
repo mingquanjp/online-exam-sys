@@ -555,11 +555,22 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(reply['effect'], 'UNKNOWN')
         self.assertEqual(reply['error']['code'], 'LOCAL_CONNECTION_LOST')
         status = call(3, 'local.status', {})
-        self.assertEqual(status['body']['transport'], 'DISCONNECTED')
+        self.assertIn(status['body']['transport'], ('DISCONNECTED', 'RECONNECTING'))
         self.assertTrue(call(4, 'local.shutdown', {})['ok'])
         out, err = client.communicate(timeout=5)
         self.assertEqual(client.returncode, 0, err.decode())
-        self.assertEqual(out, b'')
+        # Shutdown ACK có thể đứng trước event STOPPED của đợt reconnect đang chờ.
+        # Chỉ chấp nhận đúng một frame event này, không bỏ qua response dư/byte lỗi.
+        if out:
+            self.assertGreaterEqual(len(out), 4)
+            length = struct.unpack('!I', out[:4])[0]
+            self.assertTrue(2 <= length <= 65536)
+            self.assertEqual(len(out), 4 + length)
+            event = json.loads(out[4:])
+            self.assertEqual(event['v'], 1)
+            self.assertEqual(event['kind'], 'event')
+            self.assertEqual(event['type'], 'local.connection_changed')
+            self.assertEqual(event['body'], {'transport': 'DISCONNECTED', 'reason': 'STOPPED'})
         _, err = parent.communicate(timeout=5)
         self.assertEqual(parent.returncode, 1, err.decode())
         self.assert_unlocked()

@@ -1,5 +1,5 @@
 /** @file client.c
- * @brief Client C: poll IPC/TCP, mapping, heartbeat và retry trong budget của IPC.
+ * @brief Client C: poll IPC/TCP, mapping, heartbeat, retry IPC và reconnect/resume.
  */
 #include "client.h"
 #include "exam/rx.h"
@@ -25,9 +25,10 @@ enum {
     FRAME_BUDGET = 16, CHUNK_BYTES = 4096, IPC_FRAMES = 32,
     NET_FRAMES = 64, NET_CONTROL_BYTES = 8192, HELLO_MS = 5000,
     AUTH_MS = 65000, PING_MS = 10000, IDLE_MS = 35000,
-    PARTIAL_MS = 10000, SLOW_MS = 15000, CLOSE_MS = 2000
+    PARTIAL_MS = 10000, SLOW_MS = 15000, CLOSE_MS = 2000,
+    RECONNECT_FIRST_MS = 500, RECONNECT_MAX_MS = 10000, RECONNECT_BUDGET_MS = 120000
 };
-typedef enum { DISCONNECTED, CONNECTING, HANDSHAKING, CONNECTED } Transport;
+typedef enum { DISCONNECTED, CONNECTING, HANDSHAKING, CONNECTED, RECONNECTING } Transport;
 typedef enum { UNAUTHENTICATED, AUTH_PENDING, AUTHENTICATED, REAUTH_REQUIRED } Auth;
 typedef struct { char id[33], type[65], operation[33]; } Request;
 typedef struct {
@@ -57,10 +58,13 @@ struct Client {
     Pending pending[ACTIVE_LIMIT];
     Request connect_request;
     bool connecting_request, closing, failed, logging_out, ping_pending;
+    bool reconnect_allowed, resume_pending;
+    uint64_t reconnect_until, reconnect_at, reconnect_delay, resume_until;
+    uint64_t socket_generation; /* Phân biệt readiness cũ khi hệ điều hành tái sử dụng fd. */
     uint64_t connect_until, hello_until, last_valid, next_ping, close_until;
     uint64_t net_enqueued, net_written, net_progress, ipc_progress, event_seq;
     size_t pending_bytes;
-    char hello_id[33], ping_id[33], nonce[33], instance[33], token[65];
+    char hello_id[33], ping_id[33], resume_id[33], nonce[33], instance[33], token[65];
     char *net_event_seq;
     cJSON *user;
 };
@@ -198,7 +202,7 @@ static void event(Client *c, const char *type, const cJSON *body) {
 
 /** @brief Đổi enum nội bộ thành literal theo protocol v1. */
 static const char *transport_name(Transport state) {
-    const char *names[] = {"DISCONNECTED", "CONNECTING", "HANDSHAKING", "CONNECTED"};
+    const char *names[] = {"DISCONNECTED", "CONNECTING", "HANDSHAKING", "CONNECTED", "RECONNECTING"};
     return names[state];
 }
 
@@ -253,9 +257,43 @@ static void forget_auth(Client *c) {
     c->auth = UNAUTHENTICATED;
 }
 
+/** @brief Hủy đợt tự nối khi logout/revoke/shutdown; không tự xác nhận revoke server. */
+static void stop_reconnect(Client *c) {
+    c->reconnect_allowed = false;
+    c->reconnect_until = 0;
+    c->reconnect_at = 0;
+    c->resume_pending = false;
+}
+
+/** @brief Xếp lần nối sau bằng clock hiện có; mỗi đợt chỉ có một ngân sách hai phút. */
+static void schedule_reconnect(Client *c) {
+    uint64_t now = now_ms(c);
+    if (!c->reconnect_allowed || c->closing || c->failed || c->logging_out) {
+        return;
+    }
+    if (c->reconnect_until == 0) {
+        c->reconnect_until = now + RECONNECT_BUDGET_MS;
+        c->reconnect_delay = RECONNECT_FIRST_MS;
+    }
+    if (now >= c->reconnect_until) {
+        stop_reconnect(c);
+        return;
+    }
+    /* Jitter ±20% dùng RNG libsodium, không thêm bộ sinh số hoặc timer riêng. */
+    uint32_t spread = (uint32_t)(c->reconnect_delay / 5);
+    c->reconnect_at = now + c->reconnect_delay - spread + randombytes_uniform(2 * spread + 1);
+    c->reconnect_delay *= 2;
+    if (c->reconnect_delay > RECONNECT_MAX_MS) {
+        c->reconnect_delay = RECONNECT_MAX_MS;
+    }
+    c->transport = RECONNECTING;
+    connection_event(c, "RETRY");
+}
+
 /** @brief Đóng TCP, bỏ queue và kết thúc mỗi IPC còn bay đúng một lần.
  * @note Bộ đếm byte của TX chứng minh NONE chỉ khi chưa gửi byte đầu của lần NET
  *       hiện tại. Sau BUSY+NONE, retry chưa gửi vẫn NONE. Không hủy transaction server.
+ *       Lỗi mạng giữ token cho resume; logout/revoke dừng reconnect và xóa token riêng.
  */
 static void disconnect(Client *c, const char *code, const char *reason) {
     if (c->connecting_request) {
@@ -285,6 +323,7 @@ static void disconnect(Client *c, const char *code, const char *reason) {
     c->net_enqueued = 0;
     c->net_written = 0;
     c->ping_pending = false;
+    c->resume_pending = false;
     free(c->net_event_seq);
     c->net_event_seq = NULL;
     c->transport = DISCONNECTED;
@@ -299,6 +338,7 @@ static void disconnect(Client *c, const char *code, const char *reason) {
         forget_auth(c);
         auth_event(c, "LOGOUT");
     }
+    schedule_reconnect(c);
 }
 
 /** @brief Đọc identity IPC sau envelope hợp lệ; ID int64 trong body không bị ép sang double. */
@@ -353,6 +393,33 @@ static bool endpoint(const cJSON *body, struct sockaddr_in *address) {
         address->sin_addr.s_addr != htonl(INADDR_ANY);
 }
 
+/** @brief Mở một TCP mới cho lần đầu hoặc reconnect; giữ một đường xử lý SO_ERROR/hello.
+ * @param[in,out] c Sở hữu socket mới và generation; pipe IPC giữ nguyên.
+ */
+static void start_connection(Client *c) {
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(c->config.server_port)};
+    if (inet_pton(AF_INET, c->config.server_host, &address.sin_addr) != 1) {
+        c->failed = true;
+        return;
+    }
+    c->socket_generation++;
+    c->socket_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (c->socket_fd < 0 || !nonblocking(c->socket_fd) ||
+        fcntl(c->socket_fd, F_SETFD, FD_CLOEXEC) < 0) {
+        disconnect(c, "LOCAL_CONNECTION_LOST", "NETWORK_ERROR");
+        return;
+    }
+    c->transport = CONNECTING;
+    c->connect_until = now_ms(c) + c->config.connect_timeout_ms;
+    connection_event(c, "START");
+    int result = connect(c->socket_fd, (struct sockaddr *)&address, sizeof address);
+    if (result == 0) {
+        start_hello(c);
+    } else if (errno != EINPROGRESS) {
+        disconnect(c, "LOCAL_CONNECTION_LOST", "NETWORK_ERROR");
+    }
+}
+
 /** @brief Bắt đầu connect EINPROGRESS; slot local.connect được giữ tới hello hoặc lỗi. */
 static void local_connect(Client *c, const Request *ref, const cJSON *body) {
     struct sockaddr_in address;
@@ -370,27 +437,10 @@ static void local_connect(Client *c, const Request *ref, const cJSON *body) {
         reply(c, ref, NULL, "INVALID_ARGUMENT", "NONE");
         return;
     }
-    c->socket_fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (c->socket_fd < 0 || !nonblocking(c->socket_fd) ||
-        fcntl(c->socket_fd, F_SETFD, FD_CLOEXEC) < 0) {
-        if (c->socket_fd >= 0) {
-            close(c->socket_fd);
-            c->socket_fd = -1;
-        }
-        reply(c, ref, NULL, "LOCAL_CONNECTION_LOST", "NONE");
-        return;
-    }
     c->connect_request = *ref;
     c->connecting_request = true;
-    c->transport = CONNECTING;
-    c->connect_until = now_ms(c) + c->config.connect_timeout_ms;
-    connection_event(c, "START");
-    int result = connect(c->socket_fd, (struct sockaddr *)&address, sizeof address);
-    if (result == 0) {
-        start_hello(c);
-    } else if (errno != EINPROGRESS) {
-        disconnect(c, "LOCAL_CONNECTION_LOST", "NETWORK_ERROR");
-    }
+    c->reconnect_allowed = true;
+    start_connection(c);
 }
 
 /** @brief Snapshot local; không xuất endpoint/token hoặc quyền do client tự cấp. */
@@ -439,6 +489,7 @@ static void command(Client *c, const Request *ref, const cJSON *root) {
             return;
         }
         c->logging_out = true;
+        stop_reconnect(c);
     }
     if (c->transport != CONNECTED) {
         reply(c, ref, NULL, "LOCAL_NOT_CONNECTED", "NONE");
@@ -642,16 +693,92 @@ static bool hello_response(Client *c, const cJSON *root) {
         connection_event(c, "SERVER_CHANGED");
         auth_event(c, "SERVER_CHANGED");
     }
-    cJSON *out = cJSON_CreateObject();
-    if (!out || !cJSON_AddBoolToObject(out, "connected", true) ||
-        !cJSON_AddStringToObject(out, "server_instance_id", c->instance)) {
-        c->failed = true;
-    } else {
-        reply(c, &c->connect_request, out, NULL, "NONE");
+    if (c->connecting_request) {
+        cJSON *out = cJSON_CreateObject();
+        if (!out || !cJSON_AddBoolToObject(out, "connected", true) ||
+            !cJSON_AddStringToObject(out, "server_instance_id", c->instance)) {
+            c->failed = true;
+        } else {
+            reply(c, &c->connect_request, out, NULL, "NONE");
+        }
+        cJSON_Delete(out);
+        c->connecting_request = false;
     }
-    cJSON_Delete(out);
-    c->connecting_request = false;
     connection_event(c, "CONNECTED");
+    if (!changed && c->token[0]) {
+        cJSON *body = cJSON_CreateObject();
+        if (!body || !cJSON_AddStringToObject(body, "resume_token", c->token) ||
+            !send_control(c, "auth.resume", body, c->resume_id)) {
+            disconnect(c, "LOCAL_QUEUE_FULL", "NETWORK_ERROR");
+        } else {
+            c->resume_pending = true;
+            c->resume_until = now_ms(c) + c->config.request_timeout_ms;
+            c->auth = AUTH_PENDING;
+        }
+        cJSON_Delete(body);
+    } else {
+        c->reconnect_until = 0;
+    }
+    return true;
+}
+
+/** @brief Nhận resume nội bộ, chỉ cập nhật user sau ACK đúng schema; token vẫn chỉ ở C.
+ * @return false nếu response sai schema; caller đóng stream theo đường lỗi hiện có.
+ */
+static bool resume_response(Client *c, const cJSON *root) {
+    if (!is_text(root, "type", "auth.resume") ||
+        !cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(root, "operation_id")) ||
+        !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(root, "replayed"))) {
+        return false;
+    }
+    if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "ok"))) {
+        if (!is_text(root, "effect", "NONE")) {
+            return false;
+        }
+        const cJSON *error = cJSON_GetObjectItemCaseSensitive(root, "error");
+        bool terminal = is_text(error, "code", "SESSION_INVALID") ||
+            is_text(error, "code", "SESSION_EXPIRED") || is_text(error, "code", "SESSION_REPLACED");
+        if (!terminal) {
+            const cJSON *retry = cJSON_GetObjectItemCaseSensitive(error, "retry_after_ms");
+            disconnect(c, "LOCAL_CONNECTION_LOST", "NETWORK_ERROR");
+            if (c->transport == RECONNECTING && json_integer(retry, 100, 60000) &&
+                c->reconnect_at < now_ms(c) + (uint64_t)retry->valuedouble) {
+                c->reconnect_at = now_ms(c) + (uint64_t)retry->valuedouble;
+            }
+            return true;
+        }
+        bool expired = is_text(error, "code", "SESSION_EXPIRED");
+        stop_reconnect(c);
+        disconnect(c, "LOCAL_CONNECTION_LOST", "NETWORK_ERROR");
+        forget_auth(c);
+        c->auth = REAUTH_REQUIRED;
+        if (expired) {
+            auth_event(c, "EXPIRED");
+        } else {
+            auth_event(c, "REPLACED");
+        }
+        return true;
+    }
+    const cJSON *body = cJSON_GetObjectItemCaseSensitive(root, "body");
+    const char *keys[] = {"user", "idle_ttl_ms"};
+    ValidationError error;
+    const cJSON *user = cJSON_GetObjectItemCaseSensitive(body, "user");
+    if (!is_text(root, "effect", "APPLIED") ||
+        !json_exact_keys(body, keys, 2, NULL, 0, &error) || !user_valid(user) ||
+        !json_integer(cJSON_GetObjectItemCaseSensitive(body, "idle_ttl_ms"), 86400000, 86400000)) {
+        return false;
+    }
+    cJSON *copy = cJSON_Duplicate(user, true);
+    if (!copy) {
+        c->failed = true;
+        return false;
+    }
+    cJSON_Delete(c->user);
+    c->user = copy;
+    c->auth = AUTHENTICATED;
+    c->resume_pending = false;
+    c->reconnect_until = 0;
+    auth_event(c, "RESUME");
     return true;
 }
 
@@ -715,6 +842,7 @@ static bool net_event(Client *c, const cJSON *root) {
     }
     if (strcmp(type, "session.revoked") == 0) {
         bool expired = strcmp(reason, "EXPIRED") == 0;
+        stop_reconnect(c);
         disconnect(c, "LOCAL_CONNECTION_LOST", "NETWORK_ERROR");
         forget_auth(c);
         c->auth = REAUTH_REQUIRED;
@@ -734,6 +862,9 @@ static bool net_response(Client *c, cJSON *root) {
     const char *id = text(root, "request_id");
     if (c->transport == HANDSHAKING) {
         return strcmp(id, c->hello_id) == 0 && hello_response(c, root);
+    }
+    if (c->resume_pending && strcmp(id, c->resume_id) == 0) {
+        return resume_response(c, root);
     }
     if (c->ping_pending && strcmp(id, c->ping_id) == 0) {
         const cJSON *body = cJSON_GetObjectItemCaseSensitive(root, "body");
@@ -822,11 +953,13 @@ static bool net_response(Client *c, cJSON *root) {
         is_text(failure, "code", "SESSION_INVALID");
     release_pending(c, p);
     if (login && ok) {
+        c->reconnect_allowed = true;
         auth_event(c, "LOGIN");
     }
     if (logout) {
         disconnect(c, "LOCAL_CONNECTION_LOST", "STOPPED");
     } else if (session_ended) {
+        stop_reconnect(c);
         disconnect(c, "LOCAL_CONNECTION_LOST", "NETWORK_ERROR");
         forget_auth(c);
         c->auth = REAUTH_REQUIRED;
@@ -962,6 +1095,16 @@ static void read_stream(Client *c, Stream *stream, int fd, bool ipc) {
 /** @brief Budget request không gia hạn theo retry/byte lẻ; timeout queued cũng đóng stream để khỏi gửi nền. */
 static void timers(Client *c) {
     uint64_t now = now_ms(c);
+    if (c->reconnect_until && now >= c->reconnect_until) {
+        stop_reconnect(c);
+        disconnect(c, "LOCAL_TIMEOUT", "TIMEOUT");
+    }
+    if (c->transport == RECONNECTING && now >= c->reconnect_at) {
+        start_connection(c);
+    }
+    if (c->resume_pending && now >= c->resume_until) {
+        disconnect(c, "LOCAL_TIMEOUT", "TIMEOUT");
+    }
     if ((c->transport == CONNECTING && now >= c->connect_until) ||
         (c->transport == HANDSHAKING && now >= c->hello_until)) {
         disconnect(c, "LOCAL_TIMEOUT", "TIMEOUT");
@@ -974,6 +1117,8 @@ static void timers(Client *c) {
         (c->net.used < c->net.length && now - c->net.input_at >= PARTIAL_MS)) {
         disconnect(c, "LOCAL_TIMEOUT", "TIMEOUT");
     }
+    /* Reconnect hoặc NET timeout ở trên có thể vừa cập nhật mốc progress. */
+    now = now_ms(c);
     if ((tx_pending(&c->to_main) && now - c->ipc_progress >= SLOW_MS)) {
         c->failed = true;
     }
@@ -1093,6 +1238,7 @@ ClientResult client_step(Client *c, int max_wait_ms) {
     if (c->ipc.used < c->ipc.length || c->net.used < c->net.length) {
         wait = 0;
     }
+    uint64_t socket_generation = c->socket_generation;
     int result = poll(fds, 3, wait);
     if (result < 0 && errno != EINTR) {
         c->failed = true;
@@ -1105,7 +1251,8 @@ ClientResult client_step(Client *c, int max_wait_ms) {
         return CLIENT_ERROR;
     }
     int socket_fd = fds[2].fd;
-    if (socket_fd >= 0 && c->socket_fd == socket_fd && c->transport == CONNECTING &&
+    if (socket_fd >= 0 && c->socket_fd == socket_fd && c->socket_generation == socket_generation &&
+        c->transport == CONNECTING &&
         (fds[2].revents & (POLLOUT | POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
         int error = 0;
         socklen_t size = sizeof error;
@@ -1120,7 +1267,8 @@ ClientResult client_step(Client *c, int max_wait_ms) {
         c->ipc.used < c->ipc.length)) {
         read_stream(c, &c->ipc, c->input_fd, true);
     }
-    if (!c->closing && socket_fd >= 0 && c->socket_fd == socket_fd && c->transport != CONNECTING &&
+    if (!c->closing && socket_fd >= 0 && c->socket_fd == socket_fd &&
+        c->socket_generation == socket_generation && c->transport != CONNECTING &&
         ((fds[2].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) || c->net.used < c->net.length)) {
         read_stream(c, &c->net, socket_fd, false);
     }
@@ -1155,6 +1303,7 @@ ClientResult client_step(Client *c, int max_wait_ms) {
 void client_stop(Client *c) {
     if (!c->closing) {
         c->closing = true;
+        stop_reconnect(c);
         c->close_until = now_ms(c) + CLOSE_MS;
         disconnect(c, "LOCAL_BRIDGE_CLOSED", "STOPPED");
     }

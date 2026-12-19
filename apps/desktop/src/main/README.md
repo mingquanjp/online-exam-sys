@@ -1,4 +1,4 @@
-# Electron–client C — SCRUM-41
+# Electron–client C — SCRUM-41 / SCRUM-70
 
 Nguồn: ticket EXAM-T50, 02 §4/6, 03 §9/12/16.4; V03 và C04–C06 giữ nguyên.
 Main sở hữu một `ClientBridge`, tạo ở app ready trước cửa sổ. React remount,
@@ -47,7 +47,8 @@ lượt đọc khi đổi user/instance/logout. Token vẫn ở C, không localS
 
 Logout dùng dialog native và intent/cleanup sẵn có. UI chỉ xác nhận thu hồi server
 khi nhận logged_out:true; UNKNOWN/offline không giả thành ACK. Kết nối lại dùng
-endpoint config đã chọn; chưa có form thay IP/port hoặc auto-reconnect/resume.
+endpoint config đã chọn; chưa có form thay IP/port. Auto-reconnect/resume do client C
+SCRUM-53 phụ trách, main không tự mở socket hoặc gửi password lại.
 
 Kiểm bằng `npm run test:auth-ui --workspace @exam/desktop` sau build native và
 business. Test mở Electron ẩn/profile tạm, kiểm form/loading/đọc state lỗi/ROOM/
@@ -134,8 +135,9 @@ position, selected_option và op đã cấp; ID int64 luôn là string.
 
 Snapshot là bản copy. Main cập nhật registry khi tiếp nhận/hoàn tất/lỗi/context
 đổi; subscription chỉ phát tín hiệu đọc lại. UI subscribe trước snapshot; shell
-hiện đọc status với sequence để bỏ kết quả đọc cũ. Consumer màn bài vẫn phải đọc
-pending + state/attempt server trước mở sửa, không suy registry rỗng là đã lưu hết.
+đọc status với sequence để bỏ kết quả đọc cũ. SCRUM-70 bổ sung sync registry +
+state trước mở vùng thao tác. Consumer màn bài tiếp tục đọc attempt/receipt ở T28;
+không suy registry rỗng là đã lưu hết.
 
 Logout intent khóa save và tăng context ngay, trước kiểm cap. Snapshot status hoặc
 LOGIN cũ không được ghi đè trạng thái PENDING của logout. Response terminal auth
@@ -146,11 +148,11 @@ Nếu không còn slot/queue để gửi logout, main dùng đường dừng chi
 trả lỗi/NONE cho logout chưa gửi; không tự tạo `logged_out:true` hoặc xác nhận
 server đã revoke. Không thêm reserve IPC hoặc hàng chờ logout chạy nền.
 
-Chưa có API reconcile/retry cùng op, auto-reconnect/resume, complete logout fault
-hoặc khôi phục UI bài sau user/instance đổi: T27/T62 và consumer phụ trách. Khi
-registry UNKNOWN đầy, từ chối thao tác mới bằng LOCAL_QUEUE_FULL/NONE; không tự
-xóa op cũ để gửi lại. Không có offline/durable draft hoặc cam kết giữ click chưa
-được main tiếp nhận. Mở lại toàn app mất pending RAM theo C03.
+Tra receipt answer.save/attempt.submit dùng API đã có; retry cùng op/body và
+recovery chi tiết màn bài thuộc T28. Khi registry UNKNOWN đầy, từ chối thao tác
+mới bằng LOCAL_QUEUE_FULL/NONE; không tự xóa op cùng context để gửi lại. Không
+có offline/durable draft hoặc cam kết giữ click chưa được main tiếp nhận.
+Mở lại toàn app mất pending RAM theo C03.
 
 ## Dừng và lỗi
 
@@ -167,3 +169,56 @@ nghiệp vụ: C vẫn quyết định 5s/65s như trước. Watchdog dừng chi
 queued chạy muộn sau khi main đã trả NONE.
 
 Kiểm tra và giới hạn ở [evidence](../../../../docs/planning/scrum-41-desktop-bridge-evidence.md).
+
+SCRUM-53 đã bổ sung tự reconnect/resume trong client C; xem
+[hướng dẫn client](../../../../src/client/README.md#reconnectresume--scrum-53).
+CONNECTED chưa có nghĩa bài đã đồng bộ; main tiếp tục đồng bộ context như dưới đây.
+
+## Recovery context — SCRUM-70 / EXAM-T62
+
+Main tách user đang hiển thị khỏi user sở hữu context. Mất TCP ẩn user/pending và
+khóa ghi ngay; không xóa UNKNOWN chỉ vì snapshot C tạm trả user=null. Khi C resume
+cùng user/instance, registry cũ vẫn được đọc lại. Logout, revoke/expiry, user mới
+hoặc instance mới tăng epoch và tách context cũ; request đang bay vẫn được kết
+thúc đúng một lần, không đưa body cũ vào UI mới hoặc tự biến UNKNOWN thành rollback.
+
+`refreshStatus()` gộp các lượt đọc local.status đang chờ. CONNECTED/RESUME và
+SERVER_CHANGED đều khiến main đọc lại C, kể cả renderer đang reload. Event không
+mang instance ID nên main chỉ lấy ID từ hello/status đã validate. Nếu event mới
+đến trong lúc đọc, đọc thêm snapshot sau đó; không thêm timer polling ở main.
+
+Bộ đếm writeVersion chỉ phát hiện ý định ghi thay đổi trong lúc state.get đang
+bay. Snapshot đó trả LOCAL_OPERATION_PENDING/NONE để shell đọc lại, không dùng
+để mở thao tác. Shell subscribe pending trước khi đọc, đối chiếu registry hai đầu
+lượt đọc state và bỏ kết quả khi component/context đã đổi. Vùng phòng/bài chưa
+sync không được mở từ snapshot cũ. T28 tiếp tục đối chiếu revision/items/receipt
+và quyết định retry; SCRUM-70 không tự replay mutation.
+
+Logout intent xóa user public ngay và khóa request mới. Trong lúc reconnect hoặc
+offline sau khi đã kết nối, màn đăng nhập vẫn có nút đăng xuất local, dùng dialog
+và API cũ. Chỉ logged_out:true mới báo server đã thu hồi; offline/mất ACK báo chưa
+xác nhận thu hồi server. Không tự nộp/rời phòng, queue logout nền hoặc respawn C.
+
+Kiểm sau build native/business:
+
+```sh
+npm run check
+npm run test:desktop
+npm run test:desktop:electron
+npm run test:auth-ui --workspace @exam/desktop
+npm run test:room-ui --workspace @exam/desktop
+npm run test:recovery-ui --workspace @exam/desktop
+```
+
+Ca recovery dùng Electron ẩn/profile riêng, client/server C và SQLite tạm thật.
+Relay loopback chỉ giữ ACK hoặc cắt stream; không giả kết quả nghiệp vụ. Kiểm
+reload khi save đã commit/chưa nhận ACK không tăng child/TCP, mất ACK save rồi
+resume giữ bài/đáp án, logout offline/mất ACK, đổi user và restart đổi instance.
+Fixture bridge bổ sung callback cũ, cùng ID ở instance khác và pending đổi giữa
+lượt đọc. Không lấy các ca này thay nghiệm thu T28, LAN hai máy hoặc tải 50 người.
+
+Ca auto-resume cần binary SCRUM-53. Khi PR đó chưa merge, có thể build riêng
+snapshot provider và đặt EXAM_CLIENT_BINARY thành đường absolute tới binary đó
+khi chạy test:bridge/test:auth-ui/test:recovery-ui. Biến này chỉ được runner test
+đọc, không cho renderer chọn binary và không thay cấu hình sản phẩm. Sau merge,
+build lại native từ main rồi chạy lại tổ hợp trên main đã ghép trước nghiệm thu.

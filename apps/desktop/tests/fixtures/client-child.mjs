@@ -14,7 +14,9 @@ let submitted;
 let stateReads = 0;
 const heldSaves = [];
 let connected = false;
-const instance = 'a'.repeat(32);
+let instance = 'a'.repeat(32);
+let reconnecting = false;
+let lostOperation = null;
 const userA = { user_id: '9223372036854775807', username: 'student_a', display_name: 'Minh Quân', role: 'USER' };
 const userB = { ...userA, user_id: '2', username: 'student_b' };
 const encode = (value) => {
@@ -79,6 +81,11 @@ process.stdin.on('data', (chunk) => {
         }
         if (connected) {
           transport = 'CONNECTED';
+        } else if (reconnecting) {
+          transport = 'RECONNECTING';
+        }
+        if (instance !== 'a'.repeat(32) && user === null) {
+          auth = 'REAUTH_REQUIRED';
         }
         const snapshot = { transport, auth, user, server_instance_id: instance };
         if (mode === 'logout-race' && user !== null) {
@@ -98,8 +105,12 @@ process.stdin.on('data', (chunk) => {
               changeUser(userA);
             }, 150);
           } else {
-            reply(r, { user: userA }, 'APPLIED');
-            changeUser(userA);
+            let nextUser = userA;
+            if (mode === 'recovery-logout' && r.body.username === 'student_b') {
+              nextUser = userB;
+            }
+            reply(r, { user: nextUser }, 'APPLIED');
+            changeUser(nextUser);
           }
         }
         break;
@@ -118,7 +129,8 @@ process.stdin.on('data', (chunk) => {
           activity = { kind: 'ROOM', room_id: '9223372036854775807', attempt_id: null };
         }
         const state = { user, activity, server_time_ms: 10 };
-        if (mode === 'hold-state') {
+        if (mode === 'hold-state' || (mode === 'state-pending-race' && stateReads === 1) ||
+            (mode === 'instance-recovery' && lostOperation === null)) {
           oldState = { request: r, body: state };
         } else {
           reply(r, state);
@@ -162,7 +174,39 @@ process.stdin.on('data', (chunk) => {
         }
         break;
       case 'answer.save':
-        if (mode === 'submit-lost-ack') {
+        if (['recovery', 'instance-recovery', 'status-instance-recovery', 'recovery-logout'].includes(mode)) {
+          lostOperation = r;
+          send({ v: 1, kind: 'response', request_id: r.request_id, operation_id: r.operation_id,
+            type: r.type, ok: false, effect: 'UNKNOWN', replayed: false, body: null,
+            error: { code: 'LOCAL_CONNECTION_LOST', message: 'ignored', details: {}, retry_after_ms: null } });
+          connected = false;
+          user = null;
+          event('local.connection_changed', { transport: 'DISCONNECTED', reason: 'NETWORK_ERROR' });
+          reconnecting = true;
+          event('local.connection_changed', { transport: 'RECONNECTING', reason: 'RETRY' });
+          if (mode !== 'recovery-logout') {
+            setTimeout(() => {
+              reconnecting = false;
+              if (mode !== 'recovery') {
+                instance = 'd'.repeat(32);
+              }
+              connected = true;
+              if (mode === 'instance-recovery') {
+                event('local.connection_changed', { transport: 'CONNECTED', reason: 'SERVER_CHANGED' });
+                event('local.auth_changed', { auth: 'REAUTH_REQUIRED', user: null, reason: 'SERVER_CHANGED' });
+              }
+              event('local.connection_changed', { transport: 'CONNECTED', reason: 'CONNECTED' });
+              if (mode === 'recovery') {
+                user = userA;
+                event('local.auth_changed', { auth: 'AUTHENTICATED', user, reason: 'RESUME' });
+              }
+              if (oldState) {
+                reply(oldState.request, oldState.body);
+                oldState = null;
+              }
+            }, 100);
+          }
+        } else if (mode === 'submit-lost-ack') {
           setTimeout(() => reply(r, saveBody(r), 'APPLIED'), 25);
         } else if (mode === 'shutdown-burst') {
           heldSaves.push(r);
@@ -180,6 +224,10 @@ process.stdin.on('data', (chunk) => {
           reply(r, { ...saveBody(r), resume_token: 'secret' }, 'APPLIED');
         } else {
           reply(r, saveBody(r), 'APPLIED');
+          if (mode === 'state-pending-race' && oldState) {
+            reply(oldState.request, oldState.body);
+            oldState = null;
+          }
         }
         break;
       case 'attempt.submit':
@@ -198,6 +246,19 @@ process.stdin.on('data', (chunk) => {
         }
         break;
       case 'auth.logout':
+        if (mode === 'recovery-logout') {
+          // RESUME đã queue trước logout không được mở lại user khi main đang chờ kết thúc logout.
+          event('local.auth_changed', { auth: 'AUTHENTICATED', user: userA, reason: 'RESUME' });
+          setTimeout(() => {
+            connected = false;
+            reconnecting = false;
+            send({ v: 1, kind: 'response', request_id: r.request_id, operation_id: null,
+              type: r.type, ok: false, effect: 'NONE', replayed: false, body: null,
+              error: { code: 'LOCAL_NOT_CONNECTED', message: 'offline', details: {}, retry_after_ms: null } });
+            changeUser(null);
+          }, 30);
+          break;
+        }
         if (mode === 'state-once-error') {
           send({ v: 1, kind: 'response', request_id: r.request_id, operation_id: null, type: r.type,
             ok: false, effect: 'UNKNOWN', replayed: false, body: null,

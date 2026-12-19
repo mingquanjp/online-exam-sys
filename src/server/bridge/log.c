@@ -37,7 +37,7 @@ struct LogWriter {
 static const char *const severities[] = {"INFO", "WARN", "ERROR"};
 static const char *const events[] = {
     "transport_opened", "transport_closed", "request_finished", "queue_pressure",
-    "business_error", "process_started", "process_stopped"
+    "business_error", "process_started", "process_stopped", "load_metric"
 };
 
 /** @brief Kiểm enum cố định; không nhận message hoặc tên sự kiện từ payload. */
@@ -83,9 +83,10 @@ static bool timestamp(const cJSON *value) {
 /** @brief Whitelist chung cho log C/Node, dùng lại helper ID/number của SCRUM-35. */
 static bool safe_record(const cJSON *root, const char *source) {
     static const char *const required[] = {"timestamp", "severity", "source", "event"};
-    static const char *const optional[] = {"connection_id", "generation", "request_id", "operation_id", "queue_bytes"};
+    static const char *const optional[] = {"connection_id", "generation", "request_id", "operation_id", "queue_bytes",
+        "run_id", "stage", "mono_us", "value"};
     ValidationError error;
-    if (!json_exact_keys(root, required, 4, optional, 5, &error) ||
+    if (!json_exact_keys(root, required, 4, optional, sizeof optional / sizeof *optional, &error) ||
         !timestamp(cJSON_GetObjectItemCaseSensitive(root, "timestamp")) ||
         !one_of(cJSON_GetObjectItemCaseSensitive(root, "severity"), severities, 3) ||
         !one_of(cJSON_GetObjectItemCaseSensitive(root, "event"), events, sizeof events / sizeof *events)) {
@@ -114,7 +115,22 @@ static bool safe_record(const cJSON *root, const char *source) {
     if (queued && !json_integer(queued, 0, 8 * 1024 * 1024)) {
         return false;
     }
-    return true;
+    const cJSON *event = cJSON_GetObjectItemCaseSensitive(root, "event");
+    const cJSON *run = cJSON_GetObjectItemCaseSensitive(root, "run_id");
+    const cJSON *stage = cJSON_GetObjectItemCaseSensitive(root, "stage");
+    const cJSON *mono = cJSON_GetObjectItemCaseSensitive(root, "mono_us");
+    const cJSON *value = cJSON_GetObjectItemCaseSensitive(root, "value");
+    if (strcmp(event->valuestring, "load_metric") == 0) {
+        static const char *const stages[] = {
+            "net_frame", "bp_enqueue", "bp_sent", "node_dispatch", "commit_done",
+            "node_response", "bp_response", "tcp_enqueue", "bp_tx_bytes", "tcp_tx_bytes",
+            "node_input_bytes", "node_output_bytes", "auth_waiting", "auth_running",
+            "event_loop_lag_us", "log_dropped"
+        };
+        return json_hex_id(run) && one_of(stage, stages, sizeof stages / sizeof *stages) &&
+            json_integer(mono, 0, 9007199254740991.0) && json_integer(value, 0, 9007199254740991.0);
+    }
+    return !run && !stage && !mono && !value;
 }
 
 /** @brief Copy dòng đã kiểm vào ring; trylock để producer không chờ worker/disk.
@@ -305,7 +321,9 @@ bool log_emit(LogWriter *writer, const LogRecord *record) {
         (!record->connection_id && record->generation != 0) ||
         (record->connection_id && strnlen(record->connection_id, 20) > 19) ||
         (record->request_id && strnlen(record->request_id, 33) > 32) ||
-        (record->operation_id && strnlen(record->operation_id, 33) > 32)) {
+        (record->operation_id && strnlen(record->operation_id, 33) > 32) ||
+        (record->run_id && strnlen(record->run_id, 33) > 32) ||
+        (record->stage && strnlen(record->stage, 32) > 31)) {
         atomic_fetch_add(&writer->dropped, 1);
         return false;
     }
@@ -336,6 +354,13 @@ bool log_emit(LogWriter *writer, const LogRecord *record) {
     }
     if (built && record->has_queue_bytes) {
         built = cJSON_AddNumberToObject(root, "queue_bytes", (double)record->queue_bytes);
+    }
+    if (built && record->event == LOG_LOAD_METRIC) {
+        built = record->run_id && record->stage &&
+            cJSON_AddStringToObject(root, "run_id", record->run_id) &&
+            cJSON_AddStringToObject(root, "stage", record->stage) &&
+            cJSON_AddNumberToObject(root, "mono_us", (double)record->mono_us) &&
+            cJSON_AddNumberToObject(root, "value", (double)record->value);
     }
     char line[LOG_LINE_BYTES];
     bool valid = built && safe_record(root, "C") && cJSON_PrintPreallocated(root, line, sizeof line - 1, false);

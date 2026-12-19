@@ -12,7 +12,7 @@ import { decodeEnvelope } from '../dist/validation/envelope.js';
 const metadata = { connection_id: '9007199254740993', generation: 4,
   request_id: '1'.repeat(32), operation_id: '2'.repeat(32), queue_bytes: 8388608 };
 
-test('14 vectors dùng chung với C nhận/từ chối cùng metadata', () => {
+test('Vectors dùng chung với C nhận/từ chối cùng metadata', () => {
   const fixture = JSON.parse(readFileSync(new URL('../../../tests/fixtures/log/records.json', import.meta.url)));
   for (const item of fixture.cases) {
     const encode = () => encodeLog(item.severity, item.event, item.metadata);
