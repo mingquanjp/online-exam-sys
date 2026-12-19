@@ -170,6 +170,10 @@ queued chạy muộn sau khi main đã trả NONE.
 
 Kiểm tra và giới hạn ở [evidence](../../../../docs/planning/scrum-41-desktop-bridge-evidence.md).
 
+SCRUM-53 đã bổ sung tự reconnect/resume trong client C; xem
+[hướng dẫn client](../../../../src/client/README.md#reconnectresume--scrum-53).
+CONNECTED chưa có nghĩa bài đã đồng bộ; main tiếp tục đồng bộ context như dưới đây.
+
 ## Recovery context — SCRUM-70 / EXAM-T62
 
 Main tách user đang hiển thị khỏi user sở hữu context. Mất TCP ẩn user/pending và

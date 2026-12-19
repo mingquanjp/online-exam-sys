@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -1156,6 +1157,199 @@ class BusinessTests(unittest.TestCase):
         self.assertEqual(out, b'')
         server.send_signal(signal.SIGTERM)
         self.assert_exit(server, 0)
+
+    def test_real_c_client_reconnect_preserves_exam_and_fences_sessions(self):
+        """C tự reconnect qua relay TCP thử nghiệm; auth/room/bài/deadline dùng server và DB thật."""
+        admin_password, user_password = secrets.token_urlsafe(18), secrets.token_urlsafe(18)
+        seeded = subprocess.run([BINARY, '--seed', 'F', '--config', str(self.path)],
+                                input=f'{admin_password}\n{user_password}\n', text=True,
+                                capture_output=True, timeout=30)
+        self.assertEqual(seeded.returncode, 0, 'temporary seed F failed')
+
+        def start_server():
+            server = subprocess.Popen([BINARY, '--config', str(self.path)],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.children.append(server)
+            return server
+
+        def connect():
+            try:
+                sock = socket.create_connection(('127.0.0.1', self.port), timeout=0.2)
+                sock.settimeout(5)
+                return sock
+            except OSError:
+                return None
+
+        index = 0
+
+        def tcp_call(sock, kind, body, operation=None):
+            nonlocal index
+            index += 1
+            request_id = f'{index:032x}'
+            sock.sendall(frame(dict(v=1, kind='request', request_id=request_id, type=kind,
+                                    operation_id=operation, body=body)))
+            while True:
+                reply = receive(sock)
+                if reply['kind'] == 'response':
+                    self.assertEqual(reply['request_id'], request_id)
+                    return reply
+
+        def tcp_login(username):
+            sock = wait_for(connect)
+            self.sockets.append(sock)
+            self.assertTrue(tcp_call(sock, 'sys.hello', {'client_name': 'reconnect-test', 'client_version': '1'})['ok'])
+            self.assertTrue(tcp_call(sock, 'auth.login', {'username': username, 'password': user_password})['ok'])
+            return sock
+
+        server = start_server()
+        host = tcp_login('seed_user_01')
+        # Relay chỉ chuyển byte và ngắt một TCP theo lệnh test; không giả hello/auth/DB.
+        listener = socket.socket()
+        listener.bind(('127.0.0.1', 0))
+        listener.listen()
+        listener.settimeout(0.05)
+        stop, cut = threading.Event(), threading.Event()
+        connections, relay_errors = [], []
+
+        def relay():
+            try:
+                while not stop.is_set():
+                    try:
+                        downstream, _ = listener.accept()
+                    except socket.timeout:
+                        continue
+                    try:
+                        with downstream, socket.create_connection(('127.0.0.1', self.port), timeout=1) as upstream:
+                            connections.append(1)
+                            while not stop.is_set():
+                                if cut.is_set():
+                                    cut.clear()
+                                    break
+                                ready, _, _ = select.select([downstream, upstream], [], [], 0.02)
+                                ended = False
+                                for source in ready:
+                                    data = source.recv(65536)
+                                    if not data:
+                                        ended = True
+                                        break
+                                    target = downstream
+                                    if source is downstream:
+                                        target = upstream
+                                    target.sendall(data)
+                                if ended:
+                                    break
+                    except (ConnectionError, socket.timeout):
+                        downstream.close()
+                        continue
+            except OSError as error:
+                if not stop.is_set():
+                    relay_errors.append(type(error).__name__)
+
+        worker = threading.Thread(target=relay, daemon=True)
+        worker.start()
+
+        def stop_relay():
+            stop.set()
+            worker.join(timeout=3)
+            listener.close()
+
+        self.addCleanup(stop_relay)
+        client_config = self.directory / 'client.json'
+        client_config.write_text(json.dumps({'server_host': '127.0.0.1',
+                                             'server_port': listener.getsockname()[1]}))
+        client = subprocess.Popen([str(Path(BINARY).with_name('exam-client')), '--config', str(client_config)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.children.append(client)
+
+        def read_ipc():
+            row = self.read_bp(client)
+            self.assertNotIn('resume_token', json.dumps(row))
+            self.assertNotIn(user_password, json.dumps(row))
+            return row
+
+        self.assertEqual(read_ipc()['type'], 'local.ready')
+
+        def ipc_call(kind, body, operation=None):
+            nonlocal index
+            index += 1
+            request_id = f'{index:032x}'
+            self.send(client, dict(v=1, kind='request', request_id=request_id, type=kind,
+                                   operation_id=operation, body=body))
+            while True:
+                reply = read_ipc()
+                if reply['kind'] == 'response':
+                    self.assertEqual(reply['request_id'], request_id)
+                    return reply
+
+        def auth_event(reason):
+            while True:
+                row = read_ipc()
+                if row['type'] == 'local.auth_changed' and row['body']['reason'] == reason:
+                    return row['body']
+
+        self.assertTrue(ipc_call('local.connect', {'host': '127.0.0.1',
+                                                 'port': listener.getsockname()[1]})['ok'])
+        self.assertTrue(ipc_call('auth.login', {'username': 'seed_user_02', 'password': user_password})['ok'])
+        config = dict(topic_id=None, easy_count=1, medium_count=1, hard_count=1, duration_seconds=900)
+        created = tcp_call(host, 'room.create', {'name': 'Reconnect C thật', 'config': config}, secrets.token_hex(16))
+        self.assertTrue(created['ok'], created['error'])
+        room = {'room_id': created['body']['room_id']}
+        self.assertTrue(ipc_call('room.join', room, secrets.token_hex(16))['ok'])
+        self.assertTrue(tcp_call(host, 'room.start', {**room, 'expected_config_version': 1}, secrets.token_hex(16))['ok'])
+        activity = ipc_call('state.get', {})['body']['activity']
+        own = {'attempt_id': activity['attempt_id']}
+        before = ipc_call('attempt.get', own)['body']
+        items = ipc_call('attempt.items', {**own, 'after_position': 0})['body']
+        saved = ipc_call('answer.save', {**own, 'position': 1, 'selected_option': 'A',
+                                        'expected_revision': 0}, secrets.token_hex(16))
+        self.assertTrue(saved['ok'], saved['error'])
+        cut.set()
+        resumed = auth_event('RESUME')
+        self.assertEqual(resumed['user']['username'], 'seed_user_02')
+        self.assertEqual(ipc_call('state.get', {})['body']['activity'], activity)
+        after = ipc_call('attempt.get', own)['body']
+        self.assertEqual(after['attempt']['attempt_id'], before['attempt']['attempt_id'])
+        self.assertEqual(after['attempt']['deadline_at'], before['attempt']['deadline_at'])
+        self.assertLessEqual(after['attempt']['remaining_ms'], before['attempt']['remaining_ms'])
+        self.assertEqual(after['answers'], [{key: saved['body'][key] for key in
+                                          ('position', 'selected_option', 'revision', 'saved_at')}])
+        self.assertEqual(ipc_call('attempt.items', {**own, 'after_position': 0})['body'], items)
+        with sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM attempts').fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT count(*) FROM user_activity').fetchone()[0], 2)
+
+        # Login máy khác thu hồi token; C chỉ thử resume rồi dừng, không giành lại phiên.
+        replacement = tcp_login('seed_user_02')
+        self.assertEqual(auth_event('REPLACED')['auth'], 'REAUTH_REQUIRED')
+        count = len(connections)
+        time.sleep(1.3)
+        self.assertEqual(len(connections), count)
+        self.assertEqual(tcp_call(replacement, 'state.get', {})['body']['activity'], activity)
+        self.assertTrue(tcp_call(host, 'room.get', room)['body']['members'][1]['connected'])
+
+        # Login chủ động lại, kết thúc phòng để tuân K07 rồi mới restart server.
+        self.assertTrue(ipc_call('local.connect', {'host': '127.0.0.1',
+                                                 'port': listener.getsockname()[1]})['ok'])
+        self.assertTrue(ipc_call('auth.login', {'username': 'seed_user_02', 'password': user_password})['ok'])
+        self.assertTrue(tcp_call(host, 'room.end', room, secrets.token_hex(16))['ok'])
+        instance = ipc_call('local.status', {})['body']['server_instance_id']
+        server.send_signal(signal.SIGTERM)
+        self.assert_exit(server, 0)
+        server = start_server()
+        self.assertEqual(auth_event('SERVER_CHANGED')['auth'], 'REAUTH_REQUIRED')
+        status = ipc_call('local.status', {})['body']
+        self.assertNotEqual(status['server_instance_id'], instance)
+        self.assertEqual(status['auth'], 'REAUTH_REQUIRED')
+        self.assertTrue(ipc_call('auth.login', {'username': 'seed_user_02', 'password': user_password})['ok'])
+        self.assertTrue(ipc_call('auth.logout', {})['ok'])
+        count = len(connections)
+        time.sleep(1.3)
+        self.assertEqual(len(connections), count, 'logout must stop auto reconnect')
+        self.assertTrue(ipc_call('local.shutdown', {})['ok'])
+        self.assert_exit(client, 0)
+        server.send_signal(signal.SIGTERM)
+        self.assert_exit(server, 0)
+        self.assertFalse(relay_errors)
 
     def test_real_tcp_operation_lookup_after_lost_ack(self):
         """Tra receipt thật sau reconnect và kiểm quyền theo role hiện hành."""
