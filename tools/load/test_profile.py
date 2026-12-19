@@ -11,9 +11,10 @@ from unittest.mock import AsyncMock, patch
 
 from driver import profile_behavior
 from load_profile import validate_groups
-from verify_exam import verify
+from verify_exam import receipt_fingerprint, verify
 
-MIGRATIONS = Path(__file__).resolve().parents[2] / 'db/migrations'
+ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS = ROOT / 'db/migrations'
 CONFIG = {'topic_id': '1', 'easy_count': 1, 'medium_count': 0, 'hard_count': 0, 'duration_seconds': 60}
 
 
@@ -62,7 +63,7 @@ def completed_profile(db, groups):
                 operation = f'{index:032x}'
                 request = f'{bot_id * 2 + index:032x}'
                 db.execute('INSERT INTO operations VALUES (?, ?, ?, ?, ?, ?, 300)',
-                           (bot_id, operation, method, bot_id, '0' * 64, json.dumps(body)))
+                           (bot_id, operation, method, bot_id, receipt_fingerprint(method, body), json.dumps(body)))
                 report['trace'].append({'status': 'ACK', 'bot_id': bot_id, 'type': method,
                                         'operation_id': operation, 'request_id': request})
                 events.append({**body, 'operation_id': operation, 'request_id': request})
@@ -78,6 +79,27 @@ def completed_profile(db, groups):
 
 
 class ProfileTests(unittest.TestCase):
+    def test_save_fingerprint_matches_protocol_vector(self):
+        """Đối chiếu receipt revision 1 với vector request expected_revision 0."""
+        path = ROOT / 'tests/fixtures/validation/canonical-vectors.json'
+        vector = next(row for row in json.loads(path.read_text(encoding='utf-8')) if row['type'] == 'answer.save')
+        receipt = {'attempt_id': '101', 'position': 1, 'selected_option': 'B', 'revision': 1, 'saved_at': 200}
+        self.assertEqual(receipt_fingerprint('answer.save', receipt), vector['sha256'])
+
+    def test_verifier_rejects_wrong_save_and_submit_fingerprints(self):
+        """Chỉ đổi fingerprint trong ledger; giữ nguyên receipt, đáp án và điểm."""
+        for operation in ('answer.save', 'attempt.submit'):
+            with self.subTest(operation=operation), closing(sqlite3.connect(':memory:')) as db:
+                db.row_factory = sqlite3.Row
+                trace = completed_profile(db, [{'kind': 'EXAM', 'bots': 1, 'config': CONFIG}])
+                self.assertEqual(verify(db, trace)['status'], 'PASS')
+                db.execute('UPDATE operations SET payload_fingerprint = ? WHERE operation_type = ?',
+                           ('f' * 64, operation))
+                result = verify(db, trace)
+                self.assertEqual(result['status'], 'FAIL')
+                self.assertEqual([(issue['code'], issue['operation_type']) for issue in result['failures']],
+                                 [('OPERATION_FINGERPRINT', operation)])
+
     def test_verifier_checks_50_49_and_mixed_groups(self):
         """Kiểm đủ mọi bài và phát hiện lỗi trong nhóm cuối, kể cả lượt luyện."""
         for sizes in ((50,), (49,), (30, 10, 10)):

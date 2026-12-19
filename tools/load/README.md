@@ -76,6 +76,8 @@ python3.11 tools/load/verify_exam.py --db /absolute/test/exam.sqlite3 \
 
 Verifier mở SQLite chỉ đọc. Nó kiểm tra đúng người, đúng bài, số lượng và
 nội dung snapshot, ACK lưu cuối từng câu và ACK nộp với receipt đã commit.
+Verifier đối chiếu `payload_fingerprint` của `answer.save` và `attempt.submit`
+với JSON canonical dựng lại từ receipt theo giao thức.
 Nếu DB có revision mới hơn ACK, revision đó phải có receipt khớp cùng bài
 và người dùng. Verifier tự đếm đáp án đúng từ snapshot và câu trả lời đã lưu,
 rồi so với điểm trong DB và điểm bot đọc qua TCP. Báo cáo chỉ chứa mã lỗi,

@@ -15,6 +15,7 @@ import tempfile
 import unittest
 
 from driver import Bot, run, summarize
+from verify_exam import receipt_fingerprint
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -352,7 +353,8 @@ class ProductTests(unittest.TestCase):
                     INSERT INTO operations (user_id, operation_id, operation_type, resource_id,
                                             payload_fingerprint, receipt, committed_at)
                     VALUES (?, ?, 'answer.save', ?, ?, ?, ?)
-                """, (bot['user_id'], secrets.token_hex(16), bot['attempt_id'], '0' * 64, json.dumps(receipt), saved_at))
+                """, (bot['user_id'], secrets.token_hex(16), bot['attempt_id'],
+                      receipt_fingerprint('answer.save', receipt), json.dumps(receipt), saved_at))
             checked = subprocess.run(verify, capture_output=True, text=True, timeout=10)
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 

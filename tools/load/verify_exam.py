@@ -22,6 +22,16 @@ def score_text(correct, total):
     return str((Decimal(10 * correct) / total).quantize(Decimal('.01'), rounding=ROUND_HALF_UP))
 
 
+def receipt_fingerprint(kind, receipt):
+    """Dựng lại request lưu/nộp từ receipt và băm JSON canonical theo 03 §10.2."""
+    body = {'attempt_id': receipt['attempt_id']}
+    if kind == 'answer.save':
+        body.update(position=receipt['position'], selected_option=receipt['selected_option'],
+                    expected_revision=receipt['revision'] - 1)
+    canonical = json.dumps({'body': body, 'type': kind}, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
 def verify_group(db, exams, config, kind, acks_by_bot, require_complete):
     """Đối soát một nhóm theo cấu hình và các ACK thật; dùng chung cho thi và luyện."""
     topic = None
@@ -100,10 +110,17 @@ def verify_group(db, exams, config, kind, acks_by_bot, require_complete):
         for row in different:
             failures.append({'code': 'SNAPSHOT_SOURCE', **issue, 'position': row[0]})
 
-        ledger = {row['operation_id']: (row['operation_type'], json.loads(row['receipt']))
-                  for row in db.execute("""SELECT operation_id, operation_type, receipt FROM operations
-                    WHERE user_id = ? AND resource_id = ? AND operation_type IN ('answer.save', 'attempt.submit')""",
-                                        (user_id, attempt_id))}
+        ledger = {}
+        for row in db.execute("""SELECT operation_id, operation_type, receipt, payload_fingerprint FROM operations
+                WHERE user_id = ? AND resource_id = ? AND operation_type IN ('answer.save', 'attempt.submit')""",
+                              (user_id, attempt_id)):
+            operation = row['operation_type']
+            receipt = json.loads(row['receipt'])
+            operation_id = row['operation_id']
+            ledger[operation_id] = (operation, receipt)
+            if receipt_fingerprint(operation, receipt) != row['payload_fingerprint']:
+                failures.append({'code': 'OPERATION_FINGERPRINT', **issue,
+                                 'operation_id': operation_id, 'operation_type': operation})
         answers = {row['position']: {key: row[key] for key in ANSWER_FIELDS}
                    for row in db.execute('SELECT * FROM answers WHERE attempt_id = ?', (attempt_id,))}
         latest = exam['latest_save_acks']
