@@ -136,13 +136,20 @@ export interface QuestionFilter {
   after_id: string | null;
   limit?: number;
 }
-export interface QuestionListItem {
-  question_id: string;
+export interface QuestionDraft {
   topic_id: string;
   difficulty: Difficulty;
   prompt: string;
+  options: Record<Choice, string>;
+  correct_option: Choice;
   active: boolean;
 }
+export type QuestionListItem = QuestionDraft & { question_id: string; version: number };
+export interface AdminTopic { topic_id: string; name: string; active: boolean; version: number }
+export type TopicUpdate = Pick<AdminTopic, 'topic_id' | 'name' | 'active'> & { expected_version: number };
+export type QuestionUpdate = QuestionDraft & { question_id: string; expected_version: number };
+export type BankReceipt = { type: 'admin.topic.create' | 'admin.topic.update'; body: { topic_id: string; version: number } }
+  | { type: 'admin.question.create' | 'admin.question.update'; body: { question_id: string; version: number } };
 export interface Available { easy: number; medium: number; hard: number }
 export interface Topic { topic_id: string; name: string; available: Available }
 export type CatalogPage = Page<Topic> & { all_available: Available };
@@ -162,6 +169,12 @@ export interface DesktopAPI {
   listAttemptItems(input: { attempt_id: string; after_position: number; limit?: number }): Promise<Omit<Reply, 'body'> & { body: AttemptPage | null }>;
   saveAnswer(input: SaveAnswer): Promise<Omit<Reply, 'body'> & { body: (SavedAnswer & { attempt_id: string }) | null }>;
   listCatalog(input: { after_id: string | null; limit?: number }): Promise<BodyReply<CatalogPage>>;
+  listAdminTopics(input: { active: boolean | null; after_id: string | null; limit?: number }): Promise<BodyReply<Page<AdminTopic>>>;
+  createTopic(input: { name: string }): Promise<Reply>;
+  updateTopic(input: TopicUpdate): Promise<Reply>;
+  createQuestion(input: QuestionDraft): Promise<Reply>;
+  updateQuestion(input: QuestionUpdate): Promise<Reply>;
+  getBankReceipt(input: { operation_id: string }): Promise<BodyReply<{ found: boolean; receipt: BankReceipt | null }>>;
   listAdminQuestions(input: QuestionFilter): Promise<BodyReply<Page<QuestionListItem>>>;
   listRooms(input: { state: RoomState | null; after_id: string | null; limit?: number }): Promise<BodyReply<Page<RoomSummary>>>;
   getRoom(input: { room_id: string }): Promise<BodyReply<RoomView>>;
@@ -191,6 +204,12 @@ export const CHANNELS = {
   pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
   domainChanged: 'exam:domain-changed',
   listCatalog: 'exam:catalog', listRooms: 'exam:rooms', getRoom: 'exam:room',
+  listAdminTopics: 'exam:listAdminTopics',
+  createTopic: 'exam:createTopic',
+  updateTopic: 'exam:updateTopic',
+  createQuestion: 'exam:createQuestion',
+  updateQuestion: 'exam:updateQuestion',
+  getBankReceipt: 'exam:getBankReceipt',
   listAdminQuestions: 'exam:admin-question-list',
   getResult: 'exam:result', getRoomResults: 'exam:room-results',
   createRoom: 'exam:room-create', configureRoom: 'exam:room-configure', joinRoom: 'exam:room-join',

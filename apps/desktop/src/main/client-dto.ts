@@ -1,15 +1,16 @@
 import { ROOM_READS, ROOM_WRITES, roomCommand, roomReply, publicAvailable, pageRows } from './room-dto.js';
 import { exactKeys, text, id, nullableId, hexId, integer, enumeration, boolean, invalid } from '../../../business/src/validation/schema.js';
 import { localBody } from '../../../business/src/validation/envelope.js';
-import { adminQuestionListBody, DIFFICULTIES } from '../../../business/src/validation/question-reads.js';
+import { adminQuestionListBody } from '../../../business/src/validation/question-reads.js';
+import { adminTopicListBody, BANK_WRITES, MAX_VERSION, parseQuestionWrite, parseTopicWrite, questionDraft } from '../../../business/src/validation/admin-bank.js';
 import type { User, ClientStatus, PublishedResult, Reply } from '../shared/desktop-api.js';
 
 export const COMMANDS = ['local.connect', 'local.status', 'local.shutdown',
   'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save', 'attempt.get', 'attempt.items',
-  'attempt.submit', 'operation.get', 'result.get', 'room.results', 'admin.question.list', ...ROOM_READS, ...ROOM_WRITES] as const;
+  'attempt.submit', 'operation.get', 'result.get', 'room.results', 'admin.question.list', 'admin.topic.list', ...BANK_WRITES, ...ROOM_READS, ...ROOM_WRITES] as const;
 export type Command = (typeof COMMANDS)[number];
 export const ACCOUNT_READS: readonly string[] = [
-  'state.get', 'attempt.get', 'attempt.items', 'operation.get', 'result.get', 'room.results', 'admin.question.list', ...ROOM_READS,
+  'state.get', 'attempt.get', 'attempt.items', 'operation.get', 'result.get', 'room.results', 'admin.question.list', 'admin.topic.list', ...ROOM_READS,
 ];
 export const TRANSPORTS = ['DISCONNECTED', 'CONNECTING', 'HANDSHAKING', 'CONNECTED', 'RECONNECTING'] as const;
 export const AUTH_STATES = ['UNAUTHENTICATED', 'PENDING', 'AUTHENTICATED', 'REAUTH_REQUIRED'] as const;
@@ -18,6 +19,17 @@ export const AUTH_STATES = ['UNAUTHENTICATED', 'PENDING', 'AUTHENTICATED', 'REAU
 export function commandBody(type: Command, value: unknown): Record<string, unknown> {
   if (type === 'admin.question.list') {
     return adminQuestionListBody(value);
+  }
+  if (type === 'admin.topic.list') {
+    return adminTopicListBody(value);
+  }
+  if (type === 'admin.topic.create' || type === 'admin.topic.update') {
+    const { name, change } = parseTopicWrite(value, type === 'admin.topic.update');
+    return { name, ...change };
+  }
+  if (type === 'admin.question.create' || type === 'admin.question.update') {
+    const { draft, change } = parseQuestionWrite(value, type === 'admin.question.update');
+    return { ...draft, ...change };
   }
   if ([...ROOM_READS, ...ROOM_WRITES].includes(type as (typeof ROOM_READS)[number])) {
     return roomCommand(type, value);
@@ -131,6 +143,21 @@ export function publicStatus(value: unknown): Omit<ClientStatus, 'bridge'> {
     auth: enumeration(row.auth, AUTH_STATES, 'auth'), user, server_instance_id: instance };
 }
 
+/**
+ * @brief Giới hạn ACK và receipt quản trị vào ID và version đã commit.
+ * @param type Tên mutation.
+ * @param value Body ACK hoặc receipt.
+ * @returns ID tài nguyên đúng loại và version mới.
+ */
+function savedBankEntry(type: string, value: unknown) {
+  let field = 'question_id';
+  if (type.startsWith('admin.topic.')) {
+    field = 'topic_id';
+  }
+  const row = exactKeys(value, [field, 'version']);
+  return { [field]: id(row[field], field), version: integer(row.version, 1, MAX_VERSION, 'version') };
+}
+
 /** @brief Lọc response đã qua envelope/correlation; không relay message/details tùy ý. */
 export function publicReply(row: Record<string, unknown>): Reply {
   const type = enumeration(row.type, COMMANDS, 'type');
@@ -163,15 +190,28 @@ export function publicReply(row: Record<string, unknown>): Reply {
       case 'admin.question.list': {
         const page = pageRows(exactKeys(row.body, ['items', 'has_more', 'next_after']), 'question_id');
         body = { ...page, items: page.items.map((value) => {
-          // Màn duyệt chỉ nhận dữ liệu dùng để trình bày danh sách.
           const item = exactKeys(value, ['question_id', 'topic_id', 'difficulty', 'prompt', 'options',
             'correct_option', 'active', 'version']);
-          return { question_id: id(item.question_id, 'question_id'), topic_id: id(item.topic_id, 'topic_id'),
-            difficulty: enumeration(item.difficulty, DIFFICULTIES, 'difficulty'),
-            prompt: text(item.prompt, 'prompt', 1, 4096, { allowLineTab: true }), active: boolean(item.active, 'active') };
+          return { ...questionDraft(item), question_id: id(item.question_id, 'question_id'),
+            version: integer(item.version, 1, MAX_VERSION, 'version') };
         }) };
         break;
       }
+      case 'admin.topic.list': {
+        const page = pageRows(exactKeys(row.body, ['items', 'has_more', 'next_after']), 'topic_id');
+        body = { ...page, items: page.items.map((value) => {
+          const item = exactKeys(value, ['topic_id', 'name', 'active', 'version']);
+          return { topic_id: id(item.topic_id, 'topic_id'), name: text(item.name, 'name', 1, 100),
+            active: boolean(item.active, 'active'), version: integer(item.version, 1, MAX_VERSION, 'version') };
+        }) };
+        break;
+      }
+      case 'admin.topic.create':
+      case 'admin.topic.update':
+      case 'admin.question.create':
+      case 'admin.question.update':
+        body = savedBankEntry(type, row.body);
+        break;
       case 'catalog.list':
       case 'room.list':
       case 'room.get':
@@ -232,12 +272,14 @@ export function publicReply(row: Record<string, unknown>): Reply {
           invalid('found');
         }
         const receipt = exactKeys(data.receipt, ['type', 'body']);
-        const kind = enumeration(receipt.type, ['attempt.submit', 'answer.save'], 'type');
+        const kind = enumeration(receipt.type, ['attempt.submit', 'answer.save', ...BANK_WRITES], 'type');
         if (kind === 'attempt.submit') {
           body = { found: true, receipt: { type: kind, body: submittedAttempt(receipt.body) } };
-        } else {
+        } else if (kind === 'answer.save') {
           const saved = exactKeys(receipt.body, ['attempt_id', 'position', 'selected_option', 'revision', 'saved_at']);
           body = { found: true, receipt: { type: kind, body: { attempt_id: id(saved.attempt_id, 'attempt_id'), ...savedAnswer(saved) } } };
+        } else {
+          body = { found: true, receipt: { type: kind, body: savedBankEntry(kind, receipt.body) } };
         }
         break;
       }
@@ -328,6 +370,7 @@ export function publicReply(row: Record<string, unknown>): Reply {
       safeDetails.field = enumeration(details.field, ['username', 'password', 'display_name', 'body', 'type',
         'name', 'config', 'topic_id', 'easy_count', 'medium_count', 'hard_count', 'duration_seconds',
         'room_id', 'state', 'after_id', 'expected_config_version', 'difficulty', 'active',
+        'question_id', 'expected_version', 'prompt', 'options', 'options.A', 'options.B', 'options.C', 'options.D', 'correct_option',
         'attempt_id', 'operation_id', 'position', 'selected_option', 'expected_revision', 'after_position', 'limit', 'host', 'port'], 'field');
     }
     for (const field of ['position', 'current_revision', 'current_version']) {
@@ -348,9 +391,10 @@ export function publicReply(row: Record<string, unknown>): Reply {
   const effect = enumeration(row.effect, ['NONE', 'APPLIED', 'UNKNOWN'], 'effect');
   const replayed = boolean(row.replayed, 'replayed');
   const roomWrite = ROOM_WRITES.includes(type as (typeof ROOM_WRITES)[number]);
+  const bankWrite = BANK_WRITES.some((write) => write === type);
   const read = type.startsWith('local.') || ACCOUNT_READS.includes(type);
   if ((!row.ok && effect === 'APPLIED') ||
-      (replayed && (!row.ok || (type !== 'answer.save' && type !== 'attempt.submit' && !roomWrite))) ||
+      (replayed && (!row.ok || (type !== 'answer.save' && type !== 'attempt.submit' && !roomWrite && !bankWrite))) ||
       (row.ok && read && effect !== 'NONE') || (row.ok && !read && effect !== 'APPLIED')) {
     invalid('effect');
   }

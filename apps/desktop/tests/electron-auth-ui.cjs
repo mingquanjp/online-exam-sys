@@ -88,13 +88,12 @@ async function startServer() {
 /** @brief Gửi input/change qua DOM native để React xử lý như người dùng nhập. */
 async function fill(values) {
   await window.webContents.executeJavaScript(`(() => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
       const input = document.querySelector('[name="' + name + '"]');
       if (!input) {
         throw new Error('Missing form field');
       }
-      setter.call(input, value);
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value);
       input.dispatchEvent(new Event('input', {bubbles:true}));
     }
   })()`);
@@ -109,6 +108,100 @@ async function click(text) {
     }
     button.click();
   })()`);
+}
+
+/** @brief Đợi React mở nút sau khi bridge trả trạng thái pending mới. */
+async function clickBank(text) {
+  await waitFor(() => window.webContents.executeJavaScript('Array.from(document.querySelectorAll("button")).some(' +
+    'button => (button.getAttribute("aria-label") || button.textContent).trim() === ' + JSON.stringify(text) +
+    ' && !button.disabled)'));
+  await click(text);
+}
+
+/** @brief Chọn giá trị select bằng event DOM thật của form. */
+async function select(name, value) {
+  await window.webContents.executeJavaScript('(() => { const input = document.querySelector(\'select[name="' +
+    name + '"]\'); input.value = ' + JSON.stringify(value) + '; input.dispatchEvent(new Event("change", { bubbles: true })); })()');
+}
+
+/** @brief Kiểm luồng Admin qua Electron/C/SQLite thật và không tự ghi đè version mới. */
+async function checkBankForms() {
+  step = 'SCRUM-55 thêm chủ đề';
+  await clickBank('Quản lý chủ đề');
+  await clickBank('Thêm chủ đề');
+  await fill({ name: 'ệ'.repeat(34) });
+  await clickBank('Lưu chủ đề');
+  await waitFor(() => has('tối đa 100 byte UTF-8'));
+  await fill({ name: 'Chủ đề UI' });
+  await clickBank('Lưu chủ đề');
+  await waitFor(() => has('Đã lưu thay đổi.'));
+  await waitFor(() => has('Chủ đề UI'));
+  const topic = await window.webContents.executeJavaScript(
+    'window.desktop.listAdminTopics({active:null,after_id:null}).then(r=>r.body.items.find(x=>x.name==="Chủ đề UI"))');
+  assert.equal(topic.version, 1);
+
+  step = 'SCRUM-55 sửa chủ đề gặp version conflict';
+  await clickBank('Sửa chủ đề Chủ đề UI');
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector("input[name=name]") !== null'));
+  await fill({ name: 'Bản nháp cũ' });
+  const renamed = await window.webContents.executeJavaScript('window.desktop.updateTopic(' +
+    JSON.stringify({ topic_id: topic.topic_id, name: 'Tên từ phiên khác', active: true, expected_version: 1 }) + ')');
+  assert.equal(renamed.body.version, 2);
+  step = 'SCRUM-55 gửi version cũ của chủ đề';
+  await clickBank('Lưu chủ đề');
+  await waitFor(() => has('Dữ liệu đã được sửa.'));
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector(".bank-editor button[type=submit]").disabled'), true);
+  step = 'SCRUM-55 tải bản chủ đề mới';
+  await clickBank('Tải bản mới');
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector("input[name=name]").value === "Tên từ phiên khác"'));
+  await fill({ name: 'Chủ đề đã sửa' });
+  await clickBank('Lưu chủ đề');
+  await waitFor(() => has('Chủ đề đã sửa'));
+  await clickBank('Về ngân hàng');
+
+  step = 'SCRUM-55 thêm và sửa câu hỏi';
+  await clickBank('Thêm câu hỏi');
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".bank-editor textarea") !== null'));
+  assert.equal(await window.webContents.executeJavaScript('document.documentElement.scrollWidth <= innerWidth'), true);
+  await select('topic_id', topic.topic_id);
+  await select('active', 'true');
+  await fill({ prompt: 'Câu hỏi UI', A: 'A thử', B: 'B thử', C: 'C thử', D: 'D thử' });
+  await window.webContents.executeJavaScript('document.querySelector("input[name=correct_option][value=B]").click()');
+  await clickBank('Lưu câu hỏi');
+  await waitFor(() => has('Đã lưu thay đổi.'));
+  const question = await window.webContents.executeJavaScript('window.desktop.listAdminQuestions(' +
+    JSON.stringify({ topic_id: topic.topic_id, difficulty: null, active: null, after_id: null }) + ').then(r=>r.body.items[0])');
+  assert.equal(question.correct_option, 'B');
+  assert.equal(question.version, 1);
+  await waitFor(() => has('Câu hỏi UI'));
+  await clickBank('Sửa câu hỏi ' + question.question_id);
+  const external = { topic_id: topic.topic_id, difficulty: question.difficulty, prompt: 'Câu đã cập nhật',
+    options: question.options, correct_option: 'C', active: true, question_id: question.question_id, expected_version: 1 };
+  const changed = await window.webContents.executeJavaScript('window.desktop.updateQuestion(' + JSON.stringify(external) + ')');
+  assert.equal(changed.body.version, 2);
+  await clickBank('Lưu câu hỏi');
+  await waitFor(() => has('Dữ liệu đã được sửa.'));
+  await clickBank('Tải bản mới');
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector("textarea[name=prompt]").value === "Câu đã cập nhật"'));
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=correct_option]:checked").value'), 'C');
+  await select('active', 'false');
+  await clickBank('Lưu câu hỏi');
+  await waitFor(() => has('Đã lưu thay đổi.'));
+  const retiredQuestion = await window.webContents.executeJavaScript('window.desktop.listAdminQuestions(' +
+    JSON.stringify({ topic_id: topic.topic_id, difficulty: null, active: false, after_id: null }) + ').then(r=>r.body.items[0])');
+  assert.equal(retiredQuestion.version, 3);
+  assert.equal(retiredQuestion.active, false);
+
+  step = 'SCRUM-55 ngừng dùng chủ đề';
+  await clickBank('Quản lý chủ đề');
+  await waitFor(() => has('Chủ đề đã sửa'));
+  await clickBank('Sửa chủ đề Chủ đề đã sửa');
+  await select('active', 'false');
+  await clickBank('Lưu chủ đề');
+  await waitFor(() => has('Đã lưu thay đổi.'));
+  const inactive = await window.webContents.executeJavaScript(
+    'window.desktop.listAdminTopics({active:false,after_id:null}).then(r=>r.body.items.find(x=>x.name==="Chủ đề đã sửa"))');
+  assert.deepEqual(inactive, { topic_id: topic.topic_id, name: 'Chủ đề đã sửa', active: false, version: 4 });
 }
 
 /** @brief Kiểm nội dung bằng lần đọc DOM riêng, không suy PASS từ việc click thành công. */
@@ -312,13 +405,13 @@ app.whenReady().then(async () => {
       }
     } });
   const request = bridge.request.bind(bridge);
-  bridge.request = (type, body) => {
+  bridge.request = (type, body, receiptScope) => {
     if (type === 'auth.login') {
       loginCalls++;
     } else if (type === 'auth.register') {
       registrationCalls++;
     }
-    return request(type, body);
+    return request(type, body, receiptScope);
   };
   removeIpc = bindDesktopIpc(ipcMain, bridge, () => ({ contents: window.webContents, url }));
   await window.loadFile(html);
@@ -430,6 +523,8 @@ app.whenReady().then(async () => {
       const denied = await window.webContents.executeJavaScript(
         `window.desktop.listAdminQuestions({topic_id:null,difficulty:null,active:null,after_id:null})`);
       assert.equal(denied.error.code, 'FORBIDDEN');
+      const deniedWrite = await window.webContents.executeJavaScript('window.desktop.createTopic({name:"Không được tạo"})');
+      assert.equal(deniedWrite.error.code, 'FORBIDDEN');
       step = 'S-013 đăng xuất USER và kết nối lại';
       await click('Đăng xuất');
       await waitFor(() => window.webContents.executeJavaScript(`document.querySelector('dialog')?.open === true`));
@@ -456,6 +551,7 @@ app.whenReady().then(async () => {
       window.setContentSize(760, 520);
       await window.webContents.executeJavaScript(`new Promise(done => requestAnimationFrame(done))`);
       assert.equal(await window.webContents.executeJavaScript('document.documentElement.scrollWidth <= innerWidth'), true);
+      await checkBankForms();
       await click('Về hoạt động');
       await waitFor(() => has('Xin chào, Seed Admin'));
     }
@@ -467,7 +563,7 @@ app.whenReady().then(async () => {
   }
   let coverage = 'loading/double-submit/state retry/ROOM/logout UNKNOWN fixture';
   if (mode === 'real') {
-    coverage = 'C TCP/BP + Node/SQLite thật (loopback)';
+    coverage = 'C TCP/BP + Node/SQLite thật (loopback), SCRUM-55 chủ đề/câu hỏi và version conflict';
   }
   console.log(`PASS auth UI ${mode}: register/login/state/reload/logout, ${coverage}, hidden 1120x760/760x520`);
   console.log(`Screenshots: ${capture}`);

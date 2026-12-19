@@ -1,8 +1,8 @@
 import { bindId, prepareWrite, requireTransaction, type DbId, type DbReadContext } from './storage-types.js';
 import { DIFFICULTIES, type adminQuestionListBody } from '../validation/question-reads.js';
+import { OPTIONS } from '../validation/admin-bank.js';
 
-export { DIFFICULTIES };
-export const OPTIONS = ['A', 'B', 'C', 'D'] as const;
+export { DIFFICULTIES, OPTIONS };
 type Difficulty = (typeof DIFFICULTIES)[number];
 type Option = (typeof OPTIONS)[number];
 

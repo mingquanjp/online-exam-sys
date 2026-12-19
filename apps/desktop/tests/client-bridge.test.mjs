@@ -299,11 +299,27 @@ test('tích hợp binary C thật: hello/auth/save/đọc ngân hàng/logout/d�
     [{ topic_id: '2', name: 'Mạng máy tính', available: { easy: 0, medium: 1, hard: 0 } }]);
   assert.deepEqual((await bridge.request('admin.question.list', filter)).body.items,
     [{ question_id: '10', topic_id: '2', prompt: 'TCP truyền dữ liệu theo mô hình nào?',
-      difficulty: 'MEDIUM', active: false }]);
+      difficulty: 'MEDIUM', active: false, options: { A: 'A', B: 'B', C: 'C', D: 'D' }, correct_option: 'A', version: 1 }]);
   assert.equal((await bridge.request('auth.logout', {})).body.logged_out, true);
   await waitFor(() => bridge.status.user === null);
   assert.equal((await bridge.request('admin.question.list', filter)).error.code, 'LOCAL_AUTH_REQUIRED');
   assert.equal(await bridge.shutdown(), true);
+});
+
+test('mất ACK khi ghi ngân hàng giữ operation ID, chặn ghi mới đến khi đọc được biên nhận', async (t) => {
+  const bridge = fixture(t, 'bank-lost-ack');
+  await login(bridge);
+  const update = { topic_id: '2', expected_version: 1, name: 'Mạng', active: false };
+  const unknown = await bridge.request('admin.topic.update', update);
+  assert.equal(unknown.effect, 'UNKNOWN');
+  assert.match(unknown.operation_id, /^[0-9a-f]{32}$/);
+  assert.equal(bridge.getPendingOperations().items[0].resource_id, '2');
+  assert.equal((await bridge.request('admin.topic.update', update)).error.code, 'LOCAL_OPERATION_PENDING');
+  const lookup = { operation_id: unknown.operation_id };
+  assert.equal((await bridge.request('operation.get', lookup, 'exam')).error.code, 'INVALID_ARGUMENT');
+  const found = await bridge.request('operation.get', lookup, 'bank');
+  assert.deepEqual(found.body, { found: true, receipt: { type: 'admin.topic.update', body: { topic_id: '2', version: 2 } } });
+  assert.deepEqual(bridge.getPendingOperations().items, []);
 });
 
 test('nộp bài bị chặn khi còn save, mất ACK giữ ID để tra receipt', async (t) => {
