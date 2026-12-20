@@ -216,7 +216,10 @@ deadline trong ca để lượt đo đạt. Report ghi config thực, byte paylo
 đề, byte frame request/event và payload response (cộng 4 byte header khi đối
 chiếu frame). Các số này chưa gồm TCP/IP headers.
 
-`--burst-save` thêm 20 đợt tại giây 20, 60, …, 780, không thay 180 slot/bot.
+`--burst-save` thêm 20 đợt, cách nhau 40 s từ sau giây 20, không thay 180 slot/bot.
+Phase được chọn trước run từ khoảng trống lớn nhất trong lịch save/read/ping
+10 s đã sinh theo seed, tránh cố ý đè hai request lên cùng bot. Offsets và khoảng
+cách tới slot gần nhất được giữ trong plan; không dời burst sau khi thấy latency.
 Đo skew từ lần gửi thật đầu tiên của mỗi bot, completion đến ACK cuối; cùng
 ràng buộc pending/revision. Pending làm lỡ steady hoặc burst vẫn FAIL. Với S,
 steady p95≤250ms/p99≤1s, mỗi burst skew≤100ms và completion≤2s; M báo số đo,
@@ -301,6 +304,16 @@ C/Node và tổng cùng mẫu. NIC/block I/O là **toàn host/interface/device**
 I/O có counter riêng; không gọi toàn lưu lượng NIC là payload ứng dụng. PID bị
 thay, không đủ quyền hoặc lỡ mẫu được báo FAIL. macOS không giả số Linux bằng 0;
 chạy sampler trên server Linux, chép file về sau lượt thử.
+
+Workload FAIL vẫn giữ sampler chạy đến hết cửa sổ đã định, rồi mới dừng C/Node
+và ghép report. Nếu cần dừng sớm trong runner Python, hủy task `collect` rồi
+`await` task đó trong `finally` trước khi dừng server; sampler lưu các mẫu đã
+hoàn tất với `status: FAIL`, `error: CANCELLED` rồi truyền tiếp cancellation.
+Lỗi đọc process cũng giữ mẫu đã thu và báo FAIL. Không ghi đè file này bằng
+report rỗng. Với CLI, chờ sampler kết thúc; nếu phải ngắt sớm dùng Ctrl+C/SIGINT,
+không dùng SIGKILL. Không bảo đảm ghi file khi process bị kill cưỡng bức hoặc
+filesystem không ghi được. Resources PASS chỉ xác nhận việc đo tài nguyên;
+không đổi kết quả workload FAIL thành PASS hoặc coi mẫu dở là đủ cả run.
 
 Manifest `environment.json` chỉ chứa bảy trường công khai dưới đây; điền giá trị
 thực (ví dụ minh họa không là bằng chứng). `config_artifact` dẫn tới config test
@@ -461,3 +474,68 @@ coi lịch rút ngắn là 9000 saves/900 s.
 
 Chỉ lưu báo cáo nghiệm thu dài đã lọc credential tại `docs/verification/<run-id>/`
 khi thực sự có lượt chạy; chưa tạo file kết quả rỗng hoặc ghi PASS trước.
+
+## Burst, nhận đủ đề và tự hết giờ — SCRUM-72
+
+Dùng lại server/seed S, danh sách 50 USER, manifest, sampler và bước đối soát
+nguội ở trên. Mỗi ca dưới dùng **DB test và run ID riêng**, chỉ bắt đầu sau ca
+trước đã kết thúc và giải phóng activity. Chạy từng LT chính ba lượt; không dùng
+hai ca song song trên cùng máy để kết luận latency chuẩn. Mật khẩu vẫn nhập ở
+prompt. Giữ cap V03, scrypt và SQLite WAL/FULL.
+
+Từ lệnh `--profile steady50 --dataset S` phía trên, chọn đúng một biến thể:
+
+| Biến thể | Thao tác thêm vào lệnh | Đầu ra |
+| --- | --- | --- |
+| LT-03 save | `--burst-save` | 20 × 50 save ngoài 9.000 steady saves/900 s; burst skew≤100 ms, ACK cuối≤2 s. Bài 1.200 s. |
+| LT-03 submit | `--scenario burst-submit` | Ca 50 bài OPEN mới, lưu và sync ACK trước barrier; 50 nộp lần đầu, skew≤100 ms, ACK cuối≤2 s. Không chạy steady. |
+| LT-05 deadline | `--scenario deadline` | Bài đúng 900 s, không gửi `attempt.submit`/`room.end`; timer tự chốt cả phòng. |
+
+Cả ba ghi `start_to_last_page`: từ lúc host thực sự ghi request `room.start`
+vào stream đến khi bot cuối nhận **đủ mọi trang**. Dùng cùng clock generator,
+gồm thời gian nhận ACK start, đọc state và lấy trang; ngưỡng S≤2 s. Report giữ
+tổng byte payload trang của từng bot để kiểm đúng bộ S≈30 KiB/người. Validation
+trang vẫn kiểm tổng câu, position/cursor và không có key; digest được verifier
+đối chiếu với snapshot DB. Không gọi số đo NET là thời gian render Electron.
+
+Ca deadline tái sử dụng `Schedule.run_bot`, một request đang chờ/bot, save/read
+mỗi 5 s và ping mỗi 10 s. Sau barrier nhận đề, scheduler tính cửa sổ tải từ
+`remaining_ms` đã trừ RTT; lên lịch ghi tới gần hạn (chừa 100 ms trên mốc ước
+lượng bảo thủ của generator), rồi drain tối đa 5 s cho request đã gửi và đọc
+trạng thái tới khi timer chốt. Không ngừng tải ghi trước hạn cả một chu kỳ 5 s.
+Không gia hạn bài và không sửa ngưỡng 900 s. Report đặt phần tải vào
+`deadline_load`, ghi thời lượng/các slot thực; cửa sổ này **không phải LT-02 đủ
+9.000 saves/900 s**. `schedule.preview=true` ở đây chỉ nói lịch không phải
+steady chuẩn; thời lượng bài thật nằm ở `deadline.duration_seconds` (900 s).
+Đoạn chờ cuối chỉ đọc, không thêm ping nhanh trái rate NET.
+Mỗi bot thử một save mới sau khi tự hết giờ: phải `DEADLINE_EXCEEDED`, effect
+NONE. Các rejection này có nhãn riêng, không tính là save ACK.
+
+Khi bật `EXAM_LOAD_RUN_ID`, Node ghi thêm stage `deadline_commit` sau COMMIT
+thật của timer. `value` là deadline và `mono_us` là thời điểm commit trả thành
+công, đều microsecond từ cùng `clockNow()`/hrtime Node. Stage này không dùng
+clock `performance.now()` của các mốc request. Độ phân giải vẫn là 1 ms theo
+`clockNow()`, không hứa độ chính xác microsecond. Không trừ với C hoặc generator.
+Không có run ID hợp lệ thì không ghi. Logger C giữ nguyên cap/worker và chỉ
+thêm stage vào allowlist. Run deadline chỉ có một phòng; `report.py` yêu cầu
+đúng một record Node, latency trong [0, 1.000] ms. Thiếu/trùng trace là BLOCKED;
+commit sớm hoặc muộn là FAIL, không lấy event/ACK/read làm mốc commit.
+
+Sau khi dừng sạch, `verify_exam.py` kiểm snapshot, latest ACK/revision/receipt,
+điểm và activity như ca cũ. Với `completion_mode=deadline`, phải toàn bài
+TIME_EXPIRED, giờ chốt thống nhất với phòng và không có receipt nộp sớm; không
+đòi một ACK submit chưa từng gửi. Không so UTC `finalized_at >= deadline_at`:
+UTC có thể slew/jump, còn hạn và gate ≤1 s được kiểm bằng monotonic Node ở
+`report.py`. Ca thường vẫn kiểm receipt EARLY_SUBMIT.
+
+Regression: `python3.11 -m unittest discover -s tools/load -p 'test_*.py' -v`
+và `node --test apps/business/tests/room-service.test.mjs
+apps/business/tests/load-metrics.test.mjs apps/business/tests/log.test.mjs`
+sau build business/native. Ca TCP 60 s/5 bot chỉ kiểm luồng công cụ, luôn ghi
+preview và không thay ca thật 900 s/50 người. Kết quả local không thay LAN,
+hai Electron hoặc toàn bộ AC-15/AC-16.
+
+[Kết quả local SCRUM-72](../../docs/verification/scrum-72-local-load-2026-12-20/README.md):
+đã chạy ba lượt mỗi ca; burst submit và deadline đạt, steady kèm burst có
+2 PASS/1 FAIL. Báo cáo giữ nguyên missed slots và bằng chứng đối soát, không
+coi kiểm local là nghiệm thu LAN hoặc toàn dự án.

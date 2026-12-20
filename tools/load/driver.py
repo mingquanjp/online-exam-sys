@@ -19,7 +19,7 @@ import sys
 import time
 
 from load_profile import DEFAULT_CONFIG, validate_groups
-from schedule import Schedule, PROFILES, make_plan
+from schedule import Schedule, PROFILES, make_plan, add_save_bursts
 from report import read_manifest, summarize, apply_schedule_report
 
 MAX_PAYLOAD = 65536
@@ -105,6 +105,7 @@ class Bot:
             if self.writer is None or self.writer.is_closing():
                 raise OSError('stream unavailable')
             record['request_frame_bytes'] = 4 + len(payload)
+            record['start_mono'] = time.monotonic()
             self.writer.write(struct.pack('!I', len(payload)) + payload)
             record['sent'] = True
             async def exchange():
@@ -163,6 +164,32 @@ async def login_probe(bot, context):
     await bot.request('sys.ping', {'nonce': secrets.token_hex(16)})
 
 
+async def wait_for_deadline(bot, attempt, position, revision, current):
+    """Đợi timer thật rồi thử write mới; không gọi submit/end để thay timer.
+
+    remaining_ms chỉ giúp chờ trên generator. Latency commit được đo riêng bằng
+    hai mốc Node; vòng này kiểm trạng thái, quyền ghi và response qua TCP thật.
+    """
+    until = time.monotonic() + current['attempt']['remaining_ms'] / 1000 + 10
+    while current['attempt']['state'] != 'FINALIZED':
+        if time.monotonic() >= until:
+            raise TimeoutError('deadline did not finalize')
+        await asyncio.sleep(min(1, max(.01, current['attempt']['remaining_ms'] / 1000)))
+        # Lịch chính vừa gửi heartbeat; không gửi ping 1 s/lần trái rate NET.
+        current = (await bot.request('attempt.get', attempt))['body']
+    if current['attempt']['writable'] or current['attempt']['finalize_reason'] != 'TIME_EXPIRED':
+        raise ValueError('deadline did not lock attempt')
+    bot.measurement = {'phase': 'deadline-rejection', 'group': bot.group}
+    bot.expected_errors['answer.save'] = ('DEADLINE_EXCEEDED',)
+    try:
+        rejected = await bot.request('answer.save', {**attempt, 'position': position,
+            'selected_option': 'A', 'expected_revision': revision}, operation_id=secrets.token_hex(16))
+        if rejected['ok'] or rejected['error']['code'] != 'DEADLINE_EXCEEDED' or rejected['effect'] != 'NONE':
+            raise ValueError('late save was not rejected')
+    finally:
+        del bot.expected_errors['answer.save']
+
+
 def exam_behavior(schedule=None, *, config=None, host_id=1, group_barrier=None, practice=False, workload=None):
     """Chạy một nhóm theo NET. Scheduler có thể điều khiển save/read/ping qua workload."""
     if config is None:
@@ -171,12 +198,17 @@ def exam_behavior(schedule=None, *, config=None, host_id=1, group_barrier=None, 
             config = EXAM_CONFIG_M
     room = None
     configuration_version = None
+    start_sent = None
+    submitters = {}
     assigned = set()
     total = config['easy_count'] + config['medium_count'] + config['hard_count']
 
     async def take_exam(bot, context):
         """Chỉ dùng NET. Trả metadata ACK mới nhất, không ghi nội dung đề hay đáp án đúng."""
-        nonlocal room, configuration_version
+        nonlocal room, configuration_version, start_sent
+        scenario = None
+        if schedule is not None:
+            scenario = schedule.plan.get('scenario')
         barrier = group_barrier
         if barrier is None:
             barrier = context['barrier']
@@ -203,6 +235,8 @@ def exam_behavior(schedule=None, *, config=None, host_id=1, group_barrier=None, 
             if host:
                 started = await bot.request('room.start', {**room, 'expected_config_version': configuration_version},
                                             operation_id=secrets.token_hex(16))
+                start_sent = next(row['start_mono'] for row in reversed(bot.trace)
+                                  if row['bot_id'] == bot.bot_id and row['type'] == 'room.start')
                 if started['body']['state'] != 'RUNNING':
                     raise ValueError('room did not start')
             await barrier.wait()
@@ -242,6 +276,7 @@ def exam_behavior(schedule=None, *, config=None, host_id=1, group_barrier=None, 
             if page['next_after_position'] != expected_cursor:
                 raise ValueError('wrong page cursor')
 
+        items_ready = time.monotonic()
         bot.measurement['phase'] = 'warmup'
         latest = {}
         async def save(position):
@@ -261,7 +296,7 @@ def exam_behavior(schedule=None, *, config=None, host_id=1, group_barrier=None, 
             latest[position] = ack
             return ack, body, operation
 
-        if schedule is not None:
+        if schedule is not None and scenario != 'burst-submit':
             async def save_slot(index):
                 """Đổi lựa chọn theo slot, dùng revision đã nhận ACK."""
                 await save(positions[index % len(positions)])
@@ -294,29 +329,69 @@ def exam_behavior(schedule=None, *, config=None, host_id=1, group_barrier=None, 
             await workload(bot, context, attempt, positions, save)
 
         bot.measurement = {'phase': 'submit', 'group': bot.group}
+        if scenario == 'deadline':
+            bot.measurement['phase'] = 'deadline-wait'
         synced = (await bot.request('attempt.get', attempt))['body']
         latest_acks = [latest[position] for position in sorted(latest)]
         expected = [{key: ack['body'][key] for key in ('position', 'selected_option', 'revision', 'saved_at')}
                     for ack in latest_acks]
         if synced['attempt']['attempt_id'] != attempt_id or synced['answers'] != expected:
             raise ValueError('latest save ACKs differ from attempt state')
-        submitted = await bot.request('attempt.submit', attempt, operation_id=secrets.token_hex(16))
-        if (submitted['effect'] != 'APPLIED' or submitted['replayed']
-                or set(submitted['body']) != {'attempt_id', 'state', 'finalized_at', 'finalize_reason'}
-                or submitted['body']['attempt_id'] != attempt_id or submitted['body']['state'] != 'FINALIZED'
-                or submitted['body']['finalize_reason'] != 'EARLY_SUBMIT'):
-            raise ValueError('invalid submit ACK')
-        if not practice:
+        submitted = None
+
+        async def submit():
+            """Dùng chung nộp thường/burst; ACK phải là lần chốt đầu tiên của đúng bài."""
+            nonlocal submitted
+            submitted = await bot.request('attempt.submit', attempt, operation_id=secrets.token_hex(16))
+            if (submitted['effect'] != 'APPLIED' or submitted['replayed']
+                    or set(submitted['body']) != {'attempt_id', 'state', 'finalized_at', 'finalize_reason'}
+                    or submitted['body']['attempt_id'] != attempt_id or submitted['body']['state'] != 'FINALIZED'
+                    or submitted['body']['finalize_reason'] != 'EARLY_SUBMIT'):
+                raise ValueError('invalid submit ACK')
+
+        if scenario == 'deadline':
+            position = positions[0]
+            previous = latest.get(position)
+            revision = 0
+            if previous is not None:
+                revision = previous['body']['revision']
+            await wait_for_deadline(bot, attempt, position, revision, synced)
+        elif scenario == 'burst-submit':
+            submitters[bot.bot_id] = submit
+            await barrier.wait()
+            if host:
+                peers = [peer for peer in context['bots'] if peer.bot_id in submitters]
+                async def submit_peer(peer):
+                    """Các bot khác đang ở barrier, không có request chạy song song trên cùng TCP."""
+                    await submitters[peer.bot_id]()
+                burst = await schedule.burst(peers, submit_peer, 'burst-submit')
+                if burst['status'] != 'PASS':
+                    await barrier.abort()
+                    raise ValueError('submit burst failed')
+            await barrier.wait()
+        else:
+            await submit()
+        if not practice and scenario != 'deadline':
             await barrier.wait()
             if host:
                 ended = await bot.request('room.end', room, operation_id=secrets.token_hex(16))
                 if ended['body']['state'] != 'ENDED':
                     raise ValueError('room did not end')
             await barrier.wait()
+        if scenario == 'deadline':
+            room_view = (await bot.request('room.get', room))['body']['room']
+            if room_view['state'] != 'ENDED':
+                raise ValueError('deadline room not ended')
         published = (await bot.request('result.get', attempt))['body']['result']
         if published['attempt_id'] != attempt_id or published['room_id'] != room_id:
             raise ValueError('wrong published result')
+        submit_ack = None
+        if submitted is not None:
+            submit_ack = {**submitted['body'],
+                          **{key: submitted[key] for key in ('request_id', 'operation_id')}}
         return {'room_id': room_id, **attempt, 'user_id': state['user']['user_id'], 'questions': total, 'config': config,
+                'start_sent_mono': start_sent, 'items_ready_mono': items_ready,
+                'completion_mode': scenario or 'submit',
                 'items_payload_bytes': sum(row.get('response_payload_bytes', 0) for row in bot.trace
                                            if row['bot_id'] == bot.bot_id and row['type'] == 'attempt.items'
                                            and row['status'] == 'ACK'),
@@ -327,8 +402,7 @@ def exam_behavior(schedule=None, *, config=None, host_id=1, group_barrier=None, 
                     {**{key: ack[key] for key in ('request_id', 'operation_id')},
                      **{key: ack['body'][key] for key in ('position', 'selected_option', 'revision', 'saved_at')}}
                     for ack in latest_acks],
-                'submit_ack': {**submitted['body'],
-                               **{key: submitted[key] for key in ('request_id', 'operation_id')}}}
+                'submit_ack': submit_ack}
 
     return take_exam
 
@@ -451,6 +525,9 @@ async def run(host, port, accounts, password, timeout=5, seed=1, behavior=login_
         raise ValueError('auth accounts require auth load plan')
     if groups is not None:
         validate_groups({'groups': groups}, len(accounts))
+        if schedule is not None and schedule.plan.get('scenario') is not None:
+            if len(groups) != 1 or groups[0]['kind'] != 'EXAM':
+                raise ValueError('scenario requires one exam room')
         behavior = profile_behavior(groups, workload, schedule)
         require_user = True
     trace = []
@@ -602,6 +679,8 @@ def main():
     parser.add_argument('--run-id', help='32 lowercase hex shared with EXAM_LOAD_RUN_ID on server')
     parser.add_argument('--plan-only', action='store_true')
     parser.add_argument('--burst-save', action='store_true', help='20 extra save bursts inside steady window')
+    parser.add_argument('--scenario', choices=['burst-submit', 'deadline'],
+                        help='Separate OPEN submit or 900-second timer case; requires steady50/S')
     parser.add_argument('--bots', type=int, choices=[5, 20, 50], help='Ramp-up size for steady50; duration unchanged')
     parser.add_argument('--auth-accounts', type=Path, help='10 distinct auth-only USERs for login during steady')
     args = parser.parse_args()
@@ -610,6 +689,9 @@ def main():
             raise ValueError('use --exam legacy or --profile, not both')
         if args.profile != 'steady50' and (args.bots is not None or args.auth_accounts is not None):
             raise ValueError('ramp/auth require steady50 profile')
+        if args.scenario is not None and (args.profile != 'steady50' or args.dataset != 'S'
+                                          or args.burst_save or args.auth_accounts is not None):
+            raise ValueError('scenario requires steady50/S without burst-save or auth load')
         manifest = None
         if args.manifest is not None:
             manifest = read_manifest(args.manifest)
@@ -618,10 +700,21 @@ def main():
         if args.profile in PROFILES:
             plan = make_plan(args.profile, args.seed, args.dataset, bots=args.bots,
                              auth_load=args.auth_accounts is not None)
+            if args.scenario is not None:
+                plan['scenario'] = args.scenario
+                plan['exam_duration_seconds'] = 1200
+                plan['expected_saves'] = 0
+                plan['groups'] = {'exam': 0}
+                plan['saves_per_bot'] = 0
+                if args.scenario == 'deadline':
+                    plan['exam_duration_seconds'] = 900
+                    plan['expected_saves'] = None
+                    plan['groups'] = {'exam': None}
+                    plan['saves_per_bot'] = None
             if args.burst_save:
                 if args.profile == 'login-burst':
                     raise ValueError('save burst requires exam profile')
-                plan['burst_save_offsets'] = [20 + index * 40 for index in range(20)]
+                add_save_bursts(plan)
             schedule = Schedule(plan)
         if args.burst_save and schedule is None:
             raise ValueError('named scheduler profile required for burst')
@@ -658,6 +751,8 @@ def main():
         behavior = login_probe
         if args.profile in ('steady50', 'steady49'):
             config = EXAM_CONFIG_M if args.dataset == 'M' else EXAM_CONFIG
+            if args.scenario == 'deadline':
+                config = {**config, 'duration_seconds': 900}
             groups = [{'kind': 'EXAM', 'bots': len(accounts), 'config': config}]
         elif args.profile is not None and schedule is None:
             groups = validate_groups(json.loads(Path(args.profile).read_text(encoding='utf-8')), len(accounts))

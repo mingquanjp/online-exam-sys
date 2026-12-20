@@ -7,11 +7,12 @@ import time
 import unittest
 import subprocess
 import sys
+from unittest.mock import AsyncMock, patch
 
 from driver import summarize
 from schedule import Schedule, make_plan, percentile
 from report import enrich, read_metrics, STAGES
-from resources import linux_sample
+from resources import collect, linux_sample
 
 
 def small_plan(count=2):
@@ -236,6 +237,66 @@ class MetricTests(unittest.TestCase):
             self.assertEqual(row['database_bytes'], 3)
             self.assertEqual(row['disk']['busy_ms'], 10)
 
+class ResourceCollectionTests(unittest.IsolatedAsyncioTestCase):
+    def sample(self):
+        """Một mẫu proc tổng hợp, không đọc process hay DB thật của người dùng."""
+        return {'mono': time.monotonic(), 'processes': {
+            'C': {'start_ticks': 1, 'cpu_seconds': 0, 'rss_bytes': 4096},
+            'Node': {'start_ticks': 2, 'cpu_seconds': 0, 'rss_bytes': 8192}}}
+
+    async def test_completed_collection_writes_samples(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'resources.json'
+            with patch('resources.asyncio.to_thread', new=AsyncMock(return_value=self.sample())):
+                report = await collect({'C': 11, 'Node': 12}, 'eth0', 'vda',
+                                       Path(temporary) / 'test.sqlite3', 0, 'a' * 32, output)
+            self.assertEqual(json.loads(output.read_text()), report)
+            self.assertEqual(report['status'], 'PASS')
+            self.assertEqual(report['samples'][0]['total_rss_bytes'], 12288)
+
+    async def test_sampling_error_keeps_completed_samples(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'resources.json'
+            with patch('resources.asyncio.to_thread', new=AsyncMock(
+                    side_effect=[self.sample(), ProcessLookupError('fixture process ended')])):
+                report = await collect({'C': 11, 'Node': 12}, 'eth0', 'vda',
+                                       Path(temporary) / 'test.sqlite3', 1, 'a' * 32, output)
+            self.assertEqual(json.loads(output.read_text()), report)
+            self.assertEqual(report['status'], 'FAIL')
+            self.assertEqual(report['error'], 'ProcessLookupError')
+            self.assertEqual(len(report['samples']), 1)
+
+    async def test_workload_failure_and_sampler_cancel_preserve_both_results(self):
+        """Workload FAIL không mất mẫu, cancellation vẫn truyền lại và không thành PASS."""
+        sampled = asyncio.Event()
+
+        async def take_sample(*args):
+            sampled.set()
+            return self.sample()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'resources.json'
+            with patch('resources.asyncio.to_thread', new=AsyncMock(side_effect=take_sample)):
+                sampler = asyncio.create_task(collect({'C': 11, 'Node': 12}, 'eth0', 'vda',
+                    Path(temporary) / 'test.sqlite3', 60, 'a' * 32, output))
+                with self.assertRaisesRegex(RuntimeError, 'fixture workload failed'):
+                    try:
+                        await asyncio.wait_for(sampled.wait(), 2)
+                        raise RuntimeError('fixture workload failed')
+                    finally:
+                        sampler.cancel()
+                        cleanup = await asyncio.gather(sampler, return_exceptions=True)
+                self.assertIsInstance(cleanup[0], asyncio.CancelledError)
+                self.assertTrue(sampler.cancelled())
+            report = json.loads(output.read_text())
+            self.assertEqual(report['run_id'], 'a' * 32)
+            self.assertEqual(report['status'], 'FAIL')
+            self.assertEqual(report['error'], 'CANCELLED')
+            self.assertEqual(len(report['samples']), 1)
+            self.assertEqual(report['samples'][0]['total_rss_bytes'], 12288)
+            self.assertIn('ended_at', report)
+
+
 class BackgroundTests(unittest.IsolatedAsyncioTestCase):
     async def test_background_events_have_separate_lanes_and_barrier_deadline(self):
         # Chỉ một bot, phase 0 cho refresh ở 2s và ping ở 3s; không đụng slot save.
@@ -287,7 +348,9 @@ class ReportGateTests(unittest.TestCase):
                     'start_mono': offset, 'end_mono': offset + .001})
                 schedule.records.append({'bot_id': bot['bot_id'], 'group': bot['group'], 'phase': phase,
                                          'slot': slot, 'status': 'DONE', 'lag_ms': 0, 'code': None})
-        return schedule, {'status': 'PASS', 'trace': trace}, apply_schedule_report
+        bots = [{'bot_id': bot['bot_id'], 'status': 'PASS', 'exam': {'start_sent_mono': -1,
+                 'items_ready_mono': 0, 'items_payload_bytes': 30000}} for bot in plan['bots']]
+        return schedule, {'status': 'PASS', 'trace': trace, 'bots': bots}, apply_schedule_report
 
     def test_one_slow_group_fails_even_when_aggregate_percentiles_pass(self):
         schedule, report, apply = self.fixture()

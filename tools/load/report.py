@@ -13,6 +13,7 @@ STAGES = ('net_frame', 'bp_enqueue', 'bp_sent', 'node_dispatch', 'commit_done',
           'node_response', 'bp_response', 'tcp_enqueue')
 PEAKS = ('bp_tx_bytes', 'tcp_tx_bytes', 'node_input_bytes', 'node_output_bytes',
          'auth_waiting', 'auth_running', 'event_loop_lag_us', 'log_dropped')
+TIMER_STAGES = ('deadline_commit',)
 
 
 def summarize(trace):
@@ -46,6 +47,29 @@ def apply_schedule_report(report, schedule):
     trace = report['trace']
     login_burst = schedule.plan['profile'] == 'login-burst'
     report['plan'] = schedule.plan
+    scenario = schedule.plan.get('scenario')
+    # LT-04 đo cùng clock generator, gồm cả setup sau start và toàn bộ trang cuối.
+    exams = [bot.get('exam', {}) for bot in report.get('bots', [])]
+    start = {'status': 'FAIL', 'bots': len(exams), 'completion_ms': None,
+             'payload_bytes': [exam.get('items_payload_bytes', 0) for exam in exams]}
+    if exams and all(exam.get('start_sent_mono') is not None and exam.get('items_ready_mono') is not None
+                     for exam in exams):
+        first = min(exam['start_sent_mono'] for exam in exams)
+        elapsed = (max(exam['items_ready_mono'] for exam in exams) - first) * 1000
+        start.update(completion_ms=elapsed)
+        if (len(exams) == len(schedule.plan['bots']) and all(bot['status'] == 'PASS' for bot in report['bots'])
+                and all(exam['start_sent_mono'] == first for exam in exams) and 0 <= elapsed <= 2000):
+            start['status'] = 'PASS'
+    report['start_to_last_page'] = start
+    if (schedule.plan['dataset'] == 'S' and (scenario is not None or schedule.plan.get('burst_save_offsets'))
+            and start['status'] != 'PASS'):
+        report['status'] = 'FAIL'
+    if scenario == 'burst-submit':
+        report['bursts'] = list(schedule.bursts)
+        report['schedule'] = {'status': 'NOT_RUN', 'reason': 'fresh OPEN submit case, no steady window'}
+        if len(report['bursts']) != 1 or report['bursts'][0]['status'] != 'PASS':
+            report['status'] = 'FAIL'
+        return report
     report['schedule'] = schedule.summary()
     report['slots'] = schedule.records
     report['bursts'] = list(schedule.bursts)
@@ -143,6 +167,25 @@ def apply_schedule_report(report, schedule):
             report['bursts'].append(burst)
             if burst['status'] != 'PASS':
                 report['status'] = 'FAIL'
+    if scenario == 'deadline':
+        report['deadline_load'] = report.pop('steady')
+        report['deadline_load']['window_seconds'] = schedule.duration
+        report['deadline_load']['scope'] = 'load after setup; not LT-02 900-second steady acceptance'
+        rejected = [row for row in trace if row.get('phase') == 'deadline-rejection'
+                    and row['type'] == 'answer.save']
+        valid_rejections = (len(rejected) == len(schedule.plan['bots'])
+            and {row['bot_id'] for row in rejected} == {bot['bot_id'] for bot in schedule.plan['bots']}
+            and all(row['status'] == 'EXPECTED_REJECTION' and row['code'] == 'DEADLINE_EXCEEDED'
+                    and row.get('effect') == 'NONE' for row in rejected))
+        unexpected_end = any(row['type'] in ('attempt.submit', 'room.end') and row['sent'] for row in trace)
+        report['deadline'] = {'write_lock': 'FAIL', 'rejections': len(rejected),
+                              'commit': {'status': 'NOT_RUN'}, 'duration_seconds': None}
+        if exams:
+            report['deadline']['duration_seconds'] = exams[0].get('config', {}).get('duration_seconds')
+        if valid_rejections and not unexpected_end:
+            report['deadline']['write_lock'] = 'PASS'
+        else:
+            report['status'] = 'FAIL'
     return report
 
 
@@ -181,7 +224,7 @@ def read_metrics(directory, run_id):
                         continue
                     allowed = {'timestamp', 'severity', 'event', 'source', 'run_id', 'stage',
                                'mono_us', 'value', 'connection_id', 'generation', 'request_id', 'operation_id'}
-                    if (set(row) - allowed or row.get('stage') not in STAGES + PEAKS
+                    if (set(row) - allowed or row.get('stage') not in STAGES + PEAKS + TIMER_STAGES
                             or row.get('source') not in ('C', 'Node')
                             or any(type(row.get(key)) is not int or row[key] < 0 for key in ('mono_us', 'value'))):
                         raise ValueError('invalid measurement')
@@ -243,6 +286,20 @@ def enrich(report, metrics, invalid, resources=None):
         'expected_commits': len(commit_ids), 'correlated_commits': commit_coverage, 'peaks': dict(peaks),
         'intervals_ms': {key: {'n': len(values), **percentile(values)} for key, values in intervals.items()},
         'records': metrics, 'tcp_peak_scope': 'largest per-connection TX buffer; not sum of all peers'}
+    if report.get('plan', {}).get('scenario') == 'deadline':
+        # Một phòng/run; cả hai giá trị do Node clockNow ghi sau COMMIT thành công.
+        commits = [row for row in metrics if row['stage'] == 'deadline_commit' and row['source'] == 'Node']
+        measured = {'status': 'BLOCKED', 'records': len(commits), 'latency_ms': None}
+        if len(commits) == 1:
+            row = commits[0]
+            latency = (row['mono_us'] - row['value']) / 1000
+            measured.update(deadline_mono_us=row['value'], finalize_commit_mono_us=row['mono_us'],
+                            latency_ms=latency, status='FAIL')
+            if 0 <= latency <= 1000:
+                measured['status'] = 'PASS'
+        report['deadline']['commit'] = measured
+        if measured['status'] != 'PASS':
+            report['server_metrics']['status'] = 'BLOCKED'
     report['resources'] = {'status': 'NOT_RUN'}
     if resources is not None:
         if resources.get('run_id') != run_id:
@@ -274,6 +331,7 @@ def main():
         print(json.dumps({'server_metrics': report['server_metrics']['status'],
                           'resources': report['resources']['status']}))
         if (report['server_metrics']['status'] != 'PASS'
+                or report.get('deadline', {}).get('commit', {}).get('status', 'PASS') != 'PASS'
                 or (resources is not None and report['resources']['status'] != 'PASS')):
             return 1
         return 0

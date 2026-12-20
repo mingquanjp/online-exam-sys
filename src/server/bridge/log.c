@@ -125,7 +125,7 @@ static bool safe_record(const cJSON *root, const char *source) {
             "net_frame", "bp_enqueue", "bp_sent", "node_dispatch", "commit_done",
             "node_response", "bp_response", "tcp_enqueue", "bp_tx_bytes", "tcp_tx_bytes",
             "node_input_bytes", "node_output_bytes", "auth_waiting", "auth_running",
-            "event_loop_lag_us", "log_dropped"
+            "event_loop_lag_us", "log_dropped", "deadline_commit"
         };
         return json_hex_id(run) && one_of(stage, stages, sizeof stages / sizeof *stages) &&
             json_integer(mono, 0, 9007199254740991.0) && json_integer(value, 0, 9007199254740991.0);

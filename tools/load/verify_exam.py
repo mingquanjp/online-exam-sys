@@ -162,7 +162,15 @@ def verify_group(db, exams, config, kind, acks_by_bot, require_complete):
 
         submitted = exam['submit_ack']
         final = {'attempt_id': str(attempt_id), **{key: attempt[key] for key in SUBMIT_FIELDS}}
-        if (final['state'] != 'FINALIZED' or final['finalize_reason'] != 'EARLY_SUBMIT'
+        if exam.get('completion_mode') == 'deadline':
+            if (submitted is not None or final['state'] != 'FINALIZED' or final['finalize_reason'] != 'TIME_EXPIRED'
+                    or any(operation == 'attempt.submit' for operation, _ in ledger.values())
+                    or any(operation == 'attempt.submit' for operation, _, _ in acked)):
+                failures.append({'code': 'DEADLINE_FINALIZATION', **issue})
+            # UTC có thể slew/jump; timing gate dùng hai mốc monotonic Node ở report.enrich.
+            if room is not None and room['ended_at'] != attempt['finalized_at']:
+                failures.append({'code': 'DEADLINE_ROOM', **issue})
+        elif (submitted is None or final['state'] != 'FINALIZED' or final['finalize_reason'] != 'EARLY_SUBMIT'
                 or any(submitted[key] != value for key, value in final.items())
                 or ('attempt.submit', submitted['request_id'], submitted['operation_id']) not in acked
                 or ledger.get(submitted['operation_id']) != ('attempt.submit', final)):

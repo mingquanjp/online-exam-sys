@@ -48,7 +48,7 @@ def linux_sample(pids, interface, device, database, proc=Path('/proc')):
 
 
 async def collect(pids, interface, device, database, seconds, run_id, output):
-    """Lịch lấy mẫu 1 giây; lỗi đo giữ status FAIL, không thay bằng số 0."""
+    """Lấy mẫu mỗi giây; giữ mẫu đã có khi lỗi/hủy, caller phải await trước dừng server."""
     report = {'run_id': run_id, 'platform': sys.platform, 'status': 'PASS', 'samples': [], 'missed_samples': 0,
               'started_at': datetime.now(timezone.utc).isoformat(),
               'cpu_unit': 'percent of one logical CPU; may exceed 100',
@@ -74,12 +74,18 @@ async def collect(pids, interface, device, database, seconds, run_id, output):
             sample['total_rss_bytes'] = sum(row['rss_bytes'] for row in sample['processes'].values())
             report['samples'].append(sample)
             previous = sample
+    except asyncio.CancelledError:
+        report['status'] = 'FAIL'
+        report['error'] = 'CANCELLED'
+        raise
     except (OSError, ValueError, KeyError, IndexError) as error:
         report['status'] = 'FAIL'
         report['error'] = type(error).__name__
-    report['ended_at'] = datetime.now(timezone.utc).isoformat()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2) + '\n')
+    finally:
+        # Hủy task vẫn lưu các mẫu hoàn tất; không nuốt cancellation hoặc giả đủ cửa sổ đo.
+        report['ended_at'] = datetime.now(timezone.utc).isoformat()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(report, indent=2) + '\n')
     return report
 
 
