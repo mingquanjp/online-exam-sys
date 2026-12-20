@@ -1,0 +1,2292 @@
+{
+  "scope": "local macOS generator -> Linux Docker on one physical Mac; LAN NOT_RUN",
+  "source": {
+    "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+    "source_sha256": "729384dc1ac0ab430428f3c734b9a0b5485e6184229c780ba47e8f5bf866f47a",
+    "dirty": true
+  },
+  "verification_update": {
+    "reason": "UTC can slew/jump; deadline timing uses unchanged Node monotonic pair, not UTC ordering",
+    "runtime_source_sha256": "729384dc1ac0ab430428f3c734b9a0b5485e6184229c780ba47e8f5bf866f47a",
+    "verifier_sha256": "60ae07c1f89c6c4d1aa91a81e01348c11ab253844c2d98db45927330bdc9f893"
+  },
+  "runs": [
+    {
+      "run_id": "f939381a40c8fbf1476603820ba619cb",
+      "mode": "burst-save",
+      "pilot": true,
+      "driver": "FAIL",
+      "helper_exit": 0,
+      "helper": {
+        "server_exit": 0,
+        "oracle": "NOT_APPLICABLE",
+        "metrics": "PASS",
+        "resources": "NOT_COMPLETED",
+        "deadline": null
+      },
+      "source_snapshot": "snapshot-before-burst-phase.json",
+      "qualification": null,
+      "original_oracle_status": "NOT_APPLICABLE",
+      "oracle_file": "oracle.json",
+      "bot_count": 50,
+      "start": {
+        "status": "FAIL",
+        "bots": 50,
+        "completion_ms": null,
+        "payload_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "burst_count": 2,
+      "burst_max_ms": 58.80833277478814,
+      "burst_max_skew_ms": 1.2506251223385334,
+      "steady": {
+        "status": "FAIL",
+        "logical_operations": 124,
+        "network_attempts": 124,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 124
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 3.846874926239252,
+          "p95": 5.880999844521284,
+          "p99": 30.31062474474311,
+          "max": 34.49850017204881
+        },
+        "latency_gate": "NOT_RUN"
+      },
+      "deadline_load": null,
+      "schedule": {
+        "status": "FAIL",
+        "preview": true,
+        "expected": 124,
+        "recorded": 124,
+        "outcomes": {
+          "DONE": 124
+        },
+        "missed_reasons": {
+          "PENDING": 2
+        },
+        "scheduling_lag_ms": {
+          "p50": 1.0532164014875889,
+          "p95": 1.0981257073581219,
+          "p99": 1.1220015585422516,
+          "max": 1.3832957483828068
+        },
+        "expected_background": {
+          "read": 119,
+          "burst-save": 100,
+          "ping": 50
+        },
+        "background": {
+          "read:DONE": 117,
+          "burst-save:DONE": 100,
+          "read:MISSED": 2,
+          "ping:DONE": 50
+        }
+      },
+      "deadline": null,
+      "unexpected_errors": 0,
+      "expected_rejections": 0,
+      "retries": 0,
+      "rss_peak_mib": null,
+      "resource_samples": 0,
+      "resource_missed": null,
+      "metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 892,
+        "coverage": {
+          "net_frame": 892,
+          "bp_enqueue": 892,
+          "bp_sent": 892,
+          "node_dispatch": 892,
+          "node_response": 892,
+          "bp_response": 892,
+          "tcp_enqueue": 892
+        },
+        "expected_commits": 275,
+        "correlated_commits": 275,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 7416,
+          "Node:node_input_bytes": 14506,
+          "C:bp_tx_bytes": 15433,
+          "C:tcp_tx_bytes": 7292,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 5836,
+          "Node:log_dropped": 0
+        }
+      },
+      "oracle": {
+        "status": "NOT_APPLICABLE",
+        "integrity_check": "ok",
+        "groups": [],
+        "failures": []
+      },
+      "artifacts": {
+        "combined.json": "b7b0e97dc7be0374c7fddd3fafa1b3354c0914e724573abb2c254ab939555d21",
+        "server.json": "b0a45f4688c7e9f17f6bafb9d3633dc1e008ac4a2b1e2c6909a3c77082f5147d",
+        "resources.json": "7e6c99697401d396db2c4a955a5a48c03a9fe817ad2e609eebd0707daa5e5812",
+        "oracle.json": "4f7bf8d468899d0ff93922af065935b0c06807dcb4d11b09a9b4229f5ffc74d4",
+        "driver.json": "9e02c7f6be66d4b6ff6056ededc8c559382a8f08f1b306c0a6487eb231b43d8d",
+        "helper-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "source_provenance": {
+        "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+        "source_sha256": "50cf0d087c5a06f83addb7ba3912d577a16129327bf3ba3d9edb593c68afac98",
+        "dirty": true
+      },
+      "acceptance_use": "DIAGNOSTIC_ONLY"
+    },
+    {
+      "run_id": "8dc71a41eac0bbb72f693ad75f0cbde8",
+      "mode": "burst-save",
+      "pilot": true,
+      "driver": "PASS",
+      "helper_exit": 0,
+      "helper": {
+        "server_exit": 0,
+        "oracle": "PASS",
+        "metrics": "PASS",
+        "resources": "PASS",
+        "deadline": null
+      },
+      "source_snapshot": "snapshot-pilot-fixed.json",
+      "qualification": null,
+      "original_oracle_status": "PASS",
+      "oracle_file": "oracle-rechecked.json",
+      "bot_count": 50,
+      "start": {
+        "status": "PASS",
+        "bots": 50,
+        "completion_ms": 171.23424960300326,
+        "payload_bytes": [
+          33030,
+          33048,
+          32995,
+          33002,
+          33105,
+          32966,
+          33043,
+          33058,
+          32947,
+          33068,
+          32950,
+          32976,
+          32985,
+          33071,
+          32988,
+          33005,
+          32971,
+          33037,
+          33054,
+          33009,
+          33130,
+          32983,
+          32976,
+          33074,
+          33033,
+          32994,
+          32993,
+          33056,
+          32952,
+          33048,
+          33065,
+          32966,
+          33105,
+          32950,
+          33013,
+          33103,
+          33043,
+          32968,
+          33037,
+          33003,
+          32950,
+          33011,
+          33108,
+          33048,
+          32984,
+          33051,
+          32963,
+          32951,
+          32996,
+          32951
+        ]
+      },
+      "burst_count": 2,
+      "burst_max_ms": 133.74700024724007,
+      "burst_max_skew_ms": 2.1013752557337284,
+      "steady": {
+        "status": "PASS",
+        "logical_operations": 231,
+        "network_attempts": 231,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 231
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 3.309709019958973,
+          "p95": 14.902249909937382,
+          "p99": 25.474500376731157,
+          "max": 144.02762474492192
+        },
+        "latency_gate": "NOT_RUN"
+      },
+      "deadline_load": null,
+      "schedule": {
+        "status": "PASS",
+        "preview": true,
+        "expected": 231,
+        "recorded": 231,
+        "outcomes": {
+          "DONE": 231
+        },
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": 1.0632346384227276,
+          "p95": 1.1632628738880157,
+          "p99": 1.2849681079387665,
+          "max": 3.7027690559625626
+        },
+        "expected_background": {
+          "read": 231,
+          "burst-save": 100,
+          "ping": 100
+        },
+        "background": {
+          "read:DONE": 231,
+          "burst-save:DONE": 100,
+          "ping:DONE": 100
+        }
+      },
+      "deadline": null,
+      "unexpected_errors": 0,
+      "expected_rejections": 0,
+      "retries": 0,
+      "rss_peak_mib": 132.8203125,
+      "resource_samples": 41,
+      "resource_missed": 0,
+      "metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 1264,
+        "coverage": {
+          "net_frame": 1264,
+          "bp_enqueue": 1264,
+          "bp_sent": 1264,
+          "node_dispatch": 1264,
+          "node_response": 1264,
+          "bp_response": 1264,
+          "tcp_enqueue": 1264
+        },
+        "expected_commits": 433,
+        "correlated_commits": 433,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 28180,
+          "Node:node_input_bytes": 14506,
+          "C:bp_tx_bytes": 12047,
+          "C:tcp_tx_bytes": 7292,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 12172,
+          "Node:log_dropped": 0
+        }
+      },
+      "oracle": {
+        "status": "PASS",
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "kind": "EXAM",
+            "checked": {
+              "attempts": 50,
+              "snapshot_items": 1500,
+              "latest_save_acks": 231
+            }
+          }
+        ],
+        "failures": []
+      },
+      "artifacts": {
+        "combined.json": "7998fbab571711d063e08d51fb95645d07ad196a8f6fe6866d5436ed213469c2",
+        "server.json": "bc86000ad50872de82bf82a0ab36596f024447a43e68f6a9b0a78329cf0d639f",
+        "resources.json": "96f7203b09a69a744b5fbf8c4e234a7e2d5a18b48102e5acb1cca2f913bc72e6",
+        "oracle.json": "0238c63061c280bf11719254faf57e2b4c3735dc0486eacce78e9d3d8ab0d94e",
+        "oracle-rechecked.json": "db235a5acbf7ca2c706986557e112bb7846cf603f85bb998586f6f83080a78ff",
+        "driver.json": "8ee697f491a106b239279c6e1cd4c2400bd9d226b8c27116fb5dbb83a7e43801",
+        "helper-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "source_provenance": {
+        "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+        "source_sha256": "dd638ebea8fc6447b85d7fb4ffa480fdf006628243b7ea8359ae656555ecb6ab",
+        "dirty": true
+      },
+      "acceptance_use": "DIAGNOSTIC_ONLY"
+    },
+    {
+      "run_id": "3d0864073aa458068248fd6d583747de",
+      "mode": "burst-submit",
+      "pilot": false,
+      "driver": "PASS",
+      "helper_exit": 0,
+      "helper": {
+        "server_exit": 0,
+        "oracle": "PASS",
+        "metrics": "PASS",
+        "resources": "PASS",
+        "deadline": null
+      },
+      "source_snapshot": "snapshot-pilot-fixed.json",
+      "qualification": null,
+      "original_oracle_status": "PASS",
+      "oracle_file": "oracle-rechecked.json",
+      "bot_count": 50,
+      "start": {
+        "status": "PASS",
+        "bots": 50,
+        "completion_ms": 111.99737479910254,
+        "payload_bytes": [
+          33035,
+          33015,
+          33060,
+          32912,
+          33010,
+          33038,
+          32935,
+          32977,
+          33047,
+          33070,
+          32942,
+          33008,
+          33041,
+          33010,
+          33003,
+          33007,
+          32964,
+          33043,
+          33000,
+          33059,
+          32950,
+          32970,
+          32980,
+          32935,
+          33038,
+          33020,
+          32995,
+          33058,
+          33006,
+          33028,
+          32985,
+          32990,
+          32972,
+          33030,
+          33009,
+          33029,
+          32983,
+          33001,
+          32997,
+          33080,
+          33061,
+          33032,
+          33000,
+          32984,
+          33043,
+          33008,
+          33084,
+          32976,
+          32956,
+          32936
+        ]
+      },
+      "burst_count": 1,
+      "burst_max_ms": 157.5775002129376,
+      "burst_max_skew_ms": 1.7482498660683632,
+      "steady": null,
+      "deadline_load": null,
+      "schedule": {
+        "status": "NOT_RUN",
+        "reason": "fresh OPEN submit case, no steady window"
+      },
+      "deadline": null,
+      "unexpected_errors": 0,
+      "expected_rejections": 0,
+      "retries": 1,
+      "rss_peak_mib": 132.41796875,
+      "resource_samples": 41,
+      "resource_missed": 0,
+      "metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 2203,
+        "coverage": {
+          "net_frame": 2203,
+          "bp_enqueue": 2203,
+          "bp_sent": 2203,
+          "node_dispatch": 2203,
+          "node_response": 2203,
+          "bp_response": 2203,
+          "tcp_enqueue": 2203
+        },
+        "expected_commits": 1652,
+        "correlated_commits": 1652,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 11250,
+          "Node:node_input_bytes": 13492,
+          "C:bp_tx_bytes": 7728,
+          "C:tcp_tx_bytes": 5563,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 9613,
+          "Node:log_dropped": 0
+        }
+      },
+      "oracle": {
+        "status": "PASS",
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "kind": "EXAM",
+            "checked": {
+              "attempts": 50,
+              "snapshot_items": 1500,
+              "latest_save_acks": 1500
+            }
+          }
+        ],
+        "failures": []
+      },
+      "artifacts": {
+        "combined.json": "ccad922ca4e7e0c10a58116290576aded3aa8a0f2a68888a2430e4528556649b",
+        "server.json": "2d1497a90f109293dc8ce6c745ad46b2345617ccfca1725ada6b34c6c977e939",
+        "resources.json": "0cbaf8e13679da5d7764ec906dcaebc7c49e7a22ae490cd4195d77558fddf645",
+        "oracle.json": "5e678fba64c984dd2e027fa44252aa595b3be5e854af156223af1239b18748ba",
+        "oracle-rechecked.json": "b43e2748167f8107daa3c832ef374b09f0fdb08f9911bcf2a619745a23fde72b",
+        "driver.json": "2f4398cf4620d2ef55b29ca92a4ad1aaa61320db2a6916a9cfd952b033cd6a71",
+        "helper-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "source_provenance": {
+        "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+        "source_sha256": "dd638ebea8fc6447b85d7fb4ffa480fdf006628243b7ea8359ae656555ecb6ab",
+        "dirty": true
+      },
+      "acceptance_use": "MEASURED_RUN"
+    },
+    {
+      "run_id": "6913ee201c5499e9d657d29bb1dadaa7",
+      "mode": "burst-save",
+      "pilot": false,
+      "driver": "PASS",
+      "helper_exit": 0,
+      "helper": {
+        "server_exit": 0,
+        "oracle": "PASS",
+        "metrics": "PASS",
+        "resources": "PASS",
+        "deadline": null
+      },
+      "source_snapshot": "snapshot-before-deadline-drain.json",
+      "qualification": null,
+      "original_oracle_status": "PASS",
+      "oracle_file": "oracle-rechecked.json",
+      "bot_count": 50,
+      "start": {
+        "status": "PASS",
+        "bots": 50,
+        "completion_ms": 108.7821670807898,
+        "payload_bytes": [
+          32968,
+          33038,
+          33044,
+          32929,
+          32997,
+          32982,
+          33088,
+          32978,
+          33026,
+          33001,
+          33009,
+          33008,
+          33079,
+          32976,
+          33065,
+          32991,
+          33132,
+          33028,
+          32982,
+          32938,
+          32965,
+          33075,
+          32963,
+          32952,
+          33033,
+          33022,
+          32984,
+          32953,
+          33047,
+          33011,
+          33034,
+          32984,
+          33081,
+          32981,
+          32925,
+          32928,
+          32995,
+          33147,
+          32979,
+          33088,
+          32999,
+          32969,
+          33017,
+          33042,
+          32982,
+          33021,
+          32951,
+          32985,
+          33031,
+          32969
+        ]
+      },
+      "burst_count": 20,
+      "burst_max_ms": 92.07083424553275,
+      "burst_max_skew_ms": 5.108541809022427,
+      "steady": {
+        "status": "PASS",
+        "logical_operations": 9000,
+        "network_attempts": 9000,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 9000
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 4.8741670325398445,
+          "p95": 9.2356251552701,
+          "p99": 13.573499862104654,
+          "max": 153.55004090815783
+        },
+        "latency_gate": "PASS"
+      },
+      "deadline_load": null,
+      "schedule": {
+        "status": "PASS",
+        "preview": false,
+        "expected": 9000,
+        "recorded": 9000,
+        "outcomes": {
+          "DONE": 9000
+        },
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": 1.0861014015972614,
+          "p95": 1.195667777210474,
+          "p99": 1.332940999418497,
+          "max": 10.969888884574175
+        },
+        "expected_background": {
+          "read": 9000,
+          "ping": 4500,
+          "burst-save": 1000
+        },
+        "background": {
+          "read:DONE": 9000,
+          "ping:DONE": 4500,
+          "burst-save:DONE": 1000
+        }
+      },
+      "deadline": null,
+      "unexpected_errors": 0,
+      "expected_rejections": 0,
+      "retries": 0,
+      "rss_peak_mib": 132.578125,
+      "resource_samples": 931,
+      "resource_missed": 0,
+      "metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 19702,
+        "coverage": {
+          "net_frame": 19702,
+          "bp_enqueue": 19702,
+          "bp_sent": 19702,
+          "node_dispatch": 19702,
+          "node_response": 19702,
+          "bp_response": 19702,
+          "tcp_enqueue": 19702
+        },
+        "expected_commits": 10102,
+        "correlated_commits": 10102,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 146651,
+          "Node:node_input_bytes": 16747,
+          "C:bp_tx_bytes": 15483,
+          "C:tcp_tx_bytes": 7292,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 8215,
+          "Node:log_dropped": 0
+        }
+      },
+      "oracle": {
+        "status": "PASS",
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "kind": "EXAM",
+            "checked": {
+              "attempts": 50,
+              "snapshot_items": 1500,
+              "latest_save_acks": 1500
+            }
+          }
+        ],
+        "failures": []
+      },
+      "artifacts": {
+        "combined.json": "33124e57bcc176ea0f35d19a753c60708ab1852e445c6350090f2bcde997dee6",
+        "server.json": "2196cb381dbb36857a38fe255acb3b164b3c1a779f076d018da9012a747c97d7",
+        "resources.json": "a4b6e1a1a41779603a80aadd63e61e995bf72a302182f908b4075dd5c7139a72",
+        "oracle.json": "aec1169d6383d8791e2d6c03a02ee46f3dbcc3aa5afc45793e514764057dbe3e",
+        "oracle-rechecked.json": "23d3d6dcfd30996aa0e0909cada8a5ee0440e4909492e3cebbb1da7a7325b240",
+        "driver.json": "f6792a8056f2560da27e03be2833d386e37aa9d822154edd9d251190ef3feec6",
+        "helper-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "source_provenance": {
+        "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+        "source_sha256": "afe2093be75dde4f0b5512873e127076dfe092c6b0dd4bcc662fee470b9b8d03",
+        "dirty": true
+      },
+      "acceptance_use": "MEASURED_RUN"
+    },
+    {
+      "run_id": "61667e4ed40f38e864fd43fbe4dbc845",
+      "mode": "burst-submit",
+      "pilot": false,
+      "driver": "PASS",
+      "helper_exit": 0,
+      "helper": {
+        "server_exit": 0,
+        "oracle": "PASS",
+        "metrics": "PASS",
+        "resources": "PASS",
+        "deadline": null
+      },
+      "source_snapshot": "snapshot-before-deadline-drain.json",
+      "qualification": null,
+      "original_oracle_status": "PASS",
+      "oracle_file": "oracle-rechecked.json",
+      "bot_count": 50,
+      "start": {
+        "status": "PASS",
+        "bots": 50,
+        "completion_ms": 74.9103338457644,
+        "payload_bytes": [
+          33081,
+          33021,
+          33037,
+          33088,
+          33023,
+          32917,
+          32983,
+          32903,
+          32992,
+          32951,
+          33002,
+          32906,
+          32983,
+          33007,
+          32991,
+          32995,
+          33034,
+          33053,
+          33008,
+          33144,
+          32944,
+          32988,
+          32906,
+          33087,
+          33002,
+          33033,
+          32978,
+          33024,
+          33028,
+          32945,
+          33007,
+          32929,
+          32967,
+          32895,
+          32936,
+          32979,
+          33015,
+          33073,
+          32969,
+          33058,
+          33025,
+          32988,
+          33106,
+          32977,
+          33001,
+          33056,
+          33044,
+          33017,
+          33050,
+          33055
+        ]
+      },
+      "burst_count": 1,
+      "burst_max_ms": 71.22775027528405,
+      "burst_max_skew_ms": 2.0174169912934303,
+      "steady": null,
+      "deadline_load": null,
+      "schedule": {
+        "status": "NOT_RUN",
+        "reason": "fresh OPEN submit case, no steady window"
+      },
+      "deadline": null,
+      "unexpected_errors": 0,
+      "expected_rejections": 0,
+      "retries": 1,
+      "rss_peak_mib": 132.78515625,
+      "resource_samples": 41,
+      "resource_missed": 0,
+      "metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 2203,
+        "coverage": {
+          "net_frame": 2203,
+          "bp_enqueue": 2203,
+          "bp_sent": 2203,
+          "node_dispatch": 2203,
+          "node_response": 2203,
+          "bp_response": 2203,
+          "tcp_enqueue": 2203
+        },
+        "expected_commits": 1652,
+        "correlated_commits": 1652,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 11297,
+          "Node:node_input_bytes": 17490,
+          "C:bp_tx_bytes": 9488,
+          "C:tcp_tx_bytes": 5572,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 7182,
+          "Node:log_dropped": 0
+        }
+      },
+      "oracle": {
+        "status": "PASS",
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "kind": "EXAM",
+            "checked": {
+              "attempts": 50,
+              "snapshot_items": 1500,
+              "latest_save_acks": 1500
+            }
+          }
+        ],
+        "failures": []
+      },
+      "artifacts": {
+        "combined.json": "63b3a2dd6717b28a0510c60212a668407acaeb4f02e460401a2c89d5a9eb2c1d",
+        "server.json": "802850fe9eea479febbdad4a509da777710d28bd207f489d110415ba395ed0a1",
+        "resources.json": "bdb0f18de627b86f2ca53142fcbd2fd86c707a7ae780477fe658af53bccb7906",
+        "oracle.json": "5a067c2a117594cd1ac49b4d961bfe97a72f71ab05344a3d6165945b71fd9a98",
+        "oracle-rechecked.json": "93edcb08636467f666f2f5afd953cd021106ef5e030f44fabfa5e93f21bd71cf",
+        "driver.json": "d4fa582280c04a76548d48859d6177f3ab60abb5d88f2898729ff203d6e88fc8",
+        "helper-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "source_provenance": {
+        "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+        "source_sha256": "afe2093be75dde4f0b5512873e127076dfe092c6b0dd4bcc662fee470b9b8d03",
+        "dirty": true
+      },
+      "acceptance_use": "MEASURED_RUN"
+    },
+    {
+      "run_id": "5f1768d3de301f19dc10a156ce1355f9",
+      "mode": "deadline",
+      "pilot": false,
+      "driver": "PASS",
+      "helper_exit": 0,
+      "helper": {
+        "server_exit": 0,
+        "oracle": "PASS",
+        "metrics": "PASS",
+        "resources": "PASS",
+        "deadline": "PASS"
+      },
+      "source_snapshot": "snapshot-before-deadline-drain.json",
+      "qualification": "DIAGNOSTIC_ONLY: writes stopped five seconds early; not LT-05 under write load",
+      "original_oracle_status": "PASS",
+      "oracle_file": "oracle-rechecked.json",
+      "bot_count": 50,
+      "start": {
+        "status": "PASS",
+        "bots": 50,
+        "completion_ms": 98.68874959647655,
+        "payload_bytes": [
+          32915,
+          32979,
+          33051,
+          33052,
+          33031,
+          33039,
+          33023,
+          33020,
+          33071,
+          32985,
+          32990,
+          33009,
+          33079,
+          33034,
+          32935,
+          33011,
+          32969,
+          32939,
+          33059,
+          33127,
+          33081,
+          33029,
+          33007,
+          33006,
+          33025,
+          32975,
+          33028,
+          32902,
+          33069,
+          33000,
+          32975,
+          33042,
+          32986,
+          33029,
+          32986,
+          33081,
+          32994,
+          32982,
+          33082,
+          33004,
+          32927,
+          32983,
+          32969,
+          33116,
+          33114,
+          33013,
+          32986,
+          33065,
+          32970,
+          33002
+        ]
+      },
+      "burst_count": 0,
+      "burst_max_ms": null,
+      "burst_max_skew_ms": null,
+      "steady": null,
+      "deadline_load": {
+        "status": "PASS",
+        "logical_operations": 8948,
+        "network_attempts": 8948,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 8948
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 4.806667100638151,
+          "p95": 8.841500151902437,
+          "p99": 11.960291769355536,
+          "max": 129.4619580730796
+        },
+        "latency_gate": "NOT_RUN",
+        "window_seconds": 894.6996673746966,
+        "scope": "load after setup; not LT-02 900-second steady acceptance"
+      },
+      "schedule": {
+        "status": "PASS",
+        "preview": true,
+        "expected": 8948,
+        "recorded": 8948,
+        "outcomes": {
+          "DONE": 8948
+        },
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": 1.0790815576910973,
+          "p95": 1.1814115568995476,
+          "p99": 1.2635611928999424,
+          "max": 16.03041822090745
+        },
+        "expected_background": {
+          "read": 8946,
+          "ping": 4471
+        },
+        "background": {
+          "read:DONE": 8946,
+          "ping:DONE": 4471
+        }
+      },
+      "deadline": {
+        "write_lock": "PASS",
+        "rejections": 50,
+        "commit": {
+          "status": "PASS",
+          "records": 1,
+          "latency_ms": 17.0,
+          "deadline_mono_us": 839166478000,
+          "finalize_commit_mono_us": 839166495000
+        },
+        "duration_seconds": 900
+      },
+      "unexpected_errors": 0,
+      "expected_rejections": 50,
+      "retries": 0,
+      "rss_peak_mib": 132.9453125,
+      "resource_samples": 931,
+      "resource_missed": 0,
+      "metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 18845,
+        "coverage": {
+          "net_frame": 18845,
+          "bp_enqueue": 18845,
+          "bp_sent": 18845,
+          "node_dispatch": 18845,
+          "node_response": 18845,
+          "bp_response": 18845,
+          "tcp_enqueue": 18845
+        },
+        "expected_commits": 8999,
+        "correlated_commits": 8999,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 112314,
+          "Node:node_input_bytes": 13492,
+          "C:bp_tx_bytes": 11908,
+          "C:tcp_tx_bytes": 7292,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 18123,
+          "Node:log_dropped": 0
+        }
+      },
+      "oracle": {
+        "status": "PASS",
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "kind": "EXAM",
+            "checked": {
+              "attempts": 50,
+              "snapshot_items": 1500,
+              "latest_save_acks": 1500
+            }
+          }
+        ],
+        "failures": []
+      },
+      "artifacts": {
+        "combined.json": "bb63bf72b7378ba0b58439b022ddf2c8ddb05af2bfe0612c00b0061db5486367",
+        "server.json": "a3f1caad4802e291ff6a2526cd025f61eda0744c5d12da761b5724174680b3c9",
+        "resources.json": "8046a0e5703b3039d59e8938ab3f1ba2e4002e4774c3a95148873c97c93b8b7b",
+        "oracle.json": "5d120382549ebc77de4435191481df61d2e135c685b1d9c45bf764f786174ea6",
+        "oracle-rechecked.json": "3636e922841aadfd9c5e3b6a10dbf27a978670685af3d15e24e88fd2a87fe8b3",
+        "driver.json": "97d62ceba12f7249f0edc0fed43a868fa7bd393a4bd09dfe406d38daa2fc8e35",
+        "helper-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "source_provenance": {
+        "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+        "source_sha256": "afe2093be75dde4f0b5512873e127076dfe092c6b0dd4bcc662fee470b9b8d03",
+        "dirty": true
+      },
+      "acceptance_use": "DIAGNOSTIC_ONLY"
+    },
+    {
+      "run_id": "2b03d36ebf3dfb204df1f464c6c5e296",
+      "mode": "deadline",
+      "pilot": false,
+      "driver": "PASS",
+      "helper_exit": 0,
+      "helper": {
+        "server_exit": 0,
+        "oracle": "PASS",
+        "metrics": "PASS",
+        "resources": "PASS",
+        "deadline": "PASS"
+      },
+      "source_snapshot": "snapshot.json",
+      "qualification": null,
+      "original_oracle_status": "PASS",
+      "oracle_file": "oracle-rechecked.json",
+      "bot_count": 50,
+      "start": {
+        "status": "PASS",
+        "bots": 50,
+        "completion_ms": 85.88491706177592,
+        "payload_bytes": [
+          32926,
+          33045,
+          33028,
+          32931,
+          33084,
+          32940,
+          32936,
+          33038,
+          32923,
+          32994,
+          33018,
+          32999,
+          32970,
+          33016,
+          32932,
+          33031,
+          33081,
+          32980,
+          33043,
+          32956,
+          33058,
+          33120,
+          33065,
+          32973,
+          32960,
+          32973,
+          33039,
+          33080,
+          33060,
+          33021,
+          32994,
+          33006,
+          33058,
+          32996,
+          33040,
+          32965,
+          33000,
+          33031,
+          32987,
+          33009,
+          33002,
+          33002,
+          33084,
+          33055,
+          32966,
+          33077,
+          33074,
+          33009,
+          33118,
+          33042
+        ]
+      },
+      "burst_count": 0,
+      "burst_max_ms": null,
+      "burst_max_skew_ms": null,
+      "steady": null,
+      "deadline_load": {
+        "status": "PASS",
+        "logical_operations": 8998,
+        "network_attempts": 8998,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 8998
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 5.2926670759916306,
+          "p95": 9.65162506327033,
+          "p99": 14.215582981705666,
+          "max": 788.9361656270921
+        },
+        "latency_gate": "NOT_RUN",
+        "window_seconds": 899.7114312496036,
+        "scope": "load after setup; not LT-02 900-second steady acceptance"
+      },
+      "schedule": {
+        "status": "PASS",
+        "preview": true,
+        "expected": 8998,
+        "recorded": 8998,
+        "outcomes": {
+          "DONE": 8998
+        },
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": 1.149218063801527,
+          "p95": 2.169196028262377,
+          "p99": 2.2267410531640053,
+          "max": 86.17003448307514
+        },
+        "expected_background": {
+          "read": 8996,
+          "ping": 4500
+        },
+        "background": {
+          "read:DONE": 8996,
+          "ping:DONE": 4500
+        }
+      },
+      "deadline": {
+        "write_lock": "PASS",
+        "rejections": 50,
+        "commit": {
+          "status": "PASS",
+          "records": 1,
+          "latency_ms": 18.0,
+          "deadline_mono_us": 840369138000,
+          "finalize_commit_mono_us": 840369156000
+        },
+        "duration_seconds": 900
+      },
+      "unexpected_errors": 0,
+      "expected_rejections": 50,
+      "retries": 0,
+      "rss_peak_mib": 132.90234375,
+      "resource_samples": 931,
+      "resource_missed": 0,
+      "metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 18702,
+        "coverage": {
+          "net_frame": 18702,
+          "bp_enqueue": 18702,
+          "bp_sent": 18702,
+          "node_dispatch": 18702,
+          "node_response": 18702,
+          "bp_response": 18702,
+          "tcp_enqueue": 18702
+        },
+        "expected_commits": 9049,
+        "correlated_commits": 9049,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 67585,
+          "Node:node_input_bytes": 13492,
+          "C:bp_tx_bytes": 12144,
+          "C:tcp_tx_bytes": 7292,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 182726,
+          "Node:log_dropped": 0
+        }
+      },
+      "oracle": {
+        "status": "PASS",
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "kind": "EXAM",
+            "checked": {
+              "attempts": 50,
+              "snapshot_items": 1500,
+              "latest_save_acks": 1500
+            }
+          }
+        ],
+        "failures": []
+      },
+      "artifacts": {
+        "combined.json": "c5dd1967d81c7eddf1aa7c174e08bb81fd8072540c3a14d52a97929e56760541",
+        "server.json": "99bfaa8e5a8f12db145f9b10476a8c603d3ffbc0b7dcd055e0d8cb8c50d97489",
+        "resources.json": "95af165da665b860924860e8f60f7be474e7b66b6c8dbc0c69f2afd26a84ea1d",
+        "oracle.json": "7845f3682ffc61402a93642183ad3266ec312ce9758c6e819df4d598db6040fc",
+        "oracle-rechecked.json": "e917624e41b7e64a624f70797e034e51a0066f53757c52cb4e3bbbe3725c1678",
+        "driver.json": "ddebf6991dd79c1fbb80766f43f35f42b8f5e0a19b72aee78a8cc3841bdd60b3",
+        "helper-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "source_provenance": {
+        "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+        "source_sha256": "729384dc1ac0ab430428f3c734b9a0b5485e6184229c780ba47e8f5bf866f47a",
+        "dirty": true
+      },
+      "acceptance_use": "MEASURED_RUN"
+    },
+    {
+      "run_id": "bbefb33b00d4e467fa225de7f7107ce0",
+      "mode": "burst-save",
+      "pilot": false,
+      "driver": "FAIL",
+      "helper_exit": 0,
+      "helper": {
+        "server_exit": 0,
+        "oracle": "NOT_APPLICABLE",
+        "metrics": "PASS",
+        "resources": "NOT_COMPLETED",
+        "deadline": null
+      },
+      "source_snapshot": "snapshot.json",
+      "qualification": null,
+      "original_oracle_status": "NOT_APPLICABLE",
+      "oracle_file": "oracle.json",
+      "partial_ack_check": {
+        "run_id": "bbefb33b00d4e467fa225de7f7107ce0",
+        "scope": "partial ACK persistence only; incomplete run remains FAIL, no score/end acceptance",
+        "status": "PASS",
+        "ack_receipts": 9953,
+        "latest_answers": 1500,
+        "integrity_check": "ok",
+        "foreign_key_issues": 0,
+        "failures": []
+      },
+      "bot_count": 50,
+      "start": {
+        "status": "FAIL",
+        "bots": 50,
+        "completion_ms": null,
+        "payload_bytes": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "burst_count": 20,
+      "burst_max_ms": 698.0744581669569,
+      "burst_max_skew_ms": 20.887000020593405,
+      "steady": {
+        "status": "FAIL",
+        "logical_operations": 8995,
+        "network_attempts": 8995,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 8995
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 4.883874673396349,
+          "p95": 9.622291196137667,
+          "p99": 55.04420818760991,
+          "max": 1928.353208117187
+        },
+        "latency_gate": "NOT_RUN"
+      },
+      "deadline_load": null,
+      "schedule": {
+        "status": "FAIL",
+        "preview": false,
+        "expected": 9000,
+        "recorded": 9000,
+        "outcomes": {
+          "DONE": 8995,
+          "MISSED": 5
+        },
+        "missed_reasons": {
+          "PENDING": 47
+        },
+        "scheduling_lag_ms": {
+          "p50": 1.116621308028698,
+          "p95": 2.178568858653307,
+          "p99": 4.242549184709787,
+          "max": 298.0392873287201
+        },
+        "expected_background": {
+          "read": 9000,
+          "ping": 4500,
+          "burst-save": 1000
+        },
+        "background": {
+          "read:DONE": 9000,
+          "ping:DONE": 4500,
+          "burst-save:DONE": 958,
+          "burst-save:MISSED": 42
+        }
+      },
+      "deadline": null,
+      "unexpected_errors": 0,
+      "expected_rejections": 0,
+      "retries": 0,
+      "rss_peak_mib": null,
+      "resource_samples": 0,
+      "resource_missed": null,
+      "metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 19504,
+        "coverage": {
+          "net_frame": 19504,
+          "bp_enqueue": 19504,
+          "bp_sent": 19504,
+          "node_dispatch": 19504,
+          "node_response": 19504,
+          "bp_response": 19504,
+          "tcp_enqueue": 19504
+        },
+        "expected_commits": 10004,
+        "correlated_commits": 10004,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 101483,
+          "Node:node_input_bytes": 14553,
+          "C:bp_tx_bytes": 13003,
+          "C:tcp_tx_bytes": 7292,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 367986,
+          "Node:log_dropped": 0
+        }
+      },
+      "oracle": {
+        "status": "NOT_APPLICABLE",
+        "integrity_check": "ok",
+        "groups": [],
+        "failures": []
+      },
+      "artifacts": {
+        "combined.json": "aa2724a28e84936d589c72bbf78ac7e2a20020fb6ca647d774501d69905b1c28",
+        "server.json": "dd87e991345075a821be6d63bd8081c548341a35c65a76f84eb8b604981a283c",
+        "resources.json": "3f8ed23f1145d3cac30e5751cf701170eee1d6ff55d0a5482c449f2b60690952",
+        "oracle.json": "4f7bf8d468899d0ff93922af065935b0c06807dcb4d11b09a9b4229f5ffc74d4",
+        "partial-ack-check.json": "ba161ab05366c5770c4feef33313074925b2442f270eff39b16c495db52439ec",
+        "driver.json": "e52e0a6866b0e3404607450ecbdaac6fd695d41debe875534537598120525bff",
+        "helper-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "source_provenance": {
+        "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+        "source_sha256": "729384dc1ac0ab430428f3c734b9a0b5485e6184229c780ba47e8f5bf866f47a",
+        "dirty": true
+      },
+      "acceptance_use": "MEASURED_RUN"
+    },
+    {
+      "run_id": "9f2d12d48e507dd821f50f3ae4d86469",
+      "mode": "burst-submit",
+      "pilot": false,
+      "driver": "PASS",
+      "helper_exit": 0,
+      "helper": {
+        "server_exit": 0,
+        "oracle": "PASS",
+        "metrics": "PASS",
+        "resources": "PASS",
+        "deadline": null
+      },
+      "source_snapshot": "snapshot.json",
+      "qualification": null,
+      "original_oracle_status": "PASS",
+      "oracle_file": "oracle-rechecked.json",
+      "bot_count": 50,
+      "start": {
+        "status": "PASS",
+        "bots": 50,
+        "completion_ms": 1768.4358330443501,
+        "payload_bytes": [
+          33115,
+          33092,
+          32980,
+          32973,
+          33022,
+          33036,
+          33079,
+          33045,
+          32966,
+          33027,
+          32973,
+          32970,
+          33044,
+          33012,
+          32987,
+          32876,
+          33010,
+          32981,
+          33066,
+          32955,
+          33101,
+          33028,
+          32999,
+          32965,
+          33052,
+          32979,
+          33086,
+          33040,
+          33111,
+          33019,
+          33061,
+          33049,
+          33017,
+          33061,
+          33002,
+          32997,
+          33070,
+          33000,
+          33001,
+          33119,
+          32924,
+          32987,
+          32959,
+          33010,
+          32992,
+          32938,
+          32995,
+          33020,
+          33042,
+          33003
+        ]
+      },
+      "burst_count": 1,
+      "burst_max_ms": 693.0726249702275,
+      "burst_max_skew_ms": 9.46808373555541,
+      "steady": null,
+      "deadline_load": null,
+      "schedule": {
+        "status": "NOT_RUN",
+        "reason": "fresh OPEN submit case, no steady window"
+      },
+      "deadline": null,
+      "unexpected_errors": 0,
+      "expected_rejections": 0,
+      "retries": 1,
+      "rss_peak_mib": 131.421875,
+      "resource_samples": 41,
+      "resource_missed": 0,
+      "metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 2203,
+        "coverage": {
+          "net_frame": 2203,
+          "bp_enqueue": 2203,
+          "bp_sent": 2203,
+          "node_dispatch": 2203,
+          "node_response": 2203,
+          "bp_response": 2203,
+          "tcp_enqueue": 2203
+        },
+        "expected_commits": 1652,
+        "correlated_commits": 1652,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 45158,
+          "Node:node_input_bytes": 14553,
+          "C:bp_tx_bytes": 10807,
+          "C:tcp_tx_bytes": 5569,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 64948,
+          "Node:log_dropped": 0
+        }
+      },
+      "oracle": {
+        "status": "PASS",
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "kind": "EXAM",
+            "checked": {
+              "attempts": 50,
+              "snapshot_items": 1500,
+              "latest_save_acks": 1500
+            }
+          }
+        ],
+        "failures": []
+      },
+      "artifacts": {
+        "combined.json": "6792a87b8a6d123de672ca07c51744e85f4c16d2010361812ad652cebfe8a9a7",
+        "server.json": "d85edea7365d8808182757982d78e39c1e16f3340591b11a1bd69a61bf094d16",
+        "resources.json": "d3c078dff9b5c9784583e99b331de0383fdcc6344f3caad1ce5859f084a374e2",
+        "oracle.json": "d6733d3fb13e659e3d1697b625f27faa68dd872ca6fecc1406f78b70e2cb8087",
+        "oracle-rechecked.json": "3b3e7fb1433182a578e05ddceeaea7b217e8dfb997af99d226b675c9173ca143",
+        "driver.json": "0595449c043a95ab0df127dc6fc749ca889e59881771f7bbdd973ab40d036e6b",
+        "helper-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "source_provenance": {
+        "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+        "source_sha256": "729384dc1ac0ab430428f3c734b9a0b5485e6184229c780ba47e8f5bf866f47a",
+        "dirty": true
+      },
+      "acceptance_use": "MEASURED_RUN"
+    },
+    {
+      "run_id": "cc6c615ceb830eb590cd0c070636cea1",
+      "mode": "deadline",
+      "pilot": false,
+      "driver": "PASS",
+      "helper_exit": 0,
+      "helper": {
+        "server_exit": 0,
+        "oracle": "PASS",
+        "metrics": "PASS",
+        "resources": "PASS",
+        "deadline": "PASS"
+      },
+      "source_snapshot": "snapshot.json",
+      "qualification": null,
+      "original_oracle_status": "PASS",
+      "oracle_file": "oracle-rechecked.json",
+      "bot_count": 50,
+      "start": {
+        "status": "PASS",
+        "bots": 50,
+        "completion_ms": 307.8327919356525,
+        "payload_bytes": [
+          32992,
+          33023,
+          33026,
+          32990,
+          33043,
+          33096,
+          32996,
+          33051,
+          32995,
+          32991,
+          32969,
+          33056,
+          32961,
+          33004,
+          33027,
+          33067,
+          33014,
+          32978,
+          33047,
+          32998,
+          33000,
+          33030,
+          32991,
+          32985,
+          33053,
+          33010,
+          33001,
+          33054,
+          33040,
+          32974,
+          33038,
+          32930,
+          33027,
+          33013,
+          32908,
+          32995,
+          32955,
+          32966,
+          32990,
+          33043,
+          32938,
+          33010,
+          32984,
+          33037,
+          32970,
+          32988,
+          32958,
+          33000,
+          33065,
+          33036
+        ]
+      },
+      "burst_count": 0,
+      "burst_max_ms": null,
+      "burst_max_skew_ms": null,
+      "steady": null,
+      "deadline_load": {
+        "status": "PASS",
+        "logical_operations": 8998,
+        "network_attempts": 8998,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 8998
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 4.693916067481041,
+          "p95": 8.804041892290115,
+          "p99": 23.12983339652419,
+          "max": 235.94624968245625
+        },
+        "latency_gate": "NOT_RUN",
+        "window_seconds": 899.4815127086825,
+        "scope": "load after setup; not LT-02 900-second steady acceptance"
+      },
+      "schedule": {
+        "status": "PASS",
+        "preview": true,
+        "expected": 8998,
+        "recorded": 8998,
+        "outcomes": {
+          "DONE": 8998
+        },
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": 1.0922513902187347,
+          "p95": 1.2001916766166687,
+          "p99": 1.495580654591322,
+          "max": 91.91118692979217
+        },
+        "expected_background": {
+          "read": 8994,
+          "ping": 4500
+        },
+        "background": {
+          "read:DONE": 8994,
+          "ping:DONE": 4500
+        }
+      },
+      "deadline": {
+        "write_lock": "PASS",
+        "rejections": 50,
+        "commit": {
+          "status": "PASS",
+          "records": 1,
+          "latency_ms": 36.0,
+          "deadline_mono_us": 842488614000,
+          "finalize_commit_mono_us": 842488650000
+        },
+        "duration_seconds": 900
+      },
+      "unexpected_errors": 0,
+      "expected_rejections": 50,
+      "retries": 0,
+      "rss_peak_mib": 132.63671875,
+      "resource_samples": 931,
+      "resource_missed": 0,
+      "metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 18698,
+        "coverage": {
+          "net_frame": 18698,
+          "bp_enqueue": 18698,
+          "bp_sent": 18698,
+          "node_dispatch": 18698,
+          "node_response": 18698,
+          "bp_response": 18698,
+          "tcp_enqueue": 18698
+        },
+        "expected_commits": 9049,
+        "correlated_commits": 9049,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 33871,
+          "Node:node_input_bytes": 17582,
+          "C:bp_tx_bytes": 11802,
+          "C:tcp_tx_bytes": 7292,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 78715,
+          "Node:log_dropped": 0
+        }
+      },
+      "oracle": {
+        "status": "PASS",
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "kind": "EXAM",
+            "checked": {
+              "attempts": 50,
+              "snapshot_items": 1500,
+              "latest_save_acks": 1500
+            }
+          }
+        ],
+        "failures": []
+      },
+      "artifacts": {
+        "combined.json": "e939695fe60c5e7731578ffbb8470cc6329bacfbb134cb0556cc65e67d75ff9c",
+        "server.json": "12255ae6b7b9a1294dba74380adaeef98419d7031fb205752225efb36e8e9a49",
+        "resources.json": "06c7d8ed393d0f58d12b4c88abb5fb3c91fd92fa584758a20ff9d0934360b8f7",
+        "oracle.json": "24751c11278461dbb7e6ea256fbfa68b24b3d6ab89df44ef316a09b769848f45",
+        "oracle-rechecked.json": "ec029a43f12f01eb9791714a0bf966542e63cae6cd62a5b10aa7c99c375e0c21",
+        "driver.json": "b1aa47a39f15442937009fea3c5027ffeab7f4d235972b2b0daf685f152052b8",
+        "helper-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "source_provenance": {
+        "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+        "source_sha256": "729384dc1ac0ab430428f3c734b9a0b5485e6184229c780ba47e8f5bf866f47a",
+        "dirty": true
+      },
+      "acceptance_use": "MEASURED_RUN"
+    },
+    {
+      "run_id": "d9a7b39c8fc79967399fb34fd3f2506b",
+      "mode": "burst-save",
+      "pilot": false,
+      "driver": "PASS",
+      "helper_exit": 0,
+      "helper": {
+        "server_exit": 0,
+        "oracle": "PASS",
+        "metrics": "PASS",
+        "resources": "PASS",
+        "deadline": null
+      },
+      "source_snapshot": "snapshot.json",
+      "qualification": null,
+      "original_oracle_status": "PASS",
+      "oracle_file": "oracle-rechecked.json",
+      "bot_count": 50,
+      "start": {
+        "status": "PASS",
+        "bots": 50,
+        "completion_ms": 87.3404173180461,
+        "payload_bytes": [
+          32979,
+          33082,
+          33132,
+          33038,
+          32999,
+          32999,
+          33036,
+          32976,
+          32971,
+          33005,
+          33006,
+          33038,
+          33065,
+          32969,
+          33068,
+          33079,
+          33007,
+          33077,
+          33111,
+          32957,
+          32987,
+          33054,
+          33009,
+          33007,
+          33012,
+          33083,
+          33016,
+          33049,
+          33028,
+          33062,
+          33028,
+          32926,
+          33087,
+          33099,
+          32976,
+          33038,
+          32993,
+          33015,
+          33023,
+          32989,
+          33117,
+          32951,
+          33065,
+          32943,
+          33086,
+          33031,
+          33024,
+          33071,
+          33003,
+          33072
+        ]
+      },
+      "burst_count": 20,
+      "burst_max_ms": 70.87562466040254,
+      "burst_max_skew_ms": 6.767542101442814,
+      "steady": {
+        "status": "PASS",
+        "logical_operations": 9000,
+        "network_attempts": 9000,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 9000
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 4.7941249795258045,
+          "p95": 8.981416001915932,
+          "p99": 22.437292151153088,
+          "max": 891.0737922415137
+        },
+        "latency_gate": "PASS"
+      },
+      "deadline_load": null,
+      "schedule": {
+        "status": "PASS",
+        "preview": false,
+        "expected": 9000,
+        "recorded": 9000,
+        "outcomes": {
+          "DONE": 9000
+        },
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": 1.2037516571581364,
+          "p95": 2.18677194789052,
+          "p99": 2.3111915215849876,
+          "max": 245.734968688339
+        },
+        "expected_background": {
+          "read": 9000,
+          "ping": 4500,
+          "burst-save": 1000
+        },
+        "background": {
+          "read:DONE": 9000,
+          "ping:DONE": 4500,
+          "burst-save:DONE": 1000
+        }
+      },
+      "deadline": null,
+      "unexpected_errors": 0,
+      "expected_rejections": 0,
+      "retries": 0,
+      "rss_peak_mib": 132.51953125,
+      "resource_samples": 931,
+      "resource_missed": 0,
+      "metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 19702,
+        "coverage": {
+          "net_frame": 19702,
+          "bp_enqueue": 19702,
+          "bp_sent": 19702,
+          "node_dispatch": 19702,
+          "node_response": 19702,
+          "bp_response": 19702,
+          "tcp_enqueue": 19702
+        },
+        "expected_commits": 10102,
+        "correlated_commits": 10102,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 67603,
+          "Node:node_input_bytes": 14512,
+          "C:bp_tx_bytes": 15433,
+          "C:tcp_tx_bytes": 7292,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 37101,
+          "Node:log_dropped": 0
+        }
+      },
+      "oracle": {
+        "status": "PASS",
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "kind": "EXAM",
+            "checked": {
+              "attempts": 50,
+              "snapshot_items": 1500,
+              "latest_save_acks": 1500
+            }
+          }
+        ],
+        "failures": []
+      },
+      "artifacts": {
+        "combined.json": "9bb01fea804dfc4ac1f76227c1eb2e08fc665a076d7ae75160228aa6c8fd2918",
+        "server.json": "216a4bf5e440e69dff2f30485114b03d5422655bdcbd1cabb4558b0307f6769f",
+        "resources.json": "90a20230b4e54caf633a2f185765f9759d13c76996624cd4f1ef874be67f2304",
+        "oracle.json": "ca39b4b4d0963263da6b099be21dd19aa734be32cbc0c5a0162cdcddef5dd96c",
+        "oracle-rechecked.json": "332d87333a12a72bf2491d8e9cd5c0a1155c12f70b962e33de0ec69544c99f74",
+        "driver.json": "dc8e86ca4a026d6dbb1d62016445ccded2ea7915904d613ade8b599c821115df",
+        "helper-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "source_provenance": {
+        "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+        "source_sha256": "729384dc1ac0ab430428f3c734b9a0b5485e6184229c780ba47e8f5bf866f47a",
+        "dirty": true
+      },
+      "acceptance_use": "MEASURED_RUN"
+    },
+    {
+      "run_id": "dd0ae9b53aa15c0be2999617431a80e5",
+      "mode": "deadline",
+      "pilot": false,
+      "driver": "PASS",
+      "helper_exit": 0,
+      "helper": {
+        "server_exit": 0,
+        "oracle": "FAIL",
+        "metrics": "PASS",
+        "resources": "PASS",
+        "deadline": "PASS"
+      },
+      "source_snapshot": "snapshot.json",
+      "qualification": null,
+      "original_oracle_status": "FAIL",
+      "oracle_file": "oracle-rechecked.json",
+      "bot_count": 50,
+      "start": {
+        "status": "PASS",
+        "bots": 50,
+        "completion_ms": 101.12370923161507,
+        "payload_bytes": [
+          33067,
+          32976,
+          32907,
+          32997,
+          32985,
+          33081,
+          33009,
+          33018,
+          33053,
+          33080,
+          33108,
+          32993,
+          33087,
+          33107,
+          32970,
+          33023,
+          33060,
+          33043,
+          33018,
+          33000,
+          33060,
+          33037,
+          33102,
+          33081,
+          33004,
+          33100,
+          32963,
+          32936,
+          32947,
+          33036,
+          32958,
+          32913,
+          33010,
+          33037,
+          32921,
+          32978,
+          33003,
+          33113,
+          33028,
+          32992,
+          33022,
+          33048,
+          32982,
+          32951,
+          32979,
+          33077,
+          33088,
+          33033,
+          33107,
+          33044
+        ]
+      },
+      "burst_count": 0,
+      "burst_max_ms": null,
+      "burst_max_skew_ms": null,
+      "steady": null,
+      "deadline_load": {
+        "status": "PASS",
+        "logical_operations": 8998,
+        "network_attempts": 8998,
+        "retries": 0,
+        "outcomes": {
+          "ACK": 8998
+        },
+        "errors": {},
+        "logical_latency_ms": {
+          "p50": 4.839375149458647,
+          "p95": 9.407332632690668,
+          "p99": 14.266292098909616,
+          "max": 374.72495902329683
+        },
+        "latency_gate": "NOT_RUN",
+        "window_seconds": 899.6879945421591,
+        "scope": "load after setup; not LT-02 900-second steady acceptance"
+      },
+      "schedule": {
+        "status": "PASS",
+        "preview": true,
+        "expected": 8998,
+        "recorded": 8998,
+        "outcomes": {
+          "DONE": 8998
+        },
+        "missed_reasons": {},
+        "scheduling_lag_ms": {
+          "p50": 1.0852022096514702,
+          "p95": 1.211000606417656,
+          "p99": 1.3723960146307945,
+          "max": 26.550625450909138
+        },
+        "expected_background": {
+          "read": 8996,
+          "ping": 4500
+        },
+        "background": {
+          "read:DONE": 8996,
+          "ping:DONE": 4500
+        }
+      },
+      "deadline": {
+        "write_lock": "PASS",
+        "rejections": 50,
+        "commit": {
+          "status": "PASS",
+          "records": 1,
+          "latency_ms": 13.0,
+          "deadline_mono_us": 844477807000,
+          "finalize_commit_mono_us": 844477820000
+        },
+        "duration_seconds": 900
+      },
+      "unexpected_errors": 0,
+      "expected_rejections": 50,
+      "retries": 0,
+      "rss_peak_mib": 132.94921875,
+      "resource_samples": 931,
+      "resource_missed": 0,
+      "metrics": {
+        "status": "PASS",
+        "invalid_records": 0,
+        "expected_correlated_requests": 18702,
+        "coverage": {
+          "net_frame": 18702,
+          "bp_enqueue": 18702,
+          "bp_sent": 18702,
+          "node_dispatch": 18702,
+          "node_response": 18702,
+          "bp_response": 18702,
+          "tcp_enqueue": 18702
+        },
+        "expected_commits": 9049,
+        "correlated_commits": 9049,
+        "peaks": {
+          "C:log_dropped": 0,
+          "Node:node_output_bytes": 135126,
+          "Node:node_input_bytes": 15445,
+          "C:bp_tx_bytes": 12682,
+          "C:tcp_tx_bytes": 7292,
+          "Node:auth_waiting": 49,
+          "Node:auth_running": 1,
+          "Node:event_loop_lag_us": 61963,
+          "Node:log_dropped": 0
+        }
+      },
+      "oracle": {
+        "status": "PASS",
+        "integrity_check": "ok",
+        "groups": [
+          {
+            "kind": "EXAM",
+            "checked": {
+              "attempts": 50,
+              "snapshot_items": 1500,
+              "latest_save_acks": 1500
+            }
+          }
+        ],
+        "failures": []
+      },
+      "artifacts": {
+        "combined.json": "819caafbce3d2bf329824bd8953dc32b6b3ff46456e25cddca9ef7d7c91dccd5",
+        "server.json": "fd083c5902f9dd03a7fb51d23f8d59b11790c826d6a95b1c027d5ce6d5c3e432",
+        "resources.json": "befc649b5ec74a33661aed2d7a81977105528b5e7149debfc17359f5eb49efb6",
+        "oracle.json": "26da98a7c3df38440efae1573043bdab677d8d77d0b395640028559f75f9ddb3",
+        "oracle-rechecked.json": "8b2c00e4340976451b773d6345711fc5ea99a0e63ccccc0cfe6878366eb8535b",
+        "driver.json": "8232937203943821e2d136edfdd6347a216ee858ed75046966822e176f34e654",
+        "helper-stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "source_provenance": {
+        "head": "13259d3cf7a179e04db4d3ee9edefce52e46bf9f",
+        "source_sha256": "729384dc1ac0ab430428f3c734b9a0b5485e6184229c780ba47e8f5bf866f47a",
+        "dirty": true
+      },
+      "acceptance_use": "MEASURED_RUN"
+    }
+  ],
+  "overall": {
+    "steady_burst": "FAIL: 2 PASS / 1 FAIL, missed slots kept",
+    "burst_submit": "PASS: 3 independent 50-OPEN runs",
+    "deadline": "PASS: 3 runs, rechecked without invalid UTC ordering",
+    "LAN": "NOT_RUN",
+    "AC-15": "NOT_RUN",
+    "full_project_acceptance": "NOT_CLAIMED"
+  },
+  "follow_up_diagnosis": {
+    "scope": "Read-only diagnosis; temporary Node instrumentation, no production changes or long acceptance rerun",
+    "original_run": "bbefb33b00d4e467fa225de7f7107ce0",
+    "original_status": "FAIL unchanged",
+    "confirmed_original": {
+      "node_room_get_elapsed_ms": 1248.744,
+      "generator_scheduling_lag_max_ms": 298.0392873287201,
+      "node_lag_samples_ms": [
+        300.094,
+        367.986
+      ],
+      "missed_slots": 47,
+      "missed_burst": 42,
+      "missed_steady": 5
+    },
+    "root_cause": "UNRESOLVED: original run has no preserved CPU/scheduler/GC samples for separating active work, GC, IO wait or process/VM descheduling; simultaneous multi-process delays suggest shared environment pressure but do not prove it.",
+    "short_diagnostic": {
+      "run_id": "d5ddaf5898a4dce58df9f7134ea8289c",
+      "duration_seconds": 60,
+      "bots": 50,
+      "preview": true,
+      "driver": "PASS",
+      "steady_ack": 600,
+      "burst_ack": 100,
+      "room_reads": 600,
+      "oracle": "PASS",
+      "metrics": "PASS",
+      "resources": "PASS",
+      "sql_queries_per_room_get": [
+        206
+      ],
+      "room_wall_ms": {
+        "p50": 1.4787500000020373,
+        "p95": 3.1248750000013388,
+        "p99": 5.1284999999998035,
+        "max": 15.036291999998866
+      },
+      "room_thread_cpu_ms": {
+        "p50": 1.208,
+        "p95": 2.994,
+        "p99": 5.017,
+        "max": 14.657
+      },
+      "room_sql_ms": {
+        "p50": 1.0321259999764152,
+        "p95": 2.166767000031541,
+        "p99": 3.62487499998133,
+        "max": 10.380382999977883
+      },
+      "gc_count": 123,
+      "max_gc_ms": 5.206791996955872,
+      "artifacts_sha256": {
+        "observer.mjs": "8edb95fb4d6714fa5ab1cfde5823aea50d5836cc060787558b58f28d8e221700",
+        "node-diagnostic-238.json": "11b7fa6266f27835350279d8064776b506573c02b0d7d7abd2c237fa8a55aac1",
+        "snapshot.json": "b6cf0a5e4b58a3183c44394251b85e5877804ec6dd780ad062db760637b5a9be",
+        "d5ddaf5898a4dce58df9f7134ea8289c/driver.json": "d71f2ecd8ead1d04a295405710c6cdf4b0e9173260034cb3bdb06c268b2c3eaa",
+        "d5ddaf5898a4dce58df9f7134ea8289c/combined.json": "4f70546730008c82491af7d0939d4c277d104312f4d1ae5c8ae888ea914d8ac5",
+        "d5ddaf5898a4dce58df9f7134ea8289c/resources.json": "04c032668ce075b0da0a4c2d9e5078a48d48343b0c6396d51cd3ff01f3874216",
+        "d5ddaf5898a4dce58df9f7134ea8289c/oracle.json": "818985d9948e09e628d4a470b5a783ff74c988d6829d7aaf2c8ad1973cf73689",
+        "host_run.py": "f6766b5b624786e35b5126067edee6b518cd33a99da42f8f48fc876097180801",
+        "server_run.py": "a3d5878ad8c088369ba7f057ed167b0987e57988136991fec068e00b7da2abec",
+        "sampler-regression.log": "b047802753d6336f1f685cafd5b4c864bae813fc6c6d90e79f824bc57fd788c5",
+        "sampler-linux-regression.log": "ddad61cedfcd8a6041b1c2c167758ad10a159aee16f43230c028442fb71215ed",
+        "sampler-sigint-smoke.json": "fa4f94629506d97e3025625bf0ba81dbcd396b3064d35bda6d4e81ad65247b9a"
+      }
+    },
+    "sql_plans": "room/user/activity primary key; membership/roster/attempt covering indexes; no missing-index table scan identified",
+    "recommendation": "Keep product semantics, session checks, caps, FULL durability and PENDING gate. Do not call this a proven SQL or GC bug. Retain sampler output even on FAIL, and use temporary wall/thread-CPU/GC + process scheduler/IO measurements on a focused reproduction if needed. Optional roster JOIN can reduce repeated reads but is not an established fix for the original outlier.",
+    "limits": "One instrumented short run cannot exclude intermittent or long-duration causes; no physical LAN acceptance; new PASS does not replace old FAIL.",
+    "archive": {
+      "path": "test-results/scrum-72-local-load-2026-12-20/diagnostic-evidence.tar.gz",
+      "sha256": "6cbc9c655a5ac1049e167999eb3975e9c9268919344a1b3369729714ed0a7ec4",
+      "bytes": 1238721
+    },
+    "sampler_update": {
+      "scope": "test tooling only; product C/Node unchanged during this follow-up",
+      "behavior": "write completed samples from finally on cancellation or read error; cancellation still propagates; partial sampling is FAIL/CANCELLED, workload FAIL unchanged",
+      "checks": {
+        "macos_schedule_and_scenario_tests": "PASS 28/28",
+        "macos_resource_tests": "PASS 3/3, included in 28",
+        "linux_resource_tests": "PASS 3/3",
+        "sigint_fixture_smoke": {
+          "status": "PASS",
+          "python": "3.11.15",
+          "fixture": true,
+          "exit_code": -2,
+          "sample_count": 1,
+          "sampler_status": "FAIL",
+          "sampler_error": "CANCELLED"
+        }
+      },
+      "source_sha256": {
+        "resources.py": "86db57fba02416df5500578d100cd5e1b3ba6c30db127ab19c5aba45100cdd37",
+        "test_schedule.py": "94c2b9eeccf9fccf7e37074076f622507d490afe76a1a562350f82dd9b103134"
+      }
+    }
+  }
+}

@@ -47,6 +47,7 @@ class ProfileIntegrationTests(unittest.TestCase):
                                      env={**os.environ, 'EXAM_LOAD_RUN_ID': run_id},
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             grouped_report = None
+            deadline_report = None
             try:
                 def ready():
                     """Probe listener test, không tạo hoặc sửa dữ liệu."""
@@ -56,12 +57,16 @@ class ProfileIntegrationTests(unittest.TestCase):
                     except OSError:
                         return False
                 wait_for(ready)
-                for dataset, duration, interval, expected_saves, questions in [
-                    ('S', 6, 1, 30, 30), ('M', 6, 1, 30, 100)]:
-                    with self.subTest(dataset=dataset):
-                        plan = make_plan('steady50', 12, dataset, bots=5, auth_load=dataset == 'S')
+                for dataset, duration, interval, expected_saves, questions, scenario in [
+                    ('S', 6, 1, 30, 30, None), ('M', 6, 1, 30, 100, None),
+                    ('S', 6, 1, 0, 30, 'burst-submit'), ('S', 6, 1, None, 30, 'deadline')]:
+                    with self.subTest(dataset=dataset, scenario=scenario):
+                        auth_load = dataset == 'S' and scenario is None
+                        plan = make_plan('steady50', 12, dataset, bots=5, auth_load=auth_load)
+                        if scenario is not None:
+                            plan['scenario'] = scenario
                         auth_accounts = None
-                        if dataset == 'S':
+                        if auth_load:
                             # Rút lịch qua API test; không mở cờ CLI giảm thời lượng nghiệm thu.
                             plan['auth_load']['offsets'] = [.5, 2.5, 4.5]
                             auth_accounts = [f'seed_user_{index:02d}' for index in range(6, 16)]
@@ -69,8 +74,13 @@ class ProfileIntegrationTests(unittest.TestCase):
                         schedule = Schedule(plan, duration=duration, interval=interval)
                         accounts = [f'seed_user_{index:02d}' for index in range(1, 6)]
                         groups = None
-                        if dataset == 'S':
+                        if auth_load:
                             groups = [{'kind': 'EXAM', 'bots': count, 'config': EXAM_CONFIG} for count in (2, 3)]
+                        if scenario is not None:
+                            config_case = EXAM_CONFIG
+                            if scenario == 'deadline':
+                                config_case = {**EXAM_CONFIG, 'duration_seconds': 60}
+                            groups = [{'kind': 'EXAM', 'bots': 5, 'config': config_case}]
                         report = asyncio.run(run('127.0.0.1', port, accounts, password, schedule=schedule,
                                                  behavior=exam_behavior(schedule), run_id=run_id,
                                                  groups=groups, auth_accounts=auth_accounts))
@@ -79,14 +89,24 @@ class ProfileIntegrationTests(unittest.TestCase):
                             'schedule': report['schedule'], 'steady': report.get('steady'),
                             'auth': report.get('auth_load'), 'auth_slots': report.get('auth_slots'),
                             'errors': [row for row in report['trace'] if row['status'] != 'ACK']})
-                        self.assertEqual(report['steady']['logical_operations'], expected_saves)
-                        self.assertEqual(report['steady']['outcomes'], {'ACK': expected_saves})
-                        self.assertTrue(report['schedule']['preview'])
-                        self.assertEqual(report['steady']['latency_gate'], 'NOT_RUN')
+                        if scenario == 'burst-submit':
+                            self.assertEqual(report['bursts'][0]['status'], 'PASS')
+                            self.assertEqual(report['schedule']['status'], 'NOT_RUN')
+                        else:
+                            lane = 'steady'
+                            if scenario == 'deadline':
+                                lane = 'deadline_load'
+                                expected_saves = report['schedule']['expected']
+                                self.assertEqual(report['deadline']['write_lock'], 'PASS')
+                                self.assertFalse(any(row['type'] in ('attempt.submit', 'room.end') for row in report['trace']))
+                            self.assertEqual(report[lane]['logical_operations'], expected_saves)
+                            self.assertEqual(report[lane]['outcomes'], {'ACK': expected_saves})
+                            self.assertTrue(report['schedule']['preview'])
+                            self.assertEqual(report[lane]['latency_gate'], 'NOT_RUN')
                         for bot in report['bots']:
                             self.assertEqual(bot['exam']['questions'], questions)
                             self.assertGreater(bot['exam']['items_payload_bytes'], 0)
-                        if dataset == 'S':
+                        if auth_load:
                             grouped_report = report
                             self.assertEqual([bot['exam']['group_id'] for bot in report['bots']], [1, 1, 2, 2, 2])
                             self.assertEqual(len({bot['exam']['room_id'] for bot in report['bots']}), 2)
@@ -96,11 +116,16 @@ class ProfileIntegrationTests(unittest.TestCase):
                             self.assertEqual(report['auth_load']['outcomes'], {'ACK': 3})
                             self.assertEqual(len(report['bots']), 5)
                             self.assertTrue(all(row['activity_none'] for row in report['auth_slots']))
+                        if scenario is not None:
+                            self.assertEqual(report['start_to_last_page']['status'], 'PASS')
+                        if scenario == 'deadline':
+                            deadline_report = report
             finally:
                 child.send_signal(signal.SIGTERM)
                 child.wait(timeout=15)
             self.assertEqual(child.returncode, 0)
             self.assertIsNotNone(grouped_report)
+            self.assertIsNotNone(deadline_report)
             with closing(sqlite3.connect(f'{(directory / "test.sqlite3").as_uri()}?mode=ro', uri=True)) as db:
                 db.row_factory = sqlite3.Row
                 # Dừng server trước đối soát; nhóm auth không được tạo bài hoặc activity.
@@ -110,7 +135,9 @@ class ProfileIntegrationTests(unittest.TestCase):
                             WHERE u.username_key = ?''', (f'seed_user_{index:02d}',)).fetchone()[0]
                         self.assertEqual(count, 0, (table, index))
                 checked = verify(db, grouped_report)
+                deadline_checked = verify(db, deadline_report)
             self.assertEqual(checked['status'], 'PASS', checked['failures'])
+            self.assertEqual(deadline_checked['status'], 'PASS', deadline_checked['failures'])
             metrics, invalid = read_metrics(directory / 'logs', run_id)
             enriched = enrich(report, metrics, invalid)
             self.assertEqual(invalid, 0)
@@ -121,6 +148,8 @@ class ProfileIntegrationTests(unittest.TestCase):
                 self.assertIn(stage, stages)
             self.assertGreater(len([row for row in metrics if row['stage'] == 'commit_done']), 0)
             self.assertNotIn(password, json.dumps(enriched))
+            measured_deadline = enrich(deadline_report, metrics, invalid)
+            self.assertEqual(measured_deadline['deadline']['commit']['status'], 'PASS')
             self.assertEqual(enriched['acceptance']['AC-16'], 'NOT_RUN')
             if any(count != enriched['server_metrics']['expected_correlated_requests']
                    for count in enriched['server_metrics']['coverage'].values()):

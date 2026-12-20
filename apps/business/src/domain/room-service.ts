@@ -1,4 +1,5 @@
 import { publicUser } from '../auth/sessions.js';
+import { loadDeadlineCommit } from '../bridge/load-metrics.js';
 import { CatalogRepository } from '../storage/catalog-repository.js';
 import { AttemptGenerator } from '../storage/attempt-generator.js';
 import { withTransaction, type TransactionResult } from '../storage/database.js';
@@ -250,6 +251,7 @@ export class RoomService {
    */
   private expireRunningRoom(roomId: string, retries = 0): void {
     const ref = { kind: 'ROOM' as const, id: roomId };
+    let measuredDeadline: bigint | null = null;
     const result = withTransaction(this.db, () => {
       const room = this.rooms.findById(roomId);
       if (room === null || room.state !== 'RUNNING') {
@@ -263,6 +265,7 @@ export class RoomService {
       if (current.mono_ms < deadline) {
         return { ok: true as const, value: false };
       }
+      measuredDeadline = deadline;
       const ended = this.endRunningRoom(room, current);
       if (!ended.ok) {
         return ended;
@@ -282,6 +285,7 @@ export class RoomService {
       return;
     }
     if (result.value) {
+      loadDeadlineCommit(this.db, measuredDeadline!, this.now().mono_ms);
       this.timers.cancel(ref);
       this.notify(roomId, 'ENDED');
     }

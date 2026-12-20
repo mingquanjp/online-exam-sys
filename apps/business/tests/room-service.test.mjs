@@ -3,6 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { Writable } from 'node:stream';
+import { setImmediate } from 'node:timers/promises';
+import { LogQueue } from '../dist/bridge/log.js';
+import { enableLoadMetrics, disableLoadMetrics } from '../dist/bridge/load-metrics.js';
 import { RoomService } from '../dist/domain/room-service.js';
 import { DeadlineTimers } from '../dist/domain/deadline-timers.js';
 import { openDatabase, withTransaction } from '../dist/storage/database.js';
@@ -957,6 +961,39 @@ test('deadline chốt cả roster offline theo monotonic; UTC thay đổi không
   assert.equal(f.timers.runDue(), 0);
   assert.deepEqual(f.write('room.end', '1', room).value.body, { ...room, state: 'ENDED', ended_at: 901000 });
   assert.equal(f.events.length, events);
+});
+
+test('deadline metric chỉ ghi sau commit; rollback và callback cũ không ghi thành công giả', async (t) => {
+  const f = fixture(t);
+  startPair(f);
+  const deadline = f.timers.getDeadline({ kind: 'ROOM', id: '1' });
+  const records = [];
+  const log = new LogQueue(new Writable({ write(chunk, _encoding, done) {
+    assert.equal(f.db.isTransaction, false, 'metric chỉ bàn giao sau COMMIT/ROLLBACK');
+    records.push(JSON.parse(chunk));
+    done();
+  } }));
+  enableLoadMetrics(f.db, log, 'a'.repeat(32));
+  t.after(() => {
+    disableLoadMetrics(f.db);
+    log.stop();
+  });
+  f.db.exec(`CREATE TRIGGER fail_timer BEFORE UPDATE OF state ON rooms
+    WHEN NEW.state = 'ENDED' BEGIN SELECT RAISE(ABORT, 'fixture'); END`);
+  f.setTime({ utc_ms: 901000, mono_ms: deadline });
+  assert.equal(f.timers.runDue(), 1);
+  assert.equal(records.filter((row) => row.stage === 'deadline_commit').length, 0);
+  assert.equal(f.db.prepare('SELECT state FROM rooms WHERE id = 1').get().state, 'RUNNING');
+  f.db.exec('DROP TRIGGER fail_timer');
+  f.setTime({ utc_ms: 902000, mono_ms: deadline + 1000n });
+  assert.equal(f.timers.runDue(), 1);
+  await setImmediate();
+  const measured = records.filter((row) => row.stage === 'deadline_commit');
+  assert.equal(measured.length, 1);
+  assert.equal(measured[0].value, Number(deadline) * 1000);
+  assert.equal(measured[0].mono_us - measured[0].value, 1000000);
+  f.service.expireRunningRoom('1');
+  assert.equal(records.filter((row) => row.stage === 'deadline_commit').length, 1);
 });
 
 test('host end xử lý đúng bằng hạn dùng TIME_EXPIRED; receipt save/submit cũ vẫn replay sau chốt', (t) => {

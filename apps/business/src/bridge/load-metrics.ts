@@ -5,7 +5,7 @@ import type { LogMetadata, LogQueue } from './log.js';
 export const LOAD_STAGES = ['net_frame', 'bp_enqueue', 'bp_sent', 'node_dispatch', 'commit_done',
   'node_response', 'bp_response', 'tcp_enqueue', 'bp_tx_bytes', 'tcp_tx_bytes',
   'node_input_bytes', 'node_output_bytes', 'auth_waiting', 'auth_running',
-  'event_loop_lag_us', 'log_dropped'] as const;
+  'event_loop_lag_us', 'log_dropped', 'deadline_commit'] as const;
 export type LoadStage = (typeof LOAD_STAGES)[number];
 type Correlation = Pick<LogMetadata, 'connection_id' | 'generation' | 'request_id' | 'operation_id'>;
 interface Measurement {
@@ -42,6 +42,19 @@ export function loadMetric(db: DatabaseSync, stage: LoadStage, value = 0): void 
   }
   metric.log.emit('INFO', 'load_metric', { ...metric.current, run_id: metric.runId,
     stage, mono_us: Math.floor(performance.now() * 1000), value });
+}
+
+/**
+ * @brief Đo tự chốt sau COMMIT: mono_us là lúc commit xong, value là deadline, cùng clock domain.
+ * @note Chỉ dùng cho run test một phòng; không ghi body/key và không trừ với clock C/generator.
+ */
+export function loadDeadlineCommit(db: DatabaseSync, deadline: bigint, committed: bigint): void {
+  const metric = measurements.get(db);
+  if (metric === undefined) {
+    return;
+  }
+  metric.log.emit('INFO', 'load_metric', { run_id: metric.runId, stage: 'deadline_commit',
+    mono_us: Number(committed) * 1000, value: Number(deadline) * 1000 });
 }
 
 /** @brief Ghi mỗi peak mới ngay lúc queue tăng, không phụ thuộc chu kỳ lấy mẫu 1 giây. */

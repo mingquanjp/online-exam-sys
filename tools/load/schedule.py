@@ -61,6 +61,25 @@ def percentile(values):
     return result
 
 
+def add_save_bursts(plan):
+    """Đặt trước 20 burst vào khoảng trống của lịch 10 s, giữ nguyên mọi slot gốc.
+
+    Save/read/ping có phase cố định. Chọn khoảng trống lớn nhất trước run để
+    không cố ý đè burst lên request của cùng bot; runtime vẫn báo mọi MISSED.
+    """
+    schedule = Schedule(plan)
+    points = {0., 10.}
+    for bot in plan['bots']:
+        for offset, _, _ in schedule.timeline(bot['bot_id']):
+            if offset < 10:
+                points.add(offset)
+    edges = sorted(points)
+    left, right = max(zip(edges, edges[1:]), key=lambda pair: pair[1] - pair[0])
+    phase = (left + right) / 2
+    plan['burst_save_offsets'] = [20 + phase + index * 40 for index in range(20)]
+    plan['burst_clearance_ms'] = (right - left) * 500
+
+
 class Schedule:
     """Một lịch chung/run, một thao tác đang chạy/bot, không queue lại slot bị lỡ."""
 
@@ -78,6 +97,10 @@ class Schedule:
             raise ValueError('invalid schedule')
         self.preview = (self.duration != STEADY_SECONDS or self.interval != SLOT_SECONDS
                         or plan.get('ramp_up', False))
+        self.until_deadline = plan.get('scenario') == 'deadline'
+        # LT-05 giữ bài 900 s; cửa sổ tải sau setup không phải LT-02 đủ 900 s.
+        if self.until_deadline:
+            self.preview = True
         self.barrier = asyncio.Barrier(len(plan['bots']))
         self.ready_count = 0
         self.deadlines = []
@@ -120,6 +143,11 @@ class Schedule:
     async def ready(self, remaining_ms):
         """Behavior gọi sau sync/warmup; không gia hạn bài để làm cho ca tải hợp lệ."""
         required = (self.duration + DRAIN_SECONDS) * 1000
+        reserved_drain = DRAIN_SECONDS
+        if self.until_deadline:
+            required = (DRAIN_SECONDS + 1) * 1000
+            # LT-05 giữ tải ghi sát hạn; drain chờ request đã gửi diễn ra sau đó.
+            reserved_drain = 0
         if remaining_ms < required:
             await self.barrier.abort()
             raise ValueError('insufficient remaining exam time')
@@ -127,7 +155,9 @@ class Schedule:
         self.ready_count += 1
         if self.ready_count == self.barrier.parties:
             self.t0 = time.monotonic() + .1
-            if min(self.deadlines) < self.t0 + self.duration + DRAIN_SECONDS:
+            if self.until_deadline:
+                self.duration = min(self.deadlines) - self.t0 - .1
+            if min(self.deadlines) < self.t0 + self.duration + reserved_drain:
                 await self.barrier.abort()
                 raise ValueError('remaining time expired during setup barrier')
         await self.barrier.wait()
