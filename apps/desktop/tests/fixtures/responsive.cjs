@@ -82,6 +82,15 @@ async function checkResponsive(window, name, selectors = []) {
           };
         }
         const exam = document.querySelector('.exam-page');
+        const setup = document.querySelector('.room-studio[data-room-setup="true"]');
+        let setupLayout = null;
+        if (setup && visible(setup)) {
+          setupLayout = {
+            fields: setup.querySelector('.room-setup-fields').getBoundingClientRect().toJSON(),
+            preview: setup.querySelector('.room-setup-preview').getBoundingClientRect().toJSON(),
+            actions: setup.querySelector('.room-setup-actions').getBoundingClientRect().toJSON(),
+          };
+        }
         const resultSummary = document.querySelector('.results-summary');
         let resultLayout = null;
         if (resultSummary && visible(resultSummary)) {
@@ -142,7 +151,7 @@ async function checkResponsive(window, name, selectors = []) {
           probe.remove();
         }
         return { width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth,
-          overflow, historyRows, breadcrumbs, modalOpen: Boolean(document.querySelector("dialog[open]")), roomColumns, lobbyLayout, examLayout, accountLayout, resultLayout, artVisible: Boolean(auth && visible(auth)) };
+          overflow, historyRows, breadcrumbs, modalOpen: Boolean(document.querySelector("dialog[open]")), roomColumns, lobbyLayout, examLayout, accountLayout, resultLayout, setupLayout, artVisible: Boolean(auth && visible(auth)) };
       })()`);
       const context = `${name} ${width}x${height}`;
       if (layout.resultLayout !== null) {
@@ -166,6 +175,15 @@ async function checkResponsive(window, name, selectors = []) {
       assert.equal(layout.height, height, `${context}: actual viewport height`);
       assert.ok(layout.scrollWidth <= width + 1, `${context}: page overflows horizontally`);
       assert.deepEqual(layout.overflow, [], `${context}: controls/text outside page`);
+      if (layout.setupLayout !== null) {
+        const { fields, preview, actions } = layout.setupLayout;
+        if (width > 980) {
+          assert.ok(fields.right <= preview.left + 1 && Math.abs(fields.top - preview.top) <= 1, `${context}: room preview shares the form row`);
+        } else {
+          assert.ok(fields.bottom <= preview.top + 1, `${context}: room preview follows the compact form`);
+        }
+        assert.ok(actions.bottom <= height + 1 && actions.bottom > 0, `${context}: room form actions stay in the viewport`);
+      }
       if (layout.lobbyLayout !== null) {
         const lobby = layout.lobbyLayout;
         const { info, members } = lobby;
