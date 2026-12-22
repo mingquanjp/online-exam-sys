@@ -18,7 +18,7 @@ const node = process.argv[2];
 let activityText = 'Chọn phòng bên dưới hoặc bắt đầu luyện tập.';
 let logoutText = 'Máy chủ đã xác nhận thu hồi phiên';
 if (mode === 'fixture') {
-  activityText = 'Bạn đang tham gia phòng thi #9223372036854775807';
+  activityText = 'Phòng thử';
   logoutText = 'Chưa xác nhận thu hồi phiên trên máy chủ';
 }
 let window;
@@ -497,6 +497,10 @@ app.whenReady().then(async () => {
   const state = await window.webContents.executeJavaScript('window.desktop.getCurrentState()');
   assert.equal(state.ok, true);
   assert.equal(state.effect, 'NONE');
+  if (mode === 'fixture') {
+    assert.equal(state.body.activity.room_id, '9223372036854775807');
+    assert.equal(await has('Bạn đang tham gia phòng thi #'), false);
+  }
   assert.doesNotMatch(JSON.stringify(state), /resume_token|password|token_hash/);
   assert.equal(await window.webContents.executeJavaScript('localStorage.length'), 0);
   assert.equal(await window.webContents.executeJavaScript('sessionStorage.length'), 0);

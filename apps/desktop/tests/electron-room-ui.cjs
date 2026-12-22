@@ -721,7 +721,7 @@ app.whenReady().then(async () => {
   await checkpoint(member, 'Đang kết nối máy chủ…');
   relay.resume();
   await waitFor(() => member.bridge.status.transport === 'CONNECTED' && member.bridge.status.auth === 'AUTHENTICATED');
-  await checkpoint(member, 'Đã nộp bài.');
+  await checkpoint(member, 'Đã nộp bài');
   assert.equal(submissionsOnWire.length, 2);
   assert.equal(submissions(), 1);
   const submitted = await member.bridge.request('attempt.get', { attempt_id: b.body.my_attempt_id });
@@ -731,17 +731,24 @@ app.whenReady().then(async () => {
   assert.equal(submitted.body.attempt.result_available, false, 'early submission must not reveal results');
   assert.equal(submitted.body.attempt.writable, false);
   assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'ROOM');
-  assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'RUNNING');
+  const runningRoom = (await host.bridge.request('room.get', { room_id: roomId })).body.room;
+  assert.equal(runningRoom.state, 'RUNNING');
+  assert.equal(await member.window.webContents.executeJavaScript('document.querySelector("#submission-room-name")?.textContent'), runningRoom.name);
+  assert.equal(await has(member, 'Bạn đang tham gia phòng thi #'), false);
+  assert.equal(await has(member, 'Kết quả sẽ tự hiện khi phòng kết thúc.'), true);
+  assert.equal(await member.window.webContents.executeJavaScript('document.querySelector(".submission-steps [aria-current=step]")?.textContent'), '2Chờ phòng kết thúc');
+  assert.match(await member.window.webContents.executeJavaScript('document.querySelector(".submission-clock strong")?.textContent'), /^\d{2}:\d{2}$/);
+  await checkResponsive(member.window, 'submission-wait', ['#submission-title', '#submission-room-name', '.submission-room > button', '.submission-footer .primary']);
   assert.equal(await member.window.webContents.executeJavaScript(`document.querySelector('.exam-page fieldset')`), null);
   assert.equal(requests.some((row) => row.index === 1 && row.type === 'result.get'), false);
-  await click(member, 'Phòng thi', '.breadcrumbs');
+  await click(member, 'Về danh sách phòng', '.submission-footer');
   await checkpoint(member, 'Về phòng hiện tại');
   assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'ROOM');
   assert.equal(requests.some((row) => row.index === 1 && row.type === 'result.get'), false);
   await click(member, 'Về phòng hiện tại');
   await checkpoint(member, 'Thời gian thi còn');
   await click(member, 'Mở bài làm');
-  await checkpoint(member, 'Đã nộp bài.');
+  await checkpoint(member, 'Đã nộp bài');
   if (deadlineCase) {
     step = 'SCRUM-54 máy chủ chốt đủ 60 giây khi host offline';
     hostRelay.hold('answer.save');
@@ -776,7 +783,7 @@ app.whenReady().then(async () => {
   assert.equal((await host.bridge.request('result.items', memberAttempt)).error.code, 'NOT_FOUND');
   assert.deepEqual((await member.bridge.request('history.list', { after_id: null })).body.items, []);
   step = 'host end confirmation and publication state';
-  await click(member, 'Phòng #' + roomId, '.results-page .breadcrumbs');
+  await click(member, 'Về phòng thi', '.submission-footer');
   await checkpoint(member, 'Thời gian thi còn');
   assert.equal(await has(member, 'Xem lại bài làm'), false);
   // Bỏ event trên máy thành viên để kiểm polling dự phòng. Lượt đọc điểm đầu giả lập lỗi chốt.

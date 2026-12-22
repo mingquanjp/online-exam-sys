@@ -1,6 +1,6 @@
 /* Giữ Account/Rooms mounted để không mất draft; chỉ dành lại không gian cho bài làm. */
 .account-page:has(> .exam-page) { width: 100%; max-width: none; padding: 0; }
-.account-page:has(> .exam-page) > :is(.account-header, .account-summary, .exam-room-tools) { display: none; }
+.account-page:has(> .exam-page) > :is(.account-header, .account-summary) { display: none; }
 /* Header và nút có hàng riêng: chỉ nội dung cuộn, không có lớp sticky che đáp án. */
 .exam-page { --exam-max: 1160px; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
 .exam-heading, .exam-nav { display: flex; align-items: center; gap: 12px; background: #fff; padding: 12px max(var(--page-gutter), calc((100% - var(--exam-max)) / 2)); }

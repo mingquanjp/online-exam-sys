@@ -1,14 +1,122 @@
 import { useEffect, useState } from 'react';
 import type { PublishedResult, RoomResults, RoomView } from '../../shared/desktop-api';
+import submissionArt from './assets/submission-confirmed.png';
+import roomArt from './assets/submission-room.png';
 import './results.css';
 
 import { ResultDetails } from './result-details';
 import { Breadcrumbs, type BreadcrumbLink } from './breadcrumbs';
 import { ResultHistoryList, resultReasons as reasons, resultDates as dates, resultDecimals as decimals } from './result-history';
+import { roomDuration } from './room-time';
+
+const submissionTime = new Intl.DateTimeFormat('vi-VN', { timeStyle: 'medium', hourCycle: 'h23' });
+
+type SubmissionWaitingProps = {
+  room: RoomView;
+  topicName: string;
+  connected: boolean;
+  remaining: number;
+  finalizedAt?: number | null;
+  onBack: () => void;
+  onHome: () => void;
+  onRefresh?: () => void;
+};
+
+/**
+ * @brief Hiển thị bài đã chốt trong lúc chờ máy chủ công bố kết quả.
+ * @param props Snapshot phòng, thời điểm nộp và các thao tác điều hướng hoặc đọc lại phòng.
+ */
+function SubmissionWaiting({ room: { room }, topicName, connected, remaining, finalizedAt, onBack, onHome, onRefresh }: SubmissionWaitingProps) {
+  let roomStatus = 'Đang thi';
+  let publicationStatus = 'Chờ công bố';
+  let publicationNote = 'Kết quả sẽ tự hiện khi phòng kết thúc.';
+  if (!connected) {
+    roomStatus = 'Mất kết nối';
+    publicationNote = 'Kết quả sẽ được kiểm tra lại khi kết nối phục hồi.';
+  } else if (remaining <= 0) {
+    roomStatus = 'Đang xác nhận kết thúc';
+    publicationStatus = 'Đang xác nhận';
+    publicationNote = 'Đã đến hạn thi. Đang chờ máy chủ xác nhận kết thúc phòng.';
+  }
+  const { easy_count, medium_count, hard_count, duration_seconds } = room.config;
+  const questionCount = easy_count + medium_count + hard_count;
+
+  return <section className="results-page submission-page" aria-labelledby="results-title">
+    <header className="results-heading">
+      <div className="page-heading">
+        <Breadcrumbs onHome={onHome} parents={[{ label: room.name, onClick: onBack }]} current="Trạng thái bài thi" />
+        <h1 id="results-title">Trạng thái bài thi</h1>
+        <p>Theo dõi bài đã nộp và thời điểm công bố kết quả.</p>
+      </div>
+      <span className="submission-status" role="status">{publicationStatus}</span>
+    </header>
+
+    <div className="submission-grid">
+      <div className="submission-column">
+        <article className="results-hero results-submission" aria-labelledby="submission-title">
+          <div>
+            <span className="results-tag"><span aria-hidden="true">✓ </span>Đã nộp bài</span>
+            <h2 id="submission-title">Bạn đã nộp bài thành công!</h2>
+            <p>Bài làm đã khóa. Bạn không thể sửa đáp án nữa.</p>
+            {finalizedAt != null && <p className="results-submission-meta">Nộp lúc <strong>{submissionTime.format(finalizedAt)}</strong></p>}
+          </div>
+          <img src={submissionArt} alt="" width="528" height="339" />
+        </article>
+
+        <section className="results-card" aria-labelledby="submission-steps-title">
+          <h2 id="submission-steps-title">Tiến trình buổi thi</h2>
+          <ol className="submission-steps">
+            <li><span aria-hidden="true">✓</span>Đã nộp bài</li>
+            <li aria-current="step"><span aria-hidden="true">2</span>Chờ phòng kết thúc</li>
+            <li><span aria-hidden="true">3</span>Công bố kết quả</li>
+          </ol>
+          <div className="submission-explanation" role="status">
+            <strong>Vì sao chưa có điểm?</strong>
+            <p>{publicationNote}</p>
+          </div>
+        </section>
+      </div>
+
+      <div className="submission-column">
+        <section className="results-card submission-room" aria-labelledby="submission-room-name">
+          <p className="submission-room-label">Phòng thi của bạn</p>
+          <div className="submission-room-cover">
+            <img src={roomArt} alt="" width="720" height="252" />
+            <strong>{topicName}</strong>
+          </div>
+          <h2 id="submission-room-name">{room.name}</h2>
+          <p className="submission-room-state" role="status">{roomStatus}</p>
+          <dl className="submission-room-facts">
+            <div><dt>Số câu hỏi</dt><dd>{questionCount} câu</dd></div>
+            <div><dt>Thời lượng</dt><dd>{roomDuration(duration_seconds * 1000)}</dd></div>
+          </dl>
+          <div className="submission-clock">
+            <span>Thời gian phòng còn</span>
+            {connected && <strong>{roomDuration(remaining).padStart(5, '0')}</strong>}
+            {!connected && <strong aria-label="Chưa đồng bộ">—</strong>}
+            {room.deadline_at !== null && <small>Kết thúc lúc {submissionTime.format(room.deadline_at)}</small>}
+          </div>
+          {onRefresh && <button className="secondary" type="button" onClick={onRefresh} disabled={!connected}>Làm mới trạng thái</button>}
+        </section>
+
+        <aside className="submission-note">
+          <strong>Trong thời gian chờ</strong>
+          <p>Khi phòng kết thúc, bạn có thể bắt đầu hoạt động mới.</p>
+        </aside>
+      </div>
+    </div>
+
+    <footer className="submission-footer">
+      <button className="secondary" type="button" onClick={onHome}>Về danh sách phòng</button>
+      <button className="primary" type="button" onClick={onBack}>Về phòng thi</button>
+    </footer>
+  </section>;
+}
 
 /**
  * @brief Hiển thị S-008 khi bài đã chốt, sau công bố chuyển sang S-011 hoặc S-012.
  * @param room Snapshot phòng hiện tại, null khi mở bài độc lập từ lịch sử hoặc luyện tập.
+ * @param topicName Tên chủ đề đã phân bổ cho phòng, dùng trên màn chờ công bố.
  * @param attemptId Bài của chính người dùng; null khi mở bảng điểm chủ phòng.
  * @param released Kết quả có thể đọc theo AttemptMeta hoặc trạng thái ENDED đã xác nhận.
  * @param connected Trạng thái kết nối của phiên hiện tại.
@@ -22,9 +130,9 @@ import { ResultHistoryList, resultReasons as reasons, resultDates as dates, resu
  * @param historyEnabled Có lối mở lịch sử; tắt khi người dùng đã vào kết quả từ lịch sử.
  * @param parents Các cấp cha khi xem kết quả từ lịch sử; mặc định dùng phòng hiện tại.
  */
-export function Results({ room, attemptId, released, connected, remaining, finalizedAt, onBack, onHome, onRefresh, onPersonal, onBoard, historyEnabled = true, parents }: {
+export function Results({ room, topicName = 'Tất cả chủ đề', attemptId, released, connected, remaining, finalizedAt, onBack, onHome, onRefresh, onPersonal, onBoard, historyEnabled = true, parents }: {
   room: RoomView | null; historyEnabled?: boolean; parents?: BreadcrumbLink[]; attemptId: string | null; released: boolean; connected: boolean; remaining: number;
-  finalizedAt?: number | null;
+  finalizedAt?: number | null; topicName?: string;
   onBack: () => void; onHome: () => void; onRefresh?: () => void; onPersonal?: () => void; onBoard?: () => void;
 }) {
   const roomId = room?.room.room_id ?? null;
@@ -109,15 +217,16 @@ export function Results({ room, attemptId, released, connected, remaining, final
   const search = query.trim().toLocaleLowerCase('vi');
   const shown = board?.items.filter(({ user }) =>
     `${user.display_name} ${user.username}`.toLocaleLowerCase('vi').includes(search));
+  if (!released && room !== null) {
+    return <SubmissionWaiting room={room} topicName={topicName} connected={connected} remaining={remaining}
+      finalizedAt={finalizedAt} onBack={onBack} onHome={onHome} onRefresh={onRefresh} />;
+  }
   let title = 'Trạng thái bài thi';
   if (attemptId === null) {
     title = 'Bảng kết quả phòng';
   } else if (personal !== null) {
     title = 'Kết quả cá nhân';
   }
-  const seconds = Math.max(0, Math.ceil(remaining / 1000));
-  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-  const config = room?.room.config;
   let breadcrumbParents = parents ?? [];
   if (parents === undefined && room !== null) {
     breadcrumbParents = [{ label: `Phòng #${room.room.room_id}`, onClick: onBack }];
@@ -148,29 +257,6 @@ export function Results({ room, attemptId, released, connected, remaining, final
     {!connected && <p className="notice" role="status">Mất kết nối. Kết quả sẽ được đọc lại khi kết nối phục hồi.</p>}
     {connected && error && <p className="notice" role="status">{error}</p>}
     {connected && released && !personal && !board && !error && <p className="notice" role="status">Đang đọc kết quả…</p>}
-
-    {!released && room && config && <div className="results-wait">
-      <div>
-        <article className="results-hero">
-          <span className="results-tag">✓ Đã xác nhận bài nộp</span>
-          <h2>Đã nộp bài. Chờ công bố kết quả.</h2>
-          <p>Bài đã khóa. Điểm được công bố sau khi phòng kết thúc.</p>
-          {finalizedAt != null && <p>Nộp lúc {dates.format(finalizedAt)}</p>}
-        </article>
-        <article className="results-card">
-          <h2>Tiến trình buổi thi</h2>
-          <ol className="results-steps">
-            <li>✓ Đã nộp bài</li><li aria-current="step">Chờ phòng kết thúc</li><li>Công bố kết quả</li>
-          </ol>
-        </article>
-      </div>
-      <aside className="results-card">
-        <h2>Phòng thi của bạn</h2><p><strong>{room.room.name}</strong> · #{roomId}</p>
-        <p>{config.easy_count + config.medium_count + config.hard_count} câu · {Math.floor(config.duration_seconds / 60)} phút</p>
-        {connected && seconds > 0 && <p>Thời gian còn lại <strong className="results-clock">{time}</strong></p>}
-        {connected && seconds === 0 && <p>Đang chờ máy chủ xác nhận kết thúc.</p>}
-      </aside>
-    </div>}
 
     {personal && <section className="results-summary" aria-label="Tổng quan kết quả">
       <div className="results-summary-score"><h2>Điểm của bạn</h2>

@@ -82,7 +82,7 @@ async function readExam(attemptId: string, active: () => boolean) {
 
 type ExamProps = {
   attemptId: string; onBack: () => void; onHome?: () => void; connected?: boolean; backLabel?: string;
-  publication?: { room: RoomView; remaining: number; onRefresh: () => void; onBoard?: () => void };
+  publication?: { room: RoomView; topicName: string; remaining: number; onRefresh: () => void; onBoard?: () => void };
 };
 
 /**
@@ -433,7 +433,7 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
       onBack={onBack} onHome={onHome} onRefresh={refresh} />;
   }
   if (publication && showingResults) {
-    return <Results room={publication.room} attemptId={attemptId} connected
+    return <Results room={publication.room} topicName={publication.topicName} attemptId={attemptId} connected
       released={publication.room.room.state === 'ENDED' || exam?.attempt.result_available === true}
       remaining={publication.remaining} finalizedAt={exam?.attempt.finalized_at}
       onRefresh={publication.onRefresh} onBack={onBack} onHome={onHome} onBoard={publication.onBoard} />;
