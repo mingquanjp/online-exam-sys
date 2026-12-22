@@ -155,7 +155,7 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
     if (connected) {
       void sync().catch(() => {
         if (!disposed) {
-          setError('Chưa đọc được hoạt động hiện tại. Hãy thử đồng bộ lại.');
+          setError('Chưa đọc được hoạt động hiện tại. Hãy kiểm tra trạng thái.');
           setLoading(false);
         }
       });
@@ -259,8 +259,6 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
       </div>
       <div className="account-connection">
         <p className="connection" role="status"><span className="status-dot" data-connected={connected} aria-hidden="true" />{connectionText(status)}</p>
-        {!practiceOpen && !historyOpen && !bankOpen && !loading && connected &&
-          <button className="link" onClick={() => setRevision(revision + 1)}>Đồng bộ lại</button>}
       </div>
     </header>;
   if (connected && practiceOpen && snapshot?.activity.kind === 'NONE') {
@@ -294,9 +292,11 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
             {snapshot.activity.attempt_id === null ? 'Kiểm tra bài đã gửi' : 'Mở bài làm'}
           </button>}
         </div>}
-        {practicePending && !practiceOpen && <p role="status">Chưa xác nhận lượt luyện tập mới. Chọn Đồng bộ lại để kiểm tra.</p>}
+        {practicePending && !practiceOpen && <p role="status">Chưa xác nhận lượt luyện tập mới. Chọn Kiểm tra trạng thái để đối chiếu với máy chủ.</p>}
       </div>
       <div className="account-summary-actions">
+        {!practiceOpen && !historyOpen && !bankOpen && !loading && connected && (error !== '' || practicePending) &&
+          <button className="secondary" onClick={() => setRevision(revision + 1)}>Kiểm tra trạng thái</button>}
         {snapshot?.activity.kind === 'NONE' && connected && !loading && retryPracticeId !== null &&
           <button className="secondary" onClick={() => void startPractice({ operation_id: retryPracticeId })}>
             Xác nhận gửi lại lượt luyện tập

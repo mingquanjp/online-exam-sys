@@ -74,6 +74,8 @@ async function checkHistoryPagination({ member, click, waitFor, checkResponsive 
         loading: document.body.textContent.includes('Đang đọc lịch sử…'),
         error: Boolean(document.querySelector('.results-page > [role=alert]')),
         navCount: document.querySelectorAll('.history-pagination').length,
+        refreshCount: [...document.querySelectorAll('.results-heading button')]
+          .filter(button => button.textContent === 'Làm mới lịch sử').length,
       };
     })()`);
   }
@@ -90,6 +92,7 @@ async function checkHistoryPagination({ member, click, waitFor, checkResponsive 
       return !view.loading && !view.error && view.current === `Trang ${number}` && view.ids.length === expected.length;
     });
     const view = await snapshot();
+    assert.equal(view.refreshCount, 1, 'one history refresh action when the page is available');
     assert.equal(view.navCount, 1, 'one pagination control at the bottom');
     assert.deepEqual(view.ids, expected.map(result => result.attempt_id));
     const decimals = new Intl.NumberFormat('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -153,6 +156,8 @@ async function checkHistoryPagination({ member, click, waitFor, checkResponsive 
     await click(member, 'Trang tiếp', '.history-pagination');
     await waitFor(async () => (await snapshot()).error);
     let view = await snapshot();
+    assert.equal(view.refreshCount, 0, 'failed history uses retry with its cursor instead of a reset action');
+    await checkResponsive(window, 'history-page-error', ['.results-page > [role=alert] button']);
     assert.deepEqual(view.ids, [], 'failed page must not display old results under a new page number');
     assert.deepEqual(view.bars, [], 'failed page must not keep the old chart');
     assert.equal(view.previousDisabled, false);

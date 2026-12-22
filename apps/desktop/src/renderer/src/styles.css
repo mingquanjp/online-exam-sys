@@ -86,7 +86,6 @@ footer { color: #85838d; text-align: center; font-size: 11px; padding: 20px; }
 .account-username { color: var(--muted); font-size: 12px; }
 .account-connection { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
 .account-connection .connection { display: flex; align-items: center; gap: 7px; margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
-.account-connection .link { font-size: 12px; }
 .account-card { margin-top: 24px; background: white; border: 1px solid var(--line); border-radius: 20px; padding: 32px; }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .12em; color: var(--primary); display: block; margin-bottom: 12px; }
 .activity { padding: 18px; background: #edecfb; border-radius: 12px; margin: 24px 0; }

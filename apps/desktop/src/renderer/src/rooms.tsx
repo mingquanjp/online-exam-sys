@@ -402,7 +402,7 @@ export function Rooms({ userId, connected, activity, onState }: {
       }
     }).catch(() => {
       if (!disposed) {
-        setListError('Chưa tải được danh sách phòng. Hãy đồng bộ lại.');
+        setListError('Chưa tải được danh sách phòng. Hãy thử lại.');
       }
     });
     return () => {
@@ -636,6 +636,10 @@ export function Rooms({ userId, connected, activity, onState }: {
   }
 
   let breadcrumbCurrent = 'Chi tiết phòng';
+  let refreshLabel = 'Làm mới phòng';
+  if (screen === 'directory') {
+    refreshLabel = 'Làm mới danh sách';
+  }
   if (roomId !== null) {
     breadcrumbCurrent = `Phòng #${roomId}`;
   }
@@ -658,7 +662,8 @@ export function Rooms({ userId, connected, activity, onState }: {
         scrollAfterPage.current = false;
       }}><option value="">Tất cả</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
       <div className="room-toolbar-actions">
-        <button className="secondary" disabled={!connected || busy} onClick={refresh}>Đồng bộ phòng</button>
+        {(screen !== 'directory' || listError === '') &&
+          <button className="secondary" disabled={!connected || busy} onClick={refresh}>{refreshLabel}</button>}
         {screen === 'directory' && <>
           <button className="primary" disabled={blocked || activity.kind !== 'NONE'} onClick={() => {
             setMessage(null);

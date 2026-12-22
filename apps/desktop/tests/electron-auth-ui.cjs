@@ -484,7 +484,8 @@ app.whenReady().then(async () => {
     await waitFor(() => has('Máy chủ đang xử lý'));
     await waitFor(() => has('Máy chủ đang bận'));
     const count = loginCalls;
-    await click('Đồng bộ lại');
+    await checkResponsive(window, 'account-state-error', ['.account-summary-actions button']);
+    await click('Kiểm tra trạng thái', '.account-summary-actions');
     await waitFor(() => has(activityText));
     assert.equal(loginCalls, count, 'sync retry must not resend credentials');
     assert.equal(loginCalls, 1, 'double submit sends only once');
@@ -504,7 +505,7 @@ app.whenReady().then(async () => {
   await reload();
   await waitFor(() => has(activityText));
   assert.equal(bridge.child.pid, pid);
-  await checkResponsive(window, 'account', ['.account-identity', '.account-navigation', '.account-connection button']);
+  await checkResponsive(window, 'account', ['.account-identity', '.account-navigation', '.account-connection .connection']);
   window.setContentSize(1120, 760);
   writeFileSync(resolve(tmpdir(), `exam-scrum21-${mode}-account.png`), (await window.webContents.capturePage()).toPNG());
   step = 'logout';
