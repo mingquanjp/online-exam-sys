@@ -3,6 +3,7 @@ import type { Available, CurrentState, Page, Reply, RoomConfig, RoomDraft, RoomS
 import { Exam } from './exam';
 import { Results } from './results';
 import { Breadcrumbs } from './breadcrumbs';
+import { roomDuration as duration } from './room-time';
 import { useNotice } from './use-notice';
 import './rooms.css';
 
@@ -38,15 +39,6 @@ function roomError(reply: Pick<Reply, 'effect' | 'error'>): string {
     RESOURCE_LIMIT: 'Máy chủ đang giới hạn tài nguyên. Hãy thử lại sau.',
   };
   return messages[reply.error?.code ?? ''] ?? 'Yêu cầu chưa hoàn tất. Kiểm tra kết nối và đồng bộ lại.';
-}
-
-/** @brief Hiển thị thời gian, không dùng kết quả này để quyết định trạng thái phòng. */
-function duration(ms: number): string {
-  if (!Number.isFinite(ms)) {
-    return '—';
-  }
-  const seconds = Math.max(0, Math.ceil(ms / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 /** @brief Input number rỗng vẫn cho sửa tiếp, không truyền NaN vào thuộc tính value của React. */
@@ -634,10 +626,9 @@ export function Rooms({ userId, connected, activity, onState }: {
       return <Results key={view.my_attempt_id} room={view} attemptId={view.my_attempt_id} released connected={connected}
         remaining={0} onRefresh={refresh} onHome={() => setScreen('directory')} onBack={() => setScreen('lobby')} onBoard={onBoard} />;
     }
-    return <><div className="exam-room-tools"><span>{view.room.name}</span></div>
-      <Exam key={view.my_attempt_id} backLabel="Về phòng thi" connected={connected} attemptId={view.my_attempt_id}
-        onHome={() => setScreen('directory')}
-        publication={{ room: view, remaining, onRefresh: refresh }} onBack={() => setScreen('lobby')} /></>;
+    return <Exam key={view.my_attempt_id} backLabel="Về phòng thi" connected={connected} attemptId={view.my_attempt_id}
+      onHome={() => setScreen('directory')}
+      publication={{ room: view, topicName, remaining, onRefresh: refresh }} onBack={() => setScreen('lobby')} />;
   }
   if (screen === 'create' || (screen === 'edit' && editing !== null)) {
     let room: RoomSummary | null = null;

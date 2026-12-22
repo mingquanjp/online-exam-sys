@@ -122,7 +122,7 @@ async function checkResponsive(window, name, selectors = []) {
             contentTop: content.top, contentBottom: content.bottom,
             navTop: nav.top, navBottom: nav.bottom,
             pageHeight: document.documentElement.scrollHeight,
-            accountVisible: [...document.querySelectorAll('.account-header, .account-summary, .exam-room-tools')].some(visible),
+            accountVisible: [...document.querySelectorAll('.account-header, .account-summary')].some(visible),
             statusInQuestion: Boolean(exam.querySelector('.exam-card > header .exam-status')),
           };
         }

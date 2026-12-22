@@ -229,10 +229,9 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
     setBankOpen(section === 'bank');
   }
 
+  const inRoom = snapshot?.activity.kind === 'ROOM';
   let activity = 'Hiện không có hoạt động đang diễn ra.';
-  if (snapshot?.activity.kind === 'ROOM') {
-    activity = `Bạn đang tham gia phòng thi #${snapshot.activity.room_id}.`;
-  } else if (snapshot?.activity.kind === 'PRACTICE') {
+  if (snapshot?.activity.kind === 'PRACTICE') {
     activity = `Bạn đang có lượt luyện tập #${snapshot.activity.attempt_id}.`;
   }
   // Header của form luyện tập giữ cùng khóa busy với nút quay lại trong form.
@@ -283,11 +282,11 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
   }
   return <main className="account-page" id="main">
     {header}
-    <section className="account-summary" aria-label="Hoạt động hiện tại">
+    {(!inRoom || loading || error !== '' || practicePending) && <section className="account-summary" aria-label="Hoạt động hiện tại">
       <div className="account-activity">
         {loading && <p role="status">Đang đồng bộ hoạt động từ máy chủ…</p>}
         {error && <div className="notice error" role="alert">{error}</div>}
-        {snapshot && <div className="activity" data-kind={snapshot.activity.kind} data-testid="activity"><h2>Hoạt động hiện tại</h2><p>{activity}</p>
+        {snapshot && !inRoom && <div className="activity" data-kind={snapshot.activity.kind} data-testid="activity"><h2>Hoạt động hiện tại</h2><p>{activity}</p>
           {connected && attemptId && accountAttempt && <button className="primary" onClick={() => setExamOpen(true)}>
             {snapshot.activity.attempt_id === null ? 'Kiểm tra bài đã gửi' : 'Mở bài làm'}
           </button>}
@@ -302,7 +301,7 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
             Xác nhận gửi lại lượt luyện tập
           </button>}
       </div>
-    </section>
+    </section>}
     {snapshot && connected && !loading && error === '' && <Rooms userId={snapshot.user.user_id} connected={connected} activity={snapshot.activity} onState={setSnapshot} />}
     {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
   </main>;
