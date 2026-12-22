@@ -681,6 +681,10 @@ app.whenReady().then(async () => {
     } else if (type === 'auth.register') {
       registrationCalls++;
     }
+    // Fixture phân trang gửi nhiều lệnh liên tiếp; giữ nhịp dưới quota TCP 20/s, không retry hoặc nới guard server.
+    if (bankPagination) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
     const reply = await request(type, body, receiptScope);
     if (type === 'admin.question.list') {
       bankListReads++;
