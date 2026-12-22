@@ -56,6 +56,8 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
       loading: document.body.textContent.includes('Đang tải danh sách phòng'),
       error: Boolean(document.querySelector('.rooms-workspace [role=alert]')),
       filter: document.querySelector('[name=room_state]').value,
+      refreshCount: [...document.querySelectorAll('.room-toolbar-actions button')]
+        .filter(button => button.textContent === 'Làm mới danh sách').length,
       paginationAfterGrid: document.querySelector('.room-grid').nextElementSibling?.classList.contains('room-pagination'),
     }))()`);
   }
@@ -73,6 +75,7 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
         view.bars[0].current === `Trang ${number}` && view.ids.length === expectedIds.length;
     });
     const view = await snapshot();
+    assert.equal(view.refreshCount, 1, 'one page refresh action when the list is available');
     assert.deepEqual(view.ids, expectedIds);
     assert.equal(view.bars.length, 1, 'one pagination control only');
     assert.equal(view.paginationAfterGrid, true, 'pagination immediately follows the room grid');
@@ -103,13 +106,13 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
     for (let index = 0; index < 6; index++) {
       await addRoom();
     }
-    await click(member, 'Đồng bộ phòng');
+    await click(member, 'Làm mới danh sách');
     await expectPage(1, ids.slice(0, 6), false);
     assert.deepEqual(reads.at(-1), { state: null, after_id: null, limit: 6 });
     console.log('PASS pagination: 0/6 rooms, no invented next page when count equals limit.');
 
     await addRoom();
-    await click(member, 'Đồng bộ phòng');
+    await click(member, 'Làm mới danh sách');
     await expectPage(1, ids.slice(0, 6), true);
     await click(member, 'Trang tiếp', '.room-pagination:last-child');
     await expectPage(2, ids.slice(6), false);
@@ -122,7 +125,7 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
       await addRoom();
     }
     await addRoom(false);
-    await click(member, 'Đồng bộ phòng');
+    await click(member, 'Làm mới danh sách');
     await expectPage(1, ids.slice(0, 6), true);
     await checkResponsive(window, 'pagination-six-rooms', [
       '.room-pagination button:first-child', '.room-pagination button:last-child', '.room-card-body button',
@@ -145,7 +148,7 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
     await expectPage(3, ids.slice(12), false);
     await click(member, 'Trang trước', '.room-pagination:last-child');
     await expectPage(2, ids.slice(6, 12), true);
-    await click(member, 'Đồng bộ phòng');
+    await click(member, 'Làm mới danh sách');
     await expectPage(1, ids.slice(0, 6), true);
     assert.equal(reads.at(-1).after_id, null);
     console.log('PASS pagination: 13 rooms over three pages, bottom-only pagination, double click, scroll and refresh reset.');
@@ -169,6 +172,8 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
     await click(member, 'Trang tiếp', '.room-pagination');
     await waitFor(async () => (await snapshot()).error);
     let view = await snapshot();
+    assert.equal(view.refreshCount, 0, 'failed list uses its existing retry instead of a second refresh action');
+    await checkResponsive(window, 'room-list-error', ['.rooms-workspace [role=alert]', '.rooms-workspace .room-toolbar:has([role=alert]) button']);
     assert.deepEqual(view.ids, [], 'failed read must not label old cards as the new page');
     assert.equal(view.bars[0].nextDisabled, true);
     assert.equal(view.bars[0].previousDisabled, false);

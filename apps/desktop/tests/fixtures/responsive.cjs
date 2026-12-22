@@ -67,6 +67,7 @@ async function checkResponsive(window, name, selectors = []) {
           const tools = document.querySelector('.room-directory-toolbar');
           const summary = document.querySelector('.account-summary');
           accountLayout = {
+            connectionButtons: account.querySelectorAll('.account-connection button').length,
             navigationLabels: [...navigation.querySelectorAll('button')].map(button => button.textContent.trim()),
             currentLabels: [...account.querySelectorAll('[aria-current="true"]')].map(button => button.textContent.trim()),
             brandRight: brand.right, actionsLeft: actions.left,
@@ -150,6 +151,7 @@ async function checkResponsive(window, name, selectors = []) {
       }
       if (layout.accountLayout !== null) {
         const account = layout.accountLayout;
+        assert.equal(account.connectionButtons, 0, `${context}: connection status must not duplicate page refresh controls`);
         assert.deepEqual(account.navigationLabels, ['Phòng thi', 'Luyện tập cá nhân', 'Lịch sử cá nhân'],
           `${context}: primary navigation must stay consistent`);
         assert.equal(account.currentLabels.length, 1, `${context}: exactly one current section`);

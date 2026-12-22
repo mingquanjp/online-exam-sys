@@ -284,6 +284,11 @@ app.whenReady().then(async () => {
     await click(member, 'Bắt đầu luyện tập');
     await waitFor(() => member.window.webContents.executeJavaScript('document.querySelector(".room-studio .breadcrumbs button")?.disabled === true'));
     await checkpoint(member, 'Xác nhận gửi lại lượt luyện tập');
+    await checkResponsive(member.window, 'practice-start-unconfirmed', ['.account-summary-actions button']);
+    const startsBeforeCheck = practiceStarts.length;
+    await click(member, 'Kiểm tra trạng thái', '.account-summary-actions');
+    await checkpoint(member, 'Xác nhận gửi lại lượt luyện tập');
+    assert.equal(practiceStarts.length, startsBeforeCheck, 'checking activity must not resend practice.start');
     const dropped = practiceStarts.at(-1);
     relay.hold('practice.start');
     await click(member, 'Xác nhận gửi lại lượt luyện tập');
@@ -401,7 +406,7 @@ app.whenReady().then(async () => {
   const createdConfig = (await host.bridge.request('room.get', { room_id: roomId })).body.room.config;
   assert.equal(createdConfig.topic_id, topicId);
   assert.deepEqual([createdConfig.easy_count, createdConfig.medium_count, createdConfig.hard_count], [2, 0, 0]);
-  await click(member, 'Đồng bộ phòng');
+  await click(member, 'Làm mới danh sách');
   await checkpoint(member, 'Lớp lập trình mạng');
   await checkResponsive(member.window, 'room-list', ['.room-card-body button', '.room-toolbar']);
   await click(member, 'Tham gia');
@@ -785,14 +790,14 @@ app.whenReady().then(async () => {
   await checkpoint(host, 'Hạn chờ còn');
   step = 'UI expiry fixture: remaining zero disables controls without claiming CANCELLED';
   host.waitingExpired = true;
-  await click(host, 'Đồng bộ phòng');
+  await click(host, 'Làm mới phòng');
   await checkpoint(host, 'Hạn chờ còn 0:00');
   const expiredControls = await host.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')]
     .filter(x => ['Bắt đầu thi','Sửa cấu hình','Hủy phòng'].includes(x.textContent.trim())).map(x=>x.disabled)`);
   assert.deepEqual(expiredControls, [true, true, true]);
   assert.equal(await has(host, 'Phòng đã hủy;'), false);
   host.waitingExpired = false;
-  await click(host, 'Đồng bộ phòng');
+  await click(host, 'Làm mới phòng');
   host.rejectState = true;
   await click(host, 'Hủy phòng');
   await click(host, 'Xác nhận', 'dialog');
@@ -803,7 +808,7 @@ app.whenReady().then(async () => {
   await new Promise((done) => setTimeout(done, 6300));
   assert.equal(await has(host, 'Chưa đồng bộ được hoạt động; hãy đọc lại.'), true);
   host.rejectState = false;
-  await click(host, 'Đồng bộ phòng');
+  await click(host, 'Làm mới phòng');
   assert.equal((await host.bridge.request('state.get', {})).body.activity.kind, 'NONE');
   step = 'UNKNOWN create: committed response lost, no duplicate mutation on sync/reload';
   await click(host, 'Phòng thi', '.breadcrumbs');
@@ -822,7 +827,7 @@ app.whenReady().then(async () => {
   await reloadUnknown;
   await checkpoint(host, 'Phòng chưa rõ ACK');
   await checkpoint(host, 'Có thao tác phòng đang chờ hoặc chưa rõ kết quả.');
-  await click(host, 'Đồng bộ phòng');
+  await click(host, 'Làm mới phòng');
   assert.equal(requests.filter((item) => item.type === 'room.create').length, createCount + 1);
   assertions += 3;
   const log = readFileSync(resolve(directory, 'log/exam.log'), 'utf8');

@@ -91,13 +91,13 @@ export function ResultHistoryList({ onHome, onSelect }: { onHome(): void; onSele
   return <section className="results-page" aria-labelledby="history-title" ref={historyStart}>
     <header className="results-heading">
       <div className="page-heading"><Breadcrumbs onHome={onHome} current="Lịch sử cá nhân" /><h1 id="history-title">Lịch sử cá nhân</h1></div>
-      <button className="secondary" disabled={loading} onClick={() => {
+      {error === '' && <button className="secondary" disabled={loading} onClick={() => {
         setCursors([null]);
         setPage(null);
         setError('');
         scrollAfterPage.current = false;
         setRefresh(refresh + 1);
-      }}>Làm mới lịch sử</button>
+      }}>Làm mới lịch sử</button>}
     </header>
     {items.length > 0 && <>
       <section className="results-card" aria-labelledby="history-chart-title">
