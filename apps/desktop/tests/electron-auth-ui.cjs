@@ -7,6 +7,7 @@ const { pathToFileURL } = require('node:url');
 const { spawn } = require('node:child_process');
 const { createServer, createConnection } = require('node:net');
 const assert = require('node:assert/strict');
+const { checkResponsive } = require('./fixtures/responsive.cjs');
 const directory = mkdtempSync(resolve(tmpdir(), 'exam-auth-ui-'));
 app.setPath('userData', directory);
 app.on('window-all-closed', () => {});
@@ -129,6 +130,7 @@ async function checkBankForms() {
   step = 'SCRUM-55 thêm chủ đề';
   await clickBank('Quản lý chủ đề');
   await clickBank('Thêm chủ đề');
+  await checkResponsive(window, 'topic-editor', ['.bank-editor input', '.bank-editor button[type="submit"]']);
   await fill({ name: 'ệ'.repeat(34) });
   await clickBank('Lưu chủ đề');
   await waitFor(() => has('tối đa 100 byte UTF-8'));
@@ -165,6 +167,7 @@ async function checkBankForms() {
   step = 'SCRUM-55 thêm và sửa câu hỏi';
   await clickBank('Thêm câu hỏi');
   await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".bank-editor textarea") !== null'));
+  await checkResponsive(window, 'question-editor', ['.bank-editor textarea', '.bank-editor button[type="submit"]']);
   assert.equal(await window.webContents.executeJavaScript('document.documentElement.scrollWidth <= innerWidth'), true);
   await select('topic_id', topic.topic_id);
   await select('active', 'true');
@@ -421,6 +424,7 @@ app.whenReady().then(async () => {
   step = 'connected login screen';
   await waitFor(() => has('Đã kết nối máy chủ'));
   await waitFor(() => window.webContents.executeJavaScript(`document.querySelector('.auth-art img')?.naturalWidth > 0`));
+  await checkResponsive(window, 'auth-login', ['#username', '#password', 'button[type="submit"]']);
   assert.equal(await window.webContents.executeJavaScript(`typeof require`), 'undefined');
   const capture = resolve(tmpdir(), `exam-scrum21-${mode}-login.png`);
   writeFileSync(capture, (await window.webContents.capturePage()).toPNG());
@@ -429,6 +433,7 @@ app.whenReady().then(async () => {
   assert.equal(loginCalls, 0);
   step = 'register';
   await click('Tạo tài khoản');
+  await checkResponsive(window, 'auth-register', ['#display-name', '#username', '#password', 'button[type="submit"]']);
   window.setContentSize(760, 520);
   await window.webContents.executeJavaScript(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`);
   const fits = await window.webContents.executeJavaScript(`({width:innerWidth, scroll:document.documentElement.scrollWidth})`);
@@ -490,6 +495,7 @@ app.whenReady().then(async () => {
   await reload();
   await waitFor(() => has(activityText));
   assert.equal(bridge.child.pid, pid);
+  await checkResponsive(window, 'account', ['.account-identity', '.account-activity', '.account-summary-actions']);
   window.setContentSize(1120, 760);
   writeFileSync(resolve(tmpdir(), `exam-scrum21-${mode}-account.png`), (await window.webContents.capturePage()).toPNG());
   step = 'logout';
@@ -501,6 +507,7 @@ app.whenReady().then(async () => {
   await waitFor(() => window.webContents.executeJavaScript(`document.querySelector('dialog')?.open === true`));
   await click('Xác nhận đăng xuất');
   await waitFor(() => has(logoutText));
+  await checkResponsive(window, 'auth-logout-notice', ['.notice', '.server-status']);
   if (mode === 'fixture') {
     await new Promise((done) => setTimeout(done, 6300));
     assert.equal(await has(logoutText), true);
@@ -550,6 +557,7 @@ app.whenReady().then(async () => {
       await click('Ngân hàng câu hỏi');
       await waitFor(() => window.webContents.executeJavaScript(
         `document.querySelectorAll('.bank-table tbody tr').length === 12`));
+      await checkResponsive(window, 'question-bank', ['.bank-filters select', '.bank-actions button']);
       step = 'S-013 lọc câu dễ và hiển thị ở cửa sổ nhỏ';
       await window.webContents.executeJavaScript(`(() => {
         const difficulty = document.querySelectorAll('.bank-filters select')[1];

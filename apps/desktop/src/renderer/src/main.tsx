@@ -254,27 +254,33 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
   return <main className="account-page">
     {header}
     <section className="account-card account-summary" id="main" aria-labelledby="account-title">
-      <span className="eyebrow">TÀI KHOẢN CỦA BẠN</span>
-      <h1 id="account-title">Xin chào, {status.user?.display_name}</h1>
-      <p>@{status.user?.username}</p>
-      <p className="connection" role="status">{connectionText(status)}</p>
-      {loading && <p role="status">Đang đồng bộ hoạt động từ máy chủ…</p>}
-      {error && <div className="notice error" role="alert">{error}</div>}
-      {snapshot && <div className="activity" data-testid="activity"><h2>Hoạt động hiện tại</h2><p>{activity}</p>
-        {connected && attemptId && accountAttempt && <button className="primary" onClick={() => setExamOpen(true)}>
-          {snapshot.activity.attempt_id === null ? 'Kiểm tra bài đã gửi' : 'Mở bài làm'}
-        </button>}
-      </div>}
-      {snapshot?.activity.kind === 'NONE' && connected && !loading && !practicePending &&
-        <button className="primary" onClick={() => setPracticeOpen(true)}>Luyện tập cá nhân</button>}
-      {snapshot?.activity.kind === 'NONE' && connected && !loading && retryPracticeId !== null &&
-        <button className="secondary" onClick={() => void startPractice({ operation_id: retryPracticeId })}>
-          Xác nhận gửi lại lượt luyện tập
-        </button>}
-      {practicePending && !practiceOpen && <p role="status">Chưa xác nhận lượt luyện tập mới. Chọn Đồng bộ lại để kiểm tra.</p>}
-      {!loading && connected && <button className="secondary" onClick={() => setRevision(revision + 1)}>Đồng bộ lại</button>}
-      {connected && snapshot?.activity.kind === 'NONE' &&
-        <button className="secondary" onClick={() => setHistoryOpen(true)}>Lịch sử cá nhân</button>}
+      <div className="account-identity">
+        <span className="eyebrow">TÀI KHOẢN CỦA BẠN</span>
+        <h1 id="account-title">Xin chào, {status.user?.display_name}</h1>
+        <p>@{status.user?.username}</p>
+        <p className="connection" role="status">{connectionText(status)}</p>
+      </div>
+      <div className="account-activity">
+        {loading && <p role="status">Đang đồng bộ hoạt động từ máy chủ…</p>}
+        {error && <div className="notice error" role="alert">{error}</div>}
+        {snapshot && <div className="activity" data-testid="activity"><h2>Hoạt động hiện tại</h2><p>{activity}</p>
+          {connected && attemptId && accountAttempt && <button className="primary" onClick={() => setExamOpen(true)}>
+            {snapshot.activity.attempt_id === null ? 'Kiểm tra bài đã gửi' : 'Mở bài làm'}
+          </button>}
+        </div>}
+        {practicePending && !practiceOpen && <p role="status">Chưa xác nhận lượt luyện tập mới. Chọn Đồng bộ lại để kiểm tra.</p>}
+      </div>
+      <div className="account-summary-actions">
+        {snapshot?.activity.kind === 'NONE' && connected && !loading && !practicePending &&
+          <button className="primary" onClick={() => setPracticeOpen(true)}>Luyện tập cá nhân</button>}
+        {snapshot?.activity.kind === 'NONE' && connected && !loading && retryPracticeId !== null &&
+          <button className="secondary" onClick={() => void startPractice({ operation_id: retryPracticeId })}>
+            Xác nhận gửi lại lượt luyện tập
+          </button>}
+        {!loading && connected && <button className="secondary" onClick={() => setRevision(revision + 1)}>Đồng bộ lại</button>}
+        {connected && snapshot?.activity.kind === 'NONE' &&
+          <button className="secondary" onClick={() => setHistoryOpen(true)}>Lịch sử cá nhân</button>}
+      </div>
       <p className="muted">Hoạt động và bài đã lưu được giữ trên máy chủ khi bạn đăng xuất.</p>
     </section>
     {snapshot && connected && !loading && error === '' && <Rooms userId={snapshot.user.user_id} connected={connected} activity={snapshot.activity} onState={setSnapshot} />}

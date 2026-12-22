@@ -108,6 +108,7 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
   const [syncNotice, setSyncNotice] = useNotice();
   const [error, setError] = useState(false);
   const [position, setPosition] = useState(1);
+  const content = useRef<HTMLDivElement>(null);
   const [showList, setShowList] = useState(false);
   const [clock, setClock] = useState(performance.now());
   const [saved, setSaved] = useState(new Map<number, SavedAnswer>());
@@ -125,6 +126,11 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
   const unknownWithoutId = useRef(false);
   const showingResults = publication !== undefined && (publication.room.room.state === 'ENDED' ||
     exam?.attempt.state === 'FINALIZED' || submitPhase === 'submitted');
+
+  useEffect(() => {
+    // Đổi câu phải đọc từ đầu, không giữ vị trí cuộn ở đáp án cuối của câu trước.
+    content.current?.scrollTo(0, 0);
+  }, [position]);
 
   useEffect(() => {
     const version = ++generation.current;
@@ -481,12 +487,12 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
 
   return <main className="exam-page">
     <header className="exam-heading">
-      <div><small>Online Exam / LAN {exam.attempt.room_id && `· Phòng #${exam.attempt.room_id}`}</small>
+      <div><small>Online Exam {exam.attempt.room_id && `· Phòng #${exam.attempt.room_id}`}</small>
+        {publication && <p className="exam-room-name">{publication.room.room.name}</p>}
         <h1>Bài làm của bạn</h1></div>
       <div className="exam-clock"><small>Thời gian còn lại</small><strong>{time}</strong></div>
     </header>
-    <div className="exam-content">
-      <p className="exam-status" data-state={draft?.state ?? (confirmed ? 'saved' : '')} role="status">{status}</p>
+    <div className="exam-content" ref={content}>
       {retryNotice && <p className="notice" role="status">{retryNotice}</p>}
       {retryable.length > 0 && seconds > 0 && <section className="notice" aria-label="Thao tác chưa xác nhận">
         {retryable.map((item) => {
@@ -503,7 +509,8 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
         <p className="notice" role="status">Đã hết thời gian. Đồng bộ lại để kiểm tra trạng thái chốt bài.</p>}
       <div className="exam-layout">
         <section className="exam-card" aria-labelledby="exam-prompt">
-          <header><strong>Câu {position} / {exam.attempt.total_count}</strong><small>{item.topic_name} · {difficulties[item.difficulty]}</small></header>
+          <header><div><strong>Câu {position} / {exam.attempt.total_count}</strong><small>{item.topic_name} · {difficulties[item.difficulty]}</small></div>
+            <p className="exam-status" data-state={draft?.state ?? (confirmed ? 'saved' : '')} role="status">{status}</p></header>
           <h2 id="exam-prompt">{item.prompt}</h2>
           <fieldset disabled={locked || draft?.state === 'unknown' || draft?.state === 'rejected'}>
             <legend>Chọn một đáp án</legend>

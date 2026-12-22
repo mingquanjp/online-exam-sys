@@ -210,6 +210,8 @@ npm run test:desktop
 npm run test:validation --workspace @exam/desktop
 npm run test:desktop:electron
 npm run test:auth-ui --workspace @exam/desktop
+npm run test:room-ui --workspace @exam/desktop
+npm run test:practice-ui --workspace @exam/desktop
 ```
 
 `test:desktop` gồm binary C + TCP loopback với peer fixture. `test:desktop:electron`
@@ -222,6 +224,19 @@ tạm và seed F qua CLI thật; kiểm form, lỗi, state/reload, logout ACK/UN
 đổi tài khoản. Lượt `real` nối C client/server + Node/SQLite loopback; lượt fixture
 kiểm loading, gửi lặp và lỗi đọc state. Không chạy seed/migration vào DB operator.
 Chi tiết phạm vi ở [màn tài khoản](../../apps/desktop/src/main/README.md#màn-tài-khoản--scrum-21).
+
+`test:auth-ui`, `test:room-ui` và `test:practice-ui` kiểm thêm bố cục ở kích thước nội dung cửa sổ 760×520,
+1024×768, 1366×768, 1440×900 và 1920×1080 (CSS pixel). Test kiểm tràn ngang,
+khả năng cuộn tới nút/vùng chính và lưu ảnh `exam-responsive-*.png` trong thư
+mục tạm của hệ điều hành. Dữ liệu trong ảnh là fixture; kiểm hình học không thay
+việc xem ảnh để đánh giá khoảng cách, độ cân đối hoặc kiểm trên OS khác.
+Số cột danh sách phòng được kiểm thêm bằng sáu bản sao DOM của thẻ đang render,
+chỉ đo CSS rồi xóa ngay, không tạo thêm phòng hoặc gọi API.
+Màn bài làm dùng trọn cửa sổ, giữ header/đồng hồ và thanh nút ở hai hàng riêng;
+chỉ phần câu hỏi cuộn. Test kiểm khối tài khoản không đẩy bài xuống, trạng thái
+lưu nằm cạnh câu hỏi và đáp án cuối không bị header/thanh nút che.
+Chuyển câu đưa vùng nội dung về đầu để đọc đề; test quay lại câu trước và kiểm
+lựa chọn đã lưu vẫn giữ nguyên.
 
 ## 6. Business TypeScript trên máy chủ
 
