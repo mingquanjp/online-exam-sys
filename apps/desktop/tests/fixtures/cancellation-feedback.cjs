@@ -11,7 +11,7 @@ async function checkCancellationFeedback({ host, click, fill, waitFor, has, chec
   await click(host, 'Tạo phòng');
   const cancelName = 'Phòng kiểm thông báo hủy với tên dài';
   await fill(host, { room_name: cancelName, count_0: 1 });
-  await click(host, 'Lưu cấu hình');
+  await click(host, 'Tạo phòng', '.room-setup-actions');
   await checkpoint(host, 'Thời gian chờ còn lại');
   const cancelRoomId = (await host.bridge.request('state.get', {})).body.activity.room_id;
   const cancelsBefore = requests.filter((item) => item.type === 'room.cancel').length;
@@ -64,7 +64,7 @@ async function checkCancellationFeedback({ host, click, fill, waitFor, has, chec
   await click(host, 'Về danh sách phòng', '.room-cancelled');
   await click(host, 'Tạo phòng');
   await fill(host, { room_name: 'Phòng hủy chưa xác nhận', count_0: 1 });
-  await click(host, 'Lưu cấu hình');
+  await click(host, 'Tạo phòng', '.room-setup-actions');
   await checkpoint(host, 'Thời gian chờ còn lại');
   host.unknownCancel = true;
   await click(host, 'Hủy phòng');

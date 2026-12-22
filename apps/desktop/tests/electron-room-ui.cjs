@@ -19,6 +19,7 @@ let relay;
 let hostRelay;
 const practiceCase = process.env.EXAM_PRACTICE_UI === '1';
 const deadlineCase = process.env.EXAM_RECOVERY_DEADLINE === '1';
+const runningRoomCase = process.env.EXAM_RUNNING_ROOM_UI === '1';
 let removeIpc;
 let step = 'startup';
 let failed = true;
@@ -273,7 +274,11 @@ app.whenReady().then(async () => {
     step = `register/login ${index}`;
     await checkpoint(client, 'Đã kết nối máy chủ');
     await click(client, 'Tạo tài khoản');
-    await fill(client, { display_name: `UI Người ${index} ${'Q'.repeat(75)}`, username: `room_ui_${index}`, password: 'fixture-room-pass' });
+    let displayName = `UI Người ${index} ${'Q'.repeat(75)}`;
+    if (runningRoomCase) {
+      displayName = ['Minh An', 'Bình'][index];
+    }
+    await fill(client, { display_name: displayName, username: `room_ui_${index}`, password: 'fixture-room-pass' });
     await click(client, 'Tạo tài khoản');
     await checkpoint(client, 'Tài khoản đã được tạo');
     await fill(client, { password: 'fixture-room-pass' });
@@ -345,7 +350,7 @@ app.whenReady().then(async () => {
     assert.equal(current.body.activity.room_id, null);
     assert.equal((await member.bridge.request('room.join', { room_id: room.body.room_id })).error.code, 'ACTIVE_ACTIVITY');
     assert.equal(requests.filter((row) => row.index === 1 && row.type === 'practice.start').length, 1);
-    await click(member, 'Mở bài làm');
+    await click(member, 'Mở bài làm', '.account-summary');
     await checkpoint(member, 'Câu 1 / 1');
     const item = await member.bridge.request('attempt.items', { attempt_id: id, after_position: 0 });
     assert.doesNotMatch(JSON.stringify(item.body), /correct_option/);
@@ -358,7 +363,7 @@ app.whenReady().then(async () => {
     await checkpoint(member, 'Bạn đang có lượt luyện tập');
     const afterReconnect = await member.bridge.request('state.get', {});
     assert.equal(afterReconnect.body.activity.attempt_id, id);
-    await click(member, 'Mở bài làm');
+    await click(member, 'Mở bài làm', '.account-summary');
     await checkpoint(member, 'Đã lưu · A');
     await click(member, 'Nộp bài của tôi');
     await click(member, 'Xác nhận nộp bài của tôi', 'dialog');
@@ -417,18 +422,32 @@ app.whenReady().then(async () => {
   step = 'catalog and room create';
   await click(host, 'Tạo phòng');
   await checkpoint(host, 'Có sẵn:');
-  await checkResponsive(host.window, 'room-setup', ['#room-topic', 'button[type="submit"]']);
   await waitFor(() => host.window.webContents.executeJavaScript(`document.querySelectorAll('#room-topic option').length > 1`));
   const topicId = await host.window.webContents.executeJavaScript(`document.querySelector('#room-topic option:nth-child(2)').value`);
   assert.deepEqual(await host.window.webContents.executeJavaScript(
     `[...document.querySelectorAll('.difficulty-grid input')].map(input => [input.value, input.placeholder])`,
   ), [['', '0'], ['', '0'], ['', '0']]);
-  await fill(host, { room_name: 'Lớp lập trình mạng ' + 'Q'.repeat(60), topic_id: topicId, duration_seconds: 60 });
+  let durationMinutes = 1;
+  if (runningRoomCase) {
+    durationMinutes = 5;
+  }
+  await fill(host, { room_name: 'Lớp lập trình mạng ' + 'Q'.repeat(60), topic_id: topicId });
+  await click(host, '15 phút', '.room-duration-presets');
+  assert.equal(await host.window.webContents.executeJavaScript('document.querySelector("#room-minutes").value'), '15');
   assert.equal(await host.window.webContents.executeJavaScript(`document.querySelector('[type="submit"]').disabled`), true);
-  await fill(host, { count_0: 2 });
+  await click(host, 'Tăng số câu dễ', '.difficulty-grid');
+  await click(host, 'Tăng số câu dễ', '.difficulty-grid');
+  assert.equal(await host.window.webContents.executeJavaScript('document.querySelector("#count-0").value'), '2');
+  await click(host, 'Giảm số câu dễ', '.difficulty-grid');
+  assert.equal(await host.window.webContents.executeJavaScript('document.querySelector("#count-0").value'), '1');
   await fill(host, { count_0: '' });
   assert.equal(await host.window.webContents.executeJavaScript(`document.querySelector('[type="submit"]').disabled`), true);
-  await fill(host, { count_0: 2 });
+  await fill(host, { count_0: 2, duration_minutes: 120, duration_extra_seconds: 1 });
+  assert.equal(await host.window.webContents.executeJavaScript(`document.querySelector('[type="submit"]').disabled`), true);
+  await fill(host, { duration_minutes: durationMinutes, duration_extra_seconds: 0 });
+  assert.equal(await host.window.webContents.executeJavaScript('document.querySelector(".room-preview-details li")?.textContent'), '2 câu');
+  await checkResponsive(host.window, 'room-setup',
+    ['#room-topic', '#room-minutes', '.room-duration-presets button', '.room-setup-actions .secondary', 'button[type="submit"]']);
   // Bấm hai lần trong cùng lượt React vẫn chỉ được gửi một mutation.
   const creates = requests.filter((item) => item.type === 'room.create').length;
   await host.window.webContents.executeJavaScript(`document.querySelector('[type="submit"]').click(); document.querySelector('[type="submit"]')?.click()`);
@@ -445,6 +464,7 @@ app.whenReady().then(async () => {
   assert.ok(roomId);
   const createdConfig = (await host.bridge.request('room.get', { room_id: roomId })).body.room.config;
   assert.equal(createdConfig.topic_id, topicId);
+  assert.equal(createdConfig.duration_seconds, durationMinutes * 60);
   assert.deepEqual([createdConfig.easy_count, createdConfig.medium_count, createdConfig.hard_count], [2, 0, 0]);
   if (process.env.EXAM_LOBBY_UI === '1') {
     await checkResponsive(host.window, 'room-lobby-owner-alone', ['.room-heading > button', '.room-actions .primary', '.room-actions .danger']);
@@ -463,9 +483,14 @@ app.whenReady().then(async () => {
     assert.equal(await has(member, 'Đang chờ chủ phòng bắt đầu.'), true);
     assert.equal(await has(host, 'Phòng tự hủy khi hết thời gian chờ.'), true);
     assert.equal(await has(host, 'Thời lượng làm bài'), true);
+    assert.equal(await host.window.webContents.executeJavaScript(
+      "[...document.querySelectorAll('.lobby-controls button')].some(button => button.textContent === 'Rời phòng')"), false);
+    assert.equal(await member.window.webContents.executeJavaScript('document.querySelector(".room-overview-heading button")'), null);
+    assert.equal(await host.window.webContents.executeJavaScript(
+      'document.querySelector(".lobby-timeline [aria-current=step]")?.textContent'), '1Phòng chờ');
     assert.equal(await host.window.webContents.executeJavaScript('document.querySelector(".room-heading h1").textContent'),
       'Lớp lập trình mạng ' + 'Q'.repeat(60));
-    await checkResponsive(member.window, 'room-lobby-member', ['.room-heading > button', '.room-actions button']);
+    await checkResponsive(member.window, 'room-lobby-member', ['.lobby-clock', '.lobby-controls button']);
     // Chỉ thay DOM để duyệt bố cục 1/6/50 người; API vẫn có hai thành viên thật.
     for (const count of [1, 6, 50]) {
       for (const longNames of [false, true]) {
@@ -499,7 +524,7 @@ app.whenReady().then(async () => {
           nameKind = 'long';
         }
         await checkResponsive(host.window, `room-lobby-${count}-${nameKind}`,
-          ['.roster .member-tile:last-child', '.room-overview-heading button', '.room-actions .primary', '.room-exit button']);
+          ['.roster .member-tile:last-child', '.room-overview-heading button', '.lobby-controls .primary', '.lobby-controls .danger']);
       }
     }
     console.log('PASS waiting-room UI: owner/member actions, single refresh, countdown context and responsive 1/6/50-member grids with normal/long names; member counts above two are presentation fixtures.');
@@ -564,9 +589,21 @@ app.whenReady().then(async () => {
   await click(host, 'Về phòng hiện tại');
   await click(host, 'Sửa cấu hình');
   await fill(host, { room_name: 'Lớp lập trình mạng', count_0: 3 });
+  if (!deadlineCase) {
+    await fill(host, { duration_extra_seconds: 7 });
+  }
   await click(host, 'Lưu cấu hình');
-  await checkpoint(member, 'Dễ 3 · Trung bình 0 · Khó 0');
-  await checkpoint(host, 'Dễ 3 · Trung bình 0 · Khó 0');
+  for (const client of [member, host]) {
+    await waitFor(() => client.window.webContents.executeJavaScript(
+      "document.querySelector('.room-difficulty dl [data-level=easy] dd')?.textContent === '3 câu'"));
+  }
+  if (!deadlineCase) {
+    const editedConfig = (await host.bridge.request('room.get', { room_id: roomId })).body.room.config;
+    assert.equal(editedConfig.duration_seconds, durationMinutes * 60 + 7);
+    await click(host, 'Sửa cấu hình');
+    assert.equal(await host.window.webContents.executeJavaScript('document.querySelector("#room-seconds").value'), '7');
+    await click(host, 'Quay lại', '.room-setup-actions');
+  }
   step = 'UI error fixture: insufficient bank does not claim start success';
   host.failStart = true;
   await click(host, 'Bắt đầu thi');
@@ -580,6 +617,31 @@ app.whenReady().then(async () => {
   const a = await host.bridge.request('room.get', { room_id: roomId });
   const b = await member.bridge.request('room.get', { room_id: roomId });
   assert.notEqual(a.body.my_attempt_id, b.body.my_attempt_id);
+  if (runningRoomCase) {
+    step = 'S-006 running room: roster, timer, configuration and role-specific actions';
+    for (const client of [host, member]) {
+      await click(client, 'Về phòng thi');
+      await checkpoint(client, 'Thời gian thi còn lại');
+      await checkpoint(client, 'Phân bổ độ khó');
+    }
+    assert.equal(await has(member, 'Kết thúc phòng cho mọi người'), false);
+    assert.equal(await has(host, 'Sửa cấu hình'), false);
+    await checkResponsive(host.window, 'room-running-owner',
+      ['.lobby-clock', '.lobby-controls .danger', '.lobby-controls .primary']);
+    await click(member, 'Mở bài của tôi', '.lobby-controls');
+    await checkpoint(member, 'Câu 1 / 3');
+    await click(host, 'Kết thúc phòng cho mọi người', '.lobby-controls');
+    await checkpoint(host, 'Kết thúc phòng thi?');
+    await click(host, 'Quay lại', 'dialog');
+    assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'RUNNING');
+    await click(host, 'Kết thúc phòng cho mọi người', '.lobby-controls');
+    await click(host, 'Xác nhận', 'dialog');
+    await checkpoint(member, 'Kết quả cá nhân');
+    assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'ENDED');
+    console.log('PASS S-006 running-room UI: five window sizes, candidate navigation, host confirmation and server publication over TCP loopback.');
+    failed = false;
+    return;
+  }
   step = 'back navigation stays locked while answer ACK is pending';
   host.holdSave = true;
   await host.window.webContents.executeJavaScript(`document.querySelector('input[name="exam-choice"]').click(); true`);
@@ -747,7 +809,7 @@ app.whenReady().then(async () => {
   assert.equal(requests.some((row) => row.index === 1 && row.type === 'result.get'), false);
   await click(member, 'Về phòng hiện tại');
   await checkpoint(member, 'Thời gian thi còn');
-  await click(member, 'Mở bài làm');
+  await click(member, 'Mở bài của tôi');
   await checkpoint(member, 'Đã nộp bài');
   if (deadlineCase) {
     step = 'SCRUM-54 máy chủ chốt đủ 60 giây khi host offline';
@@ -790,11 +852,11 @@ app.whenReady().then(async () => {
   member.dropDomain = true;
   member.resultPending = true;
   await click(host, 'Về phòng thi');
-  await click(host, 'Kết thúc phòng');
+  await click(host, 'Kết thúc phòng cho mọi người');
   await checkpoint(host, 'Kết thúc phòng thi?');
   await click(host, 'Quay lại', 'dialog');
   assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'RUNNING');
-  await click(host, 'Kết thúc phòng');
+  await click(host, 'Kết thúc phòng cho mọi người');
   await click(host, 'Xác nhận', 'dialog');
   await checkpoint(host, 'Kết quả cá nhân');
   await checkpoint(member, 'Máy chủ chưa xác nhận công bố');
@@ -885,12 +947,12 @@ app.whenReady().then(async () => {
   await click(host, 'Phòng thi', '.breadcrumbs');
   await click(host, 'Tạo phòng');
   await fill(host, { room_name: 'Phòng để hủy', count_0: 1 });
-  await click(host, 'Lưu cấu hình');
+  await click(host, 'Tạo phòng', '.room-setup-actions');
   await checkpoint(host, 'Thời gian chờ còn lại');
   step = 'UI expiry fixture: remaining zero disables controls without claiming CANCELLED';
   host.waitingExpired = true;
   await click(host, 'Làm mới phòng');
-  await waitFor(() => host.window.webContents.executeJavaScript(`document.querySelector('.room-waiting .room-countdown')?.textContent === '0:00'`));
+  await waitFor(() => host.window.webContents.executeJavaScript(`document.querySelector('.lobby-clock .room-countdown')?.textContent === '00:00'`));
   const expiredControls = await host.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')]
     .filter(x => ['Bắt đầu thi','Sửa cấu hình','Hủy phòng'].includes(x.textContent.trim())).map(x=>x.disabled)`);
   assert.deepEqual(expiredControls, [true, true, true]);
@@ -921,7 +983,7 @@ app.whenReady().then(async () => {
   await fill(host, { room_name: 'Phòng chưa rõ ACK', count_0: 1 });
   host.unknownCreate = true;
   const createCount = requests.filter((item) => item.type === 'room.create').length;
-  await click(host, 'Lưu cấu hình');
+  await click(host, 'Tạo phòng', '.room-setup-actions');
   await checkpoint(host, 'Chưa xác nhận kết quả thao tác.');
   assert.equal(await host.window.webContents.executeJavaScript(`document.querySelector('[type="submit"]').disabled || document.querySelector('fieldset').disabled`), true);
   const reloadUnknown = new Promise((done) => host.window.webContents.once('did-finish-load', done));

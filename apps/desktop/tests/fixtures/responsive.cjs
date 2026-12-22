@@ -83,6 +83,15 @@ async function checkResponsive(window, name, selectors = []) {
           };
         }
         const exam = document.querySelector('.exam-page');
+        const setup = document.querySelector('.room-studio[data-room-setup="true"]');
+        let setupLayout = null;
+        if (setup && visible(setup)) {
+          setupLayout = {
+            fields: setup.querySelector('.room-setup-fields').getBoundingClientRect().toJSON(),
+            preview: setup.querySelector('.room-setup-preview').getBoundingClientRect().toJSON(),
+            actions: setup.querySelector('.room-setup-actions').getBoundingClientRect().toJSON(),
+          };
+        }
         const resultSummary = document.querySelector('.results-summary');
         let resultLayout = null;
         if (resultSummary && visible(resultSummary)) {
@@ -103,6 +112,8 @@ async function checkResponsive(window, name, selectors = []) {
         if (lobby && visible(lobby)) {
           const roster = lobby.querySelector('.roster');
           lobbyLayout = {
+            active: lobby.dataset.active === 'true',
+            footer: lobby.closest('.rooms-workspace').querySelector('.lobby-controls')?.getBoundingClientRect().toJSON(),
             info: lobby.querySelector('.room-panel').getBoundingClientRect().toJSON(),
             members: lobby.querySelector('.room-members').getBoundingClientRect().toJSON(),
             tiles: [...roster.children].map(tile => tile.getBoundingClientRect().toJSON()),
@@ -141,7 +152,7 @@ async function checkResponsive(window, name, selectors = []) {
           probe.remove();
         }
         return { width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth,
-          overflow, historyRows, breadcrumbs, modalOpen: Boolean(document.querySelector("dialog[open]")), roomColumns, lobbyLayout, examLayout, accountLayout, resultLayout, artVisible: Boolean(auth && visible(auth)) };
+          overflow, historyRows, breadcrumbs, modalOpen: Boolean(document.querySelector("dialog[open]")), roomColumns, lobbyLayout, examLayout, accountLayout, resultLayout, setupLayout, artVisible: Boolean(auth && visible(auth)) };
       })()`);
       const context = `${name} ${width}x${height}`;
       if (layout.resultLayout !== null) {
@@ -165,21 +176,35 @@ async function checkResponsive(window, name, selectors = []) {
       assert.equal(layout.height, height, `${context}: actual viewport height`);
       assert.ok(layout.scrollWidth <= width + 1, `${context}: page overflows horizontally`);
       assert.deepEqual(layout.overflow, [], `${context}: controls/text outside page`);
+      if (layout.setupLayout !== null) {
+        const { fields, preview, actions } = layout.setupLayout;
+        if (width > 980) {
+          assert.ok(fields.right <= preview.left + 1 && Math.abs(fields.top - preview.top) <= 1, `${context}: room preview shares the form row`);
+        } else {
+          assert.ok(fields.bottom <= preview.top + 1, `${context}: room preview follows the compact form`);
+        }
+        assert.ok(actions.bottom <= height + 1 && actions.bottom > 0, `${context}: room form actions stay in the viewport`);
+      }
       if (layout.lobbyLayout !== null) {
         const lobby = layout.lobbyLayout;
         const { info, members } = lobby;
         assert.equal(lobby.refreshInHeading, true, `${context}: room refresh belongs to the heading`);
         assert.equal(lobby.refreshCount, 1, `${context}: one room refresh action`);
         assert.ok(lobby.headingBottom <= info.top, `${context}: heading overlaps room information`);
-        assert.ok(info.bottom <= members.top, `${context}: roster follows the shared overview`);
+        if (lobby.active) {
+          assert.ok(members.right <= info.left + 1, `${context}: roster and exam configuration share a row`);
+          assert.ok(lobby.footer.bottom <= height + 1, `${context}: room actions end at ${lobby.footer.bottom}px`);
+        } else {
+          assert.ok(info.bottom <= members.top, `${context}: roster follows the shared overview`);
+        }
         assert.ok(Math.abs(lobby.workspace.left - lobby.account.left) <= 1 &&
           Math.abs(lobby.workspace.right - lobby.account.right) <= 1,
         `${context}: room uses the same page gutters as the account header`);
         assert.ok(lobby.rosterScrollHeight <= lobby.rosterHeight + 1,
           `${context}: roster uses page scrolling instead of a nested scrollbar`);
-        assert.ok(lobby.tiles.every(tile => tile.width <= 380 && tile.left >= members.left && tile.right <= members.right + 1),
-          `${context}: member tiles remain compact and inside the shared grid`);
-        if (lobby.tiles.length > 1) {
+        assert.ok(lobby.tiles.every(tile => tile.left >= members.left && tile.right <= members.right + 1 &&
+          (lobby.active || tile.width <= 380)), `${context}: member tiles fit inside the shared grid`);
+        if (lobby.tiles.length > 1 && (!lobby.active || width > 900)) {
           assert.ok(lobby.tiles[1].left > lobby.tiles[0].left && lobby.tiles[1].top === lobby.tiles[0].top,
             `${context}: roster uses available desktop width for multiple columns`);
         }

@@ -7,6 +7,7 @@ const child = spawn(require('electron'), [fileURLToPath(new URL('electron-room-u
   { shell: false, stdio: 'inherit', env: { ...process.env,
     EXAM_PERSONAL_RESULTS_UI: String(Number(process.argv[2] === 'personal-results')),
     EXAM_LOBBY_UI: String(Number(process.argv[2] === 'lobby')),
+    EXAM_RUNNING_ROOM_UI: String(Number(process.argv[2] === 'running-room')),
     EXAM_CANCELLATION_UI: String(Number(process.argv[2] === 'cancellation')),
     EXAM_ROOM_PAGINATION: String(Number(process.argv[2] === 'pagination')),
     EXAM_HISTORY_PAGINATION: String(Number(process.argv[2] === 'history-pagination')),
