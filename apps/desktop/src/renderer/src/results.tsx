@@ -127,6 +127,10 @@ export function Results({ room, attemptId, released, connected, remaining, final
     return <ResultsHistory onHome={onHome} />;
   }
 
+  const detailsToggle = <button className="link" aria-expanded={details} onClick={() => setDetails(!details)}>
+    {details ? 'Ẩn chi tiết' : 'Xem lại từng câu'}
+  </button>;
+
   return <section className="results-page" aria-labelledby="results-title">
     <header className="results-heading">
       <div className="page-heading"><Breadcrumbs onHome={onHome} parents={breadcrumbParents} current={title} /><h1 id="results-title" aria-live="polite">{title}</h1></div>
@@ -168,27 +172,27 @@ export function Results({ room, attemptId, released, connected, remaining, final
       </aside>
     </div>}
 
-    {personal && <div className="results-summary">
-      <article className="results-hero"><span className="results-tag">✓ Đã công bố</span><h2>Kết quả của bạn</h2>
+    {personal && <section className="results-summary" aria-label="Tổng quan kết quả">
+      <div className="results-summary-score"><h2>Điểm của bạn</h2>
         <p className="results-score" data-testid="personal-score">{decimals.format(Number(personal.score.score_text))}<small> / 10</small></p>
-      </article>
-      <article className="results-card"><h2>Số câu đúng</h2>
-        <p><strong>{personal.score.correct_count} / {personal.score.total_count}</strong></p>
+      </div>
+      <div className="results-summary-count"><h2>Số câu đúng</h2>
+        <p><strong>{personal.score.correct_count} / {personal.score.total_count}</strong><small> câu</small></p>
         <progress aria-label="Số câu đúng" value={personal.score.correct_count} max={personal.score.total_count} />
-      </article>
-      <article className="results-card"><h2>{room?.room.name ?? (personal.kind === 'PRACTICE' ? 'Luyện tập cá nhân' : 'Thi phòng #' + personal.room_id)}</h2>
-        <p>Thời điểm chốt: {dates.format(personal.finalized_at)}</p>
-        <p>Cách kết thúc: {reasons[personal.finalize_reason]}</p>
-      </article>
-    </div>}
+      </div>
+      <div className="results-summary-meta">
+        <div><h2>{room?.room.name ?? (personal.kind === 'PRACTICE' ? 'Luyện tập cá nhân' : 'Thi phòng #' + personal.room_id)}</h2>
+          <span className="results-tag">✓ Đã công bố</span></div>
+        <dl><dt>Thời điểm chốt</dt><dd>{dates.format(personal.finalized_at)}</dd>
+          <dt>Cách kết thúc</dt><dd>{reasons[personal.finalize_reason]}</dd></dl>
+      </div>
+    </section>}
 
     {personal && <div className="results-review">
-      <div className="results-actions">
-        <button className="secondary" aria-expanded={details} onClick={() => setDetails(!details)}>
-          {details ? 'Ẩn chi tiết' : 'Xem lại từng câu'}
-        </button>
-      </div>
-      {details && <ResultDetails key={personal.attempt_id} attemptId={personal.attempt_id} />}
+      {!details && <div className="results-actions">{detailsToggle}</div>}
+      {details && <ResultDetails key={personal.attempt_id} attemptId={personal.attempt_id} totalCount={personal.score.total_count}>
+        {detailsToggle}
+      </ResultDetails>}
     </div>}
 
     {board && room && <div className="results-board">

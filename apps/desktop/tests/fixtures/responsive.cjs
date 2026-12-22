@@ -82,6 +82,21 @@ async function checkResponsive(window, name, selectors = []) {
           };
         }
         const exam = document.querySelector('.exam-page');
+        const resultSummary = document.querySelector('.results-summary');
+        let resultLayout = null;
+        if (resultSummary && visible(resultSummary)) {
+          const bounds = element => element?.getBoundingClientRect().toJSON();
+          const question = document.querySelector('.result-question-content');
+          resultLayout = {
+            summary: bounds(resultSummary), account: bounds(account),
+            scoreLabel: bounds(resultSummary.querySelector('.results-summary-score h2')),
+            countLabel: bounds(resultSummary.querySelector('.results-summary-count h2')),
+            questionColumns: question && getComputedStyle(question).gridTemplateColumns.split(' ').length,
+            questionCount: document.querySelectorAll('.result-detail-item').length,
+            labelsVisible: [...document.querySelectorAll('.result-option-status')].every(label =>
+              label.getBoundingClientRect().height > 1 && getComputedStyle(label).clipPath === 'none'),
+          };
+        }
         const lobby = document.querySelector('.lobby-layout');
         let lobbyLayout = null;
         if (lobby && visible(lobby)) {
@@ -125,9 +140,26 @@ async function checkResponsive(window, name, selectors = []) {
           probe.remove();
         }
         return { width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth,
-          overflow, historyRows, breadcrumbs, modalOpen: Boolean(document.querySelector("dialog[open]")), roomColumns, lobbyLayout, examLayout, accountLayout, artVisible: Boolean(auth && visible(auth)) };
+          overflow, historyRows, breadcrumbs, modalOpen: Boolean(document.querySelector("dialog[open]")), roomColumns, lobbyLayout, examLayout, accountLayout, resultLayout, artVisible: Boolean(auth && visible(auth)) };
       })()`);
       const context = `${name} ${width}x${height}`;
+      if (layout.resultLayout !== null) {
+        const result = layout.resultLayout;
+        if (result.account) {
+          assert.ok(Math.abs(result.account.left - result.summary.left) <= 1, `${context}: result shares account left gutter`);
+          assert.ok(Math.abs(result.account.right - result.summary.right) <= 1, `${context}: result shares account right gutter`);
+        }
+        assert.ok(Math.abs(result.scoreLabel.top - result.countLabel.top) <= 1, `${context}: metric labels share a baseline`);
+        assert.ok(result.questionCount <= 5, `${context}: review must not append older pages`);
+        assert.equal(result.labelsVisible, true, `${context}: answer states need visible text`);
+        if (result.questionColumns) {
+          let expectedColumns = 2;
+          if (width <= 1000) {
+            expectedColumns = 1;
+          }
+          assert.equal(result.questionColumns, expectedColumns, `${context}: question layout adapts to available width`);
+        }
+      }
       assert.equal(layout.width, width, `${context}: actual viewport width`);
       assert.equal(layout.height, height, `${context}: actual viewport height`);
       assert.ok(layout.scrollWidth <= width + 1, `${context}: page overflows horizontally`);

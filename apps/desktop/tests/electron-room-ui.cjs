@@ -294,6 +294,13 @@ app.whenReady().then(async () => {
     failed = false;
     return;
   }
+  if (process.env.EXAM_PERSONAL_RESULTS_UI === '1') {
+    step = 'personal results pagination and layout';
+    const { checkPersonalResults } = require('./fixtures/personal-results.cjs');
+    await checkPersonalResults({ member, click, fill, waitFor, checkResponsive });
+    failed = false;
+    return;
+  }
   if (process.env.EXAM_CANCELLATION_UI === '1') {
     const { checkCancellationFeedback } = require('./fixtures/cancellation-feedback.cjs');
     await checkCancellationFeedback({ host, click, fill, waitFor, has, checkpoint, requests, checkResponsive,
@@ -771,7 +778,7 @@ app.whenReady().then(async () => {
   step = 'host end confirmation and publication state';
   await click(member, 'Phòng #' + roomId, '.results-page .breadcrumbs');
   await checkpoint(member, 'Thời gian thi còn');
-  assert.equal(await has(member, 'Chi tiết từng câu'), false);
+  assert.equal(await has(member, 'Xem lại bài làm'), false);
   // Bỏ event trên máy thành viên để kiểm polling dự phòng. Lượt đọc điểm đầu giả lập lỗi chốt.
   member.dropDomain = true;
   member.resultPending = true;
@@ -811,7 +818,7 @@ app.whenReady().then(async () => {
   assert.equal(blank.body.items[0].selected_option, null);
   assert.ok(['A', 'B', 'C', 'D'].includes(blank.body.items[0].correct_option));
   assert.equal((await host.bridge.request('result.items', memberAttempt)).error.code, 'NOT_FOUND');
-  await checkpoint(member, 'Chi tiết từng câu');
+  await checkpoint(member, 'Xem lại bài làm');
   await checkpoint(member, 'Đã chọn B');
   await checkpoint(member, 'Chưa trả lời');
   await checkResponsive(member.window, 'result-detail', ['#result-detail-title', '.results-actions']);
@@ -820,24 +827,25 @@ app.whenReady().then(async () => {
       row.querySelectorAll('li[data-result]'), (option) => ({
         choice: option.textContent.trim()[0], state: option.dataset.result,
         color: getComputedStyle(option).color,
-        labelHeight: option.querySelector('.result-option-status').offsetHeight,
+        labelVisible: option.querySelector('.result-option-status').offsetHeight > 1 &&
+          getComputedStyle(option.querySelector('.result-option-status')).clipPath === 'none',
       }),
     ),
   ).slice(0, 2)`);
   const [answeredColors, blankColors] = rows;
   assert.deepEqual(blankColors, [
-    { choice: blank.body.items[0].correct_option, state: 'correct', color: 'rgb(40, 103, 71)', labelHeight: 1 },
+    { choice: blank.body.items[0].correct_option, state: 'correct', color: 'rgb(40, 103, 71)', labelVisible: true },
   ]);
   const selectedColor = answeredColors.find(({ choice }) => choice === 'B');
   if (answered.is_correct) {
     assert.deepEqual(answeredColors, [
-      { choice: 'B', state: 'correct', color: 'rgb(40, 103, 71)', labelHeight: 1 },
+      { choice: 'B', state: 'correct', color: 'rgb(40, 103, 71)', labelVisible: true },
     ]);
   } else {
     assert.equal(answeredColors.length, 2);
-    assert.deepEqual(selectedColor, { choice: 'B', state: 'incorrect', color: 'rgb(161, 59, 70)', labelHeight: 1 });
+    assert.deepEqual(selectedColor, { choice: 'B', state: 'incorrect', color: 'rgb(161, 59, 70)', labelVisible: true });
     assert.deepEqual(answeredColors.find(({ state }) => state === 'correct'), {
-      choice: answered.correct_option, state: 'correct', color: 'rgb(40, 103, 71)', labelHeight: 1,
+      choice: answered.correct_option, state: 'correct', color: 'rgb(40, 103, 71)', labelVisible: true,
     });
   }
   await click(member, 'Lịch sử cá nhân', '.results-page');
@@ -955,9 +963,9 @@ app.whenReady().then(async () => {
   rmSync(directory, { recursive: true, force: true });
   app.exit(Number(failed));
 });
-// Chế độ bố cục thêm 30 lượt chụp 1/6/50 người; timeout từng checkpoint vẫn 12 giây.
+// Các chế độ bố cục chụp nhiều cỡ dữ liệu/cửa sổ; timeout từng checkpoint vẫn 12 giây.
 let suiteTimeout = 145000;
-if (process.env.EXAM_LOBBY_UI === '1') {
+if (process.env.EXAM_LOBBY_UI === '1' || process.env.EXAM_PERSONAL_RESULTS_UI === '1') {
   suiteTimeout = 240000;
 }
 setTimeout(() => {
