@@ -385,9 +385,10 @@ toàn bộ luồng này, tích hợp cơ chế hẹn giờ dùng chung do Minh Q
 - Phòng còn đang thi chỉ cho biết bài đã nộp; không dùng lịch sử/biểu đồ để lộ điểm sớm.
 - Người dùng không đọc được bài của người khác bằng cách sửa ID trên client.
 
-**Đã duyệt D07:** chi tiết sau công bố gồm câu hỏi, lựa chọn của người dùng và trạng
-thái đúng/sai, chưa cung cấp đáp án mẫu cho câu sai. Quyền xem đáp án mẫu là quyết
-định riêng nếu nhóm muốn bổ sung; không mặc nhiên gửi khi truy vấn chi tiết.
+**D07:** chi tiết sau công bố gồm câu hỏi, lựa chọn của người dùng và trạng thái
+đúng/sai. Chỉ chính chủ bài được xem phương án đúng từ snapshot đối với câu
+chọn sai hoặc bỏ trống. Quy tắc này áp dụng cho bài luyện đã chốt và bài thi
+sau khi phòng kết thúc.
 
 ## 9. Trạng thái phòng và bài làm
 
@@ -527,7 +528,7 @@ các tham số kỹ thuật được đặc tả ở tài liệu sau.
 | D04 | **Đã duyệt.** Ai được gán bài khi bắt đầu? | Tất cả thành viên còn trong phòng chờ, kể cả đang mất mạng; ít nhất một thành viên thi. Chuẩn bị thành công toàn bộ trước chuyển trạng thái. | Sinh đề và xử lý lỗi bắt đầu. |
 | D05 | **Đã duyệt.** Bấm nộp khi còn đáp án chờ lưu, và xét hạn theo mốc nào? | UI ngừng nhận sửa mới khi xác nhận nộp, đợi các lựa chọn hiện tại được xác nhận lưu rồi yêu cầu chốt. Nếu chưa xác nhận thì báo đang xử lý/chưa rõ kết quả, đối chiếu server; không tự báo nộp đủ. Server lấy mốc monotonic xét hạn sau kiểm tra yêu cầu/tra receipt và ngay trước mutation mới trong transaction; chỉ nhận khi mốc này nhỏ hơn deadline. Commit hợp lệ có thể hoàn tất sau hạn; từ hạn trở đi không nhận thay đổi mới. Retry thao tác đã commit trả receipt cũ. Không bảo đảm click trước hạn nhưng đến server muộn vẫn được tính. | Mất phản hồi, thứ tự lưu/nộp, test sát giờ. |
 | D06 | **Đã duyệt.** Mọi người nộp sớm có tự kết thúc phòng? | Không; chờ chủ phòng kết thúc hoặc deadline. | Thời điểm công bố kết quả. |
-| D07 | **Đã duyệt.** Dữ liệu câu hỏi, điểm và chi tiết sau thi? | Bốn phương án, một đáp án đúng, ba độ khó; admin duy trì chủ đề; trọng số câu bằng nhau, thang 10, hai chữ số thập phân. Sau công bố hiện lựa chọn và đúng/sai, chưa mở đáp án mẫu câu sai. | Form admin, dữ liệu, chấm, kết quả. |
+| D07 | **Đã duyệt.** Dữ liệu câu hỏi, điểm và chi tiết sau thi? | Bốn phương án, một đáp án đúng, ba độ khó; admin duy trì chủ đề; trọng số câu bằng nhau, thang 10, hai chữ số thập phân. Sau công bố chính chủ xem lựa chọn, đúng/sai và phương án đúng của câu sai hoặc bỏ trống. | Form admin, dữ liệu, chấm, kết quả. |
 
 Tài liệu v1.8 chốt phạm vi và quy tắc nghiệp vụ. Thiết kế kỹ thuật cụ thể theo
 tài liệu 02/03/04 và sổ quyết định: V01 đã chốt không thêm CRC32 bản đầu;

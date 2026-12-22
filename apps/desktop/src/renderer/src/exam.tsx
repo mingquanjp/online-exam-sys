@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AttemptItem, AttemptView, Choice, PendingOperation, RoomView, SavedAnswer } from '../../shared/desktop-api';
 import { Results } from './results';
+import { useNotice } from './use-notice';
 import './exam.css';
 
 const choices = ['A', 'B', 'C', 'D'] as const;
@@ -104,6 +105,7 @@ export function Exam({ connected = true, backLabel = 'Về hoạt động', ...p
 function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
   const [exam, setExam] = useState<(AttemptView & { items: AttemptItem[]; deadline: number }) | null>(null);
   const [reload, setReload] = useState(0);
+  const [syncNotice, setSyncNotice] = useNotice();
   const [error, setError] = useState(false);
   const [position, setPosition] = useState(1);
   const content = useRef<HTMLDivElement>(null);
@@ -223,6 +225,9 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
         setRetryable(candidates);
         setClock(performance.now());
         setExam(view);
+        if (reload > 0 && view.attempt.writable) {
+          setSyncNotice({ text: 'Đã đồng bộ từ máy chủ. Hãy kiểm tra các lựa chọn trước khi nộp.', autoDismiss: true });
+        }
         if (view.attempt.finalize_reason === 'EARLY_SUBMIT') {
           submitLocked.current = true;
           setSubmitPhase('submitted');
@@ -247,7 +252,7 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
       unsubscribePending();
       unsubscribeDomain();
     };
-  }, [attemptId, reload]);
+  }, [attemptId, reload, setSyncNotice]);
 
   useEffect(() => {
     if (exam === null || showingResults) {
@@ -376,6 +381,7 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
     setRetryable([]);
     setRetrying(false);
     setError(false);
+    setSyncNotice(null);
     setReload((value) => value + 1);
   }
 
@@ -462,8 +468,8 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
     }
   } else if (exam.attempt.state === 'FINALIZED') {
     submitStatus = 'Máy chủ đã chốt bài theo các đáp án đã lưu.';
-  } else if (reload > 0) {
-    submitStatus = 'Đã đồng bộ từ máy chủ. Hãy kiểm tra các lựa chọn trước khi nộp.';
+  } else if (syncNotice) {
+    submitStatus = syncNotice.text;
   }
   let status = 'Chưa chọn đáp án';
   if (draft?.state === 'saving') {

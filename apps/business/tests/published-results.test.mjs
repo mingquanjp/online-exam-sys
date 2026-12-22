@@ -96,9 +96,13 @@ test('luyện tập đã chốt có điểm riêng và phòng hủy trả đúng
     UPDATE rooms SET state = 'CANCELLED', cancel_reason = 'HOST_CANCEL', cancelled_at = 1010;`);
   const practice = { attempt_id: '9007199254740994' };
   assert.equal(results.get(student, practice).error.code, 'RESULTS_NOT_RELEASED');
+  assert.equal(results.items(student, { ...practice, after_position: 0 }).error.code, 'RESULTS_NOT_RELEASED');
   assert.equal(withTransaction(db, () => finalizer.finalizeAttempt(practice.attempt_id, 'SUBMIT', 1500)).ok, true);
   assert.deepEqual(results.get(student, practice).value.result, { ...practice, kind: 'PRACTICE', room_id: null,
     finalized_at: 1500, finalize_reason: 'EARLY_SUBMIT', score: { correct_count: 0, total_count: 1, score_text: '0.00' } });
+  assert.deepEqual(results.items(student, { ...practice, after_position: 0 }).value.items,
+    [{ position: 1, selected_option: null, is_correct: false, correct_option: 'D' }]);
+  assert.equal(results.items(host, { ...practice, after_position: 0 }).error.code, 'NOT_FOUND');
   assert.equal(results.roomResults(host, board).error.code, 'ROOM_CANCELLED');
   assert.equal(results.roomResults(student, board).error.code, 'FORBIDDEN');
   assert.equal(results.roomResults(host, { room_id: '99' }).error.code, 'NOT_FOUND');
@@ -139,7 +143,7 @@ test('bảng đủ 50 thành viên vừa một frame và từ chối roster vư�
   assert.equal(results.roomResults(host, board).error.code, 'INTERNAL_ERROR');
 });
 
-test('chi tiết giữ lựa chọn và đúng/sai, lịch sử dùng cursor ID int64 giảm dần', (t) => {
+test('chi tiết hiện phương án đúng của câu sai hoặc bỏ trống, lịch sử giữ cursor int64', (t) => {
   const { db, finalizer, results } = fixture(t);
   startRoom(db);
   db.exec("INSERT INTO answers VALUES (1, 1, 'D', 1, 1010), (1, 2, 'A', 1, 1010)");
@@ -147,10 +151,10 @@ test('chi tiết giữ lựa chọn và đúng/sai, lịch sử dùng cursor ID 
   const first = results.items(host, { ...personal, after_position: 0, limit: 2 }).value;
   assert.deepEqual(first, { ...personal, has_more: true, next_after_position: 2, items: [
     { position: 1, selected_option: 'D', is_correct: true },
-    { position: 2, selected_option: 'A', is_correct: false },
+    { position: 2, selected_option: 'A', is_correct: false, correct_option: 'D' },
   ] });
   assert.deepEqual(results.items(host, { ...personal, after_position: 2, limit: 1 }).value.items,
-    [{ position: 3, selected_option: null, is_correct: false }]);
+    [{ position: 3, selected_option: null, is_correct: false, correct_option: 'D' }]);
   assert.deepEqual(results.items(host, { ...personal, after_position: 16 }).value,
     { ...personal, items: [], has_more: false, next_after_position: null });
 

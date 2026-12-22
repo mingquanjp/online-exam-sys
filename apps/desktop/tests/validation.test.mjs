@@ -117,5 +117,14 @@ test('lịch sử và chi tiết chỉ đưa DTO đã công bố, từ chối ke
   const page = { attempt_id: '1', items: [item], has_more: true, next_after_position: 1 };
   assert.deepEqual(publicReply({ ...base, body: page }).body, page);
   assert.throws(() => publicReply({ ...base, body: { ...page, next_after_position: 2 } }));
-  assert.throws(() => publicReply({ ...base, body: { ...page, items: [{ ...item, correct_option: 'A' }] } }));
+  const wrong = { ...item, correct_option: 'A' };
+  const blank = { ...wrong, selected_option: null };
+  for (const allowed of [wrong, blank]) {
+    const body = { ...page, items: [allowed] };
+    assert.deepEqual(publicReply({ ...base, body }).body, body);
+  }
+  for (const invalid of [{ ...item, correct_option: 'X' }, { ...item, correct_option: 'B' },
+    { ...wrong, is_correct: true }]) {
+    assert.throws(() => publicReply({ ...base, body: { ...page, items: [invalid] } }));
+  }
 });

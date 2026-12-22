@@ -69,6 +69,11 @@
 
 .result-detail-item { border-top: 1px solid var(--line); padding-block: 12px; overflow-wrap: anywhere; }
 .result-detail-item p { white-space: pre-wrap; }
+.result-detail-item [data-result] { font-weight: 700; }
+.result-detail-item [data-result="correct"] { color: #286747; }
+.result-detail-item [data-result="incorrect"] { color: #a13b46; }
+.result-option-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.results-review { display: grid; gap: 12px; margin-top: 16px; }
 .history-list { list-style: none; margin: 0; padding: 0; }
 .history-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-block: 10px; border-top: 1px solid var(--line); }
 .history-list li > div { min-width: 0; }
