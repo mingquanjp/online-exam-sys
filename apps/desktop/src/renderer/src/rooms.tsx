@@ -14,29 +14,40 @@ const labels: Record<RoomState, string> = { WAITING: 'Chờ bắt đầu', RUNNI
 const deadlineTime = new Intl.DateTimeFormat('vi-VN', { timeStyle: 'medium', hourCycle: 'h23' });
 
 /**
- * @brief Hiển thị tên phòng và đồng hồ từ snapshot phòng đang thi.
- * @param props Phòng đang thi và thời gian còn lại tính từ lần đọc máy chủ.
+ * @brief Hiển thị tên phòng và đồng hồ từ snapshot phòng đang chờ hoặc đang thi.
+ * @param props Snapshot phòng và thời gian còn lại tính từ lần đọc máy chủ.
  */
-function RunningRoomHeader({ room, remaining }: { room: RoomSummary; remaining: number }) {
-  const durationMs = room.config.duration_seconds * 1000;
+function ActiveRoomHeader({ room, remaining }: { room: RoomSummary; remaining: number }) {
+  let durationMs = room.config.duration_seconds * 1000;
+  let clockLabel = 'Thời gian thi còn lại';
+  let deadlineLabel = 'Hạn thi chung';
+  let deadline = room.deadline_at;
+  let expiredLabel = 'Đang chờ xác nhận kết thúc';
+  if (room.state === 'WAITING') {
+    durationMs = room.waiting_expires_at - room.created_at;
+    clockLabel = 'Thời gian chờ còn lại';
+    deadlineLabel = 'Hết hạn chờ lúc';
+    deadline = room.waiting_expires_at;
+    expiredLabel = 'Đang chờ xác nhận hết hạn';
+  }
   const clockPercent = Math.min(100, (remaining / durationMs) * 100);
-  return <div className="room-panel running-room-header">
+  return <div className="room-panel lobby-hero">
     <img src={roomArt} alt="" width="720" height="252" />
-    <div className="running-room-title">
+    <div className="lobby-hero-title">
       <div className="lobby-title">
         <span className="room-badge" data-state={room.state}>{labels[room.state]}</span>
         <span className="muted">Phòng #{room.room_id}</span>
       </div>
       <h1>{room.name}</h1>
     </div>
-    <div className="running-room-clock" data-urgent={remaining <= 60000}>
-      <span className="running-room-ring" aria-hidden="true"
+    <div className="lobby-clock" data-urgent={remaining <= 60000}>
+      <span className="lobby-clock-ring" aria-hidden="true"
         style={{ background: `conic-gradient(var(--room-clock-color) ${clockPercent}%, var(--line) 0)` }}>◷</span>
       <div>
-        <span>Thời gian thi còn lại</span>
+        <span>{clockLabel}</span>
         <strong className="room-countdown">{duration(remaining).padStart(5, '0')}</strong>
-        {remaining === 0 && <small role="status">Đang chờ xác nhận kết thúc</small>}
-        {remaining > 0 && room.deadline_at !== null && <small>Hạn thi chung {deadlineTime.format(room.deadline_at)}</small>}
+        {remaining === 0 && <small role="status">{expiredLabel}</small>}
+        {remaining > 0 && deadline !== null && <small>{deadlineLabel} {deadlineTime.format(deadline)}</small>}
       </div>
     </div>
   </div>;
@@ -715,18 +726,20 @@ export function Rooms({ userId, connected, activity, onState }: {
   const refreshButton = (screen !== 'directory' || listError === '') &&
     <button className="secondary" disabled={!connected || busy} onClick={refresh}>{refreshLabel}</button>;
   const runningRoom = screen !== 'directory' && current && view?.room.state === 'RUNNING';
-  return <section className="rooms-workspace" data-screen={screen} data-running={runningRoom} aria-label="Phòng thi" ref={directoryStart}>
+  const waitingRoom = screen !== 'directory' && current && view?.room.state === 'WAITING';
+  const activeLobby = runningRoom || waitingRoom;
+  return <section className="rooms-workspace" data-screen={screen} data-active-room={activeLobby} aria-label="Phòng thi" ref={directoryStart}>
     <div className="room-heading"><div className="page-heading">
       {screen !== 'directory' && <Breadcrumbs onHome={() => setScreen('directory')}
         current={breadcrumbCurrent} disabled={busy} />}
-      {!runningRoom && <div className="lobby-title"><h1>{pageTitle}</h1>
+      {!activeLobby && <div className="lobby-title"><h1>{pageTitle}</h1>
         {screen !== 'directory' && current && view !== null &&
           <span className="room-badge" data-state={view.room.state}>{labels[view.room.state]}</span>}
       </div>}
-      {!runningRoom && screen !== 'directory' && current && view !== null && <p className="lobby-meta">
+      {!activeLobby && screen !== 'directory' && current && view !== null && <p className="lobby-meta">
         Phòng #{view.room.room_id} · Cấu hình v{view.room.config_version}
       </p>}
-      {runningRoom && <RunningRoomHeader room={view.room} remaining={remaining} />}
+      {activeLobby && view !== null && <ActiveRoomHeader room={view.room} remaining={remaining} />}
       {screen === 'directory' && activity.kind === 'NONE' && <p className="room-intro">Chọn phòng bên dưới hoặc bắt đầu luyện tập.</p>}
     </div>{screen !== 'directory' && refreshButton}</div>
     {!connected && <p className="notice" role="status">Mất kết nối. Không thể thao tác; mất mạng không làm bạn rời phòng.</p>}
@@ -784,12 +797,12 @@ export function Rooms({ userId, connected, activity, onState }: {
     {screen !== 'directory' && <>
       {error && <p className="notice error" role="alert">{error}</p>}
       {!current && connected && !error && <p role="status">Đang tải phòng…</p>}
-      {current && view !== null && <div className="lobby-layout" data-state={view.room.state}>
+      {current && view !== null && <div className="lobby-layout" data-state={view.room.state} data-active={activeLobby}>
         <article className="room-panel">
           <div className="room-overview-heading">
-            {runningRoom && <h2>Cấu hình đề</h2>}
-            {!runningRoom && <h2>Thông tin bài thi</h2>}
-            {host && view.room.state === 'WAITING' && <button className="secondary" disabled={blocked || !waiting} onClick={() => {
+            {activeLobby && <h2>Cấu hình đề</h2>}
+            {!activeLobby && <h2>Thông tin bài thi</h2>}
+            {host && waitingRoom && <button className="secondary" disabled={blocked || !waiting} onClick={() => {
               setEditing(view.room);
               setMessage(null);
               setScreen('edit');
@@ -798,14 +811,10 @@ export function Rooms({ userId, connected, activity, onState }: {
           <dl className="room-metrics">
             <div><dt>Chủ đề</dt><dd>{topicName}</dd></div>
             <div><dt>Số câu hỏi</dt><dd>{view.room.config.easy_count + view.room.config.medium_count + view.room.config.hard_count} câu</dd>
-              {!runningRoom && <dd className="room-metric-detail">Dễ {view.room.config.easy_count} · Trung bình {view.room.config.medium_count} · Khó {view.room.config.hard_count}</dd>}</div>
+              {!activeLobby && <dd className="room-metric-detail">Dễ {view.room.config.easy_count} · Trung bình {view.room.config.medium_count} · Khó {view.room.config.hard_count}</dd>}</div>
             <div><dt>Thời lượng làm bài</dt><dd>{duration(view.room.config.duration_seconds * 1000)}</dd></div>
-            {view.room.state === 'WAITING' && <div className="room-waiting">
-              <dt>Thời gian chờ còn lại</dt><dd className="room-countdown">{duration(remaining)}</dd>
-              <dd className="room-metric-detail">Phòng tự hủy khi hết thời gian chờ.</dd>
-            </div>}
           </dl>
-          {runningRoom && <div className="running-room-difficulty">
+          {activeLobby && <div className="lobby-difficulty">
             <h3>Phân bổ độ khó</h3>
             <div className="difficulty-breakdown" aria-hidden="true">
               <span data-level="easy" style={{ flexGrow: view.room.config.easy_count }} />
@@ -818,25 +827,20 @@ export function Rooms({ userId, connected, activity, onState }: {
               <div data-level="hard"><dt>Khó</dt><dd>{view.room.config.hard_count} câu</dd></div>
             </dl>
           </div>}
+          {waitingRoom && <p className="lobby-wait-note">Phòng tự hủy khi hết thời gian chờ.
+            {host && ' Sửa cấu hình không gia hạn thời gian chờ.'}
+          </p>}
           {view.room.state === 'CANCELLED' && <section className="room-cancelled" aria-labelledby="room-cancelled-title">
             <h3 id="room-cancelled-title">Phòng đã hủy</h3>
             <p>{cancellationDescription} Không có bài làm hoặc điểm được tạo.</p>
             <button className="secondary" disabled={busy} onClick={() => setScreen('directory')}>Về danh sách phòng</button>
           </section>}
           {view.room.state === 'ENDED' && <p>Phòng đã kết thúc. Hoạt động được giải phóng sau xác nhận của máy chủ.</p>}
-          {!runningRoom && <div className="room-overview-footer">
-            {view.room.state === 'WAITING' && <div className="room-waiting-help">
-              {host && <p>Bạn là chủ phòng và cũng tham gia thi. Sửa cấu hình không gia hạn thời gian chờ.</p>}
-              {!host && <p>Đang chờ chủ phòng bắt đầu.</p>}
-              <p>Mất kết nối không làm bạn rời phòng.</p>
-            </div>}
+          {view.room.state === 'ENDED' && <div className="room-overview-footer">
             <div className="room-actions">
-              {host && view.room.state === 'WAITING' && <button className="primary" disabled={blocked || !waiting} onClick={() => void mutate('start', () => window.desktop.startRoom({
-                  room_id: view.room.room_id, expected_config_version: view.room.config_version,
-                }))}>Bắt đầu thi</button>}
-              {view.room.state === 'ENDED' && view.my_attempt_id !== null && <button className="primary"
+              {view.my_attempt_id !== null && <button className="primary"
                 onClick={() => setScreen('exam')}>Kết quả của tôi</button>}
-              {host && view.room.state === 'ENDED' && <button className="secondary"
+              {host && <button className="secondary"
                 onClick={() => setScreen('board')}>Bảng kết quả phòng</button>}
             </div>
           </div>}
@@ -844,9 +848,9 @@ export function Rooms({ userId, connected, activity, onState }: {
         <section className="room-members" aria-labelledby="room-members-title">
           <div className="room-members-heading">
             <h2 id="room-members-title">Thành viên · {view.members.length}/{view.room.capacity}</h2>
-            {!runningRoom && <p className="muted">Trạng thái kết nối có thể cập nhật chậm.</p>}
+            {!activeLobby && <p className="muted">Trạng thái kết nối có thể cập nhật chậm.</p>}
           </div>
-          {runningRoom && <progress aria-label="Sĩ số phòng" value={view.members.length} max={view.room.capacity} />}
+          {activeLobby && <progress aria-label="Sĩ số phòng" value={view.members.length} max={view.room.capacity} />}
           <div className="roster" role="list" aria-label="Danh sách thành viên">{view.members.map((member) => <div className="member-tile" role="listitem" key={member.user.user_id}>
             <div className="member-avatar" aria-hidden="true">{member.user.display_name.slice(0, 1)}</div>
             <div><strong>{member.user.display_name}</strong><div className="member-meta"><small>@{member.user.username}</small>
@@ -854,35 +858,40 @@ export function Rooms({ userId, connected, activity, onState }: {
               {member.user.user_id === userId && <small>· Bạn</small>}</div>
               <p className="member-presence" data-connected={member.connected}>{member.connected && 'Đã kết nối'}{!member.connected && 'Mất kết nối'}</p></div>
           </div>)}</div>
+          {waitingRoom && <p className="lobby-roster-note">Thành viên mất kết nối vẫn giữ chỗ và được gán đề khi bắt đầu.</p>}
         </section>
-        {runningRoom && view.members.length <= 6 && <section className="room-panel running-room-timeline" aria-labelledby="room-timeline-title">
+        {activeLobby && view.members.length <= 6 && <section className="room-panel lobby-timeline" aria-labelledby="room-timeline-title">
           <h2 id="room-timeline-title">Tiến trình buổi thi</h2>
           <ol>
-            <li><span aria-hidden="true">✓</span>Phòng chờ</li>
-            <li aria-current="step"><span aria-hidden="true">2</span>Làm bài</li>
+            <li aria-current={waitingRoom ? 'step' : undefined}>
+              <span aria-hidden="true">{waitingRoom ? '1' : '✓'}</span>Phòng chờ
+            </li>
+            <li aria-current={runningRoom ? 'step' : undefined}><span aria-hidden="true">2</span>Làm bài</li>
             <li><span aria-hidden="true">3</span>Công bố</li>
           </ol>
         </section>}
-        {runningRoom && <footer className="running-room-footer">
-          <p><strong>Bài thi đang diễn ra</strong><br />Nộp bài cá nhân trong màn làm bài.</p>
-          <div className="room-actions">
-            {host && <button className="secondary danger" disabled={blocked || !trusted} onClick={() => setConfirm('end')}>Kết thúc phòng cho mọi người</button>}
-            {view.my_attempt_id !== null && <button className="primary" disabled={!trusted} onClick={() => setScreen('exam')}>Mở bài của tôi</button>}
-          </div>
-        </footer>}
-        <div className="room-actions room-exit">
-          {host && view.room.state === 'WAITING' && <>
-            <button className="secondary danger" disabled={blocked || !waiting} onClick={() => setConfirm('cancel')}>Hủy phòng</button>
-            <small>Phòng đã hủy không thể mở lại.</small>
-          </>}
-          {!host && view.room.state === 'WAITING' && <button className="secondary" disabled={blocked || !waiting}
-            onClick={() => void mutate('leave', () => window.desktop.leaveRoom({ room_id: view.room.room_id }), () => {
-              setRoomId(null);
-              setScreen('directory');
-            })}>Rời phòng</button>}
-        </div>
       </div>}
     </>}
+    {activeLobby && view !== null && <footer className="lobby-controls">
+      {runningRoom && <p><strong>Bài thi đang diễn ra</strong><br />Nộp bài cá nhân trong màn làm bài.</p>}
+      {waitingRoom && host && <p><strong>Điều khiển phòng</strong><br />Bắt đầu thi sẽ phát đề cho toàn bộ thành viên.</p>}
+      {waitingRoom && !host && <p><strong>Đang chờ chủ phòng bắt đầu.</strong></p>}
+      <div className="room-actions">
+        {runningRoom && host && <button className="secondary danger" disabled={blocked || !trusted} onClick={() => setConfirm('end')}>Kết thúc phòng cho mọi người</button>}
+        {runningRoom && view.my_attempt_id !== null && <button className="primary" disabled={!trusted} onClick={() => setScreen('exam')}>Mở bài của tôi</button>}
+        {waitingRoom && host && <>
+          <button className="secondary danger" disabled={blocked || !waiting} onClick={() => setConfirm('cancel')}>Hủy phòng</button>
+          <button className="primary" disabled={blocked || !waiting} onClick={() => void mutate('start', () => window.desktop.startRoom({
+            room_id: view.room.room_id, expected_config_version: view.room.config_version,
+          }))}>Bắt đầu thi</button>
+        </>}
+        {waitingRoom && !host && <button className="secondary" disabled={blocked || !waiting}
+          onClick={() => void mutate('leave', () => window.desktop.leaveRoom({ room_id: view.room.room_id }), () => {
+            setRoomId(null);
+            setScreen('directory');
+          })}>Rời phòng</button>}
+      </div>
+    </footer>}
     {confirm !== null && current && view !== null && <ConfirmRoom action={confirm} roomName={view.room.name} busy={busy} disabled={blocked || !trusted || (confirm === 'cancel' && !waiting) || (confirm === 'end' && view.room.state !== 'RUNNING')} onCancel={() => setConfirm(null)}
       onConfirm={() => void mutate(confirm, () => {
         if (confirm === 'cancel') {

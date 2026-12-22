@@ -102,8 +102,8 @@ async function checkResponsive(window, name, selectors = []) {
         if (lobby && visible(lobby)) {
           const roster = lobby.querySelector('.roster');
           lobbyLayout = {
-            running: lobby.dataset.state === 'RUNNING',
-            footer: lobby.querySelector('.running-room-footer')?.getBoundingClientRect().toJSON(),
+            active: lobby.dataset.active === 'true',
+            footer: lobby.closest('.rooms-workspace').querySelector('.lobby-controls')?.getBoundingClientRect().toJSON(),
             info: lobby.querySelector('.room-panel').getBoundingClientRect().toJSON(),
             members: lobby.querySelector('.room-members').getBoundingClientRect().toJSON(),
             tiles: [...roster.children].map(tile => tile.getBoundingClientRect().toJSON()),
@@ -172,9 +172,9 @@ async function checkResponsive(window, name, selectors = []) {
         assert.equal(lobby.refreshInHeading, true, `${context}: room refresh belongs to the heading`);
         assert.equal(lobby.refreshCount, 1, `${context}: one room refresh action`);
         assert.ok(lobby.headingBottom <= info.top, `${context}: heading overlaps room information`);
-        if (lobby.running) {
+        if (lobby.active) {
           assert.ok(members.right <= info.left + 1, `${context}: roster and exam configuration share a row`);
-          assert.ok(lobby.footer.bottom <= height + 1, `${context}: running-room actions stay in the viewport`);
+          assert.ok(lobby.footer.bottom <= height + 1, `${context}: room actions end at ${lobby.footer.bottom}px`);
         } else {
           assert.ok(info.bottom <= members.top, `${context}: roster follows the shared overview`);
         }
@@ -184,8 +184,8 @@ async function checkResponsive(window, name, selectors = []) {
         assert.ok(lobby.rosterScrollHeight <= lobby.rosterHeight + 1,
           `${context}: roster uses page scrolling instead of a nested scrollbar`);
         assert.ok(lobby.tiles.every(tile => tile.left >= members.left && tile.right <= members.right + 1 &&
-          (lobby.running || tile.width <= 380)), `${context}: member tiles fit inside the shared grid`);
-        if (lobby.tiles.length > 1 && (!lobby.running || width > 900)) {
+          (lobby.active || tile.width <= 380)), `${context}: member tiles fit inside the shared grid`);
+        if (lobby.tiles.length > 1 && (!lobby.active || width > 900)) {
           assert.ok(lobby.tiles[1].left > lobby.tiles[0].left && lobby.tiles[1].top === lobby.tiles[0].top,
             `${context}: roster uses available desktop width for multiple columns`);
         }
