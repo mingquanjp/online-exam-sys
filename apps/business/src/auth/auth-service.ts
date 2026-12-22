@@ -103,6 +103,12 @@ export class AuthService {
       this.dispatcher.complete(pending, requestError(authority.code), context.binding_epoch);
       return;
     }
+    // ADMIN chỉ quản trị ngân hàng; chặn cả read/write thi trước handler và receipt replay.
+    const sharedRequest = type === 'auth.logout' || type === 'state.get' || type === 'operation.get';
+    if (authority.user.role === 'ADMIN' && !sharedRequest && !type.startsWith('admin.')) {
+      this.dispatcher.complete(pending, requestError('FORBIDDEN'));
+      return;
+    }
     if (type === 'auth.logout') {
       exactKeys(request.body, []);
       this.sessions.logout(context);

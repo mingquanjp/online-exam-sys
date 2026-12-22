@@ -12,7 +12,7 @@ Mục tiêu thiết kế và kiểm chứng: tối thiểu 50 thí sinh hoạt �
 
 ## Tài liệu
 
-1. [Yêu cầu và luồng nghiệp vụ](docs/01-requirements-and-business-flows.md) — v1.8, đã duyệt phạm vi và các quyết định nghiệp vụ D01–D07.
+1. [Yêu cầu và luồng nghiệp vụ](docs/01-requirements-and-business-flows.md) — v1.9, phạm vi D01–D07 và cập nhật D08: ADMIN chỉ quản lý ngân hàng theo xác nhận của Minh Quân.
 2. [Kiến trúc và dữ liệu](docs/02-architecture-and-data.md) — v2.0, M01 dùng C transport và Node business process, pipe BP, SQLite/phiên/deadline trong Node.
 3. [Đặc tả giao thức](docs/03-protocol-specification.md) — v0.8, hoàn thiện IPC/NET, framing, lệnh/sự kiện, FSM, lỗi, retry/reconnect; tham số mới là baseline đề xuất.
 4. [Quy mô và kiểm chứng](docs/04-capacity-and-validation.md) — v0.7, workload 50 thí sinh, RAM/disk/bandwidth, bot/oracle, LT-01..LT-15 và cách đo; chưa nghiệm thu.

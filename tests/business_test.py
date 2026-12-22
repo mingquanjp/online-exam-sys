@@ -341,6 +341,27 @@ class BusinessTests(unittest.TestCase):
         for sock, username, password in [(admin, 'seed_admin', admin_password), (user, 'seed_user_01', user_password)]:
             self.assertTrue(call(sock, 'auth.login', dict(username=username, password=password))['ok'])
 
+        # D08: gọi NET trực tiếp cũng bị chặn trước handler, không chỉ ẩn menu FE.
+        denied_reads = ['room.list', 'room.get', 'catalog.list', 'attempt.get', 'attempt.items',
+                        'result.get', 'result.items', 'room.results', 'history.list']
+        denied_writes = ['room.create', 'room.configure', 'room.join', 'room.leave', 'room.cancel',
+                         'room.start', 'room.end', 'practice.start', 'answer.save', 'attempt.submit']
+        for kind in denied_reads + denied_writes:
+            op = secrets.token_hex(16) if kind in denied_writes else None
+            denied = call(admin, kind, {}, op)
+            self.assertEqual((denied['ok'], denied['effect'], denied['body'], denied['error']['code']),
+                             (False, 'NONE', None, 'FORBIDDEN'), kind)
+        valid_config = dict(topic_id=None, easy_count=1, medium_count=0, hard_count=0, duration_seconds=900)
+        self.assertEqual(call(admin, 'room.create', dict(name='Không được tạo', config=valid_config),
+                              secrets.token_hex(16))['error']['code'], 'FORBIDDEN')
+        self.assertEqual(call(admin, 'practice.start', dict(config=valid_config),
+                              secrets.token_hex(16))['error']['code'], 'FORBIDDEN')
+        self.assertEqual(call(admin, 'history.list', dict(after_id=None))['error']['code'], 'FORBIDDEN')
+        self.assertEqual(call(admin, 'state.get', {})['body']['user']['role'], 'ADMIN')
+        with sqlite3.connect(f'{self.db.as_uri()}?mode=ro', uri=True) as db:
+            for table in ('rooms', 'attempts', 'operations'):
+                self.assertEqual(db.execute(f'SELECT count(*) FROM {table}').fetchone()[0], 0, table)
+
         self.assertEqual(call(user, 'admin.question.list', filters)['error']['code'], 'FORBIDDEN')
         self.assertEqual(call(user, 'admin.question.create', question, create_op)['error']['code'], 'FORBIDDEN')
         self.assertEqual(call(user, 'admin.question.update', dict(question, question_id='1', expected_version=1),
@@ -496,7 +517,7 @@ class BusinessTests(unittest.TestCase):
         self.assertEqual(own['body'], {'result': result})
         self.assertEqual(call(student, 'result.get', {'attempt_id': '2'})['body']['result']['score']['score_text'], '0.00')
         self.assertEqual(call(host, 'result.get', {'attempt_id': '2'})['error']['code'], 'NOT_FOUND')
-        self.assertEqual(call(admin, 'result.get', {'attempt_id': '1'})['error']['code'], 'NOT_FOUND')
+        self.assertEqual(call(admin, 'result.get', {'attempt_id': '1'})['error']['code'], 'FORBIDDEN')
         self.assertEqual(call(host, 'result.get', {'attempt_id': 1})['error']['code'], 'INVALID_ARGUMENT')
         table = call(host, 'room.results', {'room_id': '1'})
         self.assertTrue(table['ok'], table['error'])
@@ -780,13 +801,17 @@ class BusinessTests(unittest.TestCase):
         host = hello()
         user = hello()
         outsider = hello()
+        admin = hello()
         room_config = {'topic_id': None, 'easy_count': 1, 'medium_count': 1, 'hard_count': 1, 'duration_seconds': 900}
         create_body = {'name': 'Phòng LAN', 'config': room_config}
         self.assertEqual(call(host, 'room.create', create_body, f'{101:032x}')['error']['code'], 'AUTH_REQUIRED')
-        self.assertTrue(call(host, 'auth.login', {'username': 'seed_admin', 'password': 'private-fixture-admin'})['ok'])
+        self.assertTrue(call(host, 'auth.register', dict(username='room_host', display_name='Chủ phòng test',
+                                                       password='private-fixture-user'))['ok'])
+        self.assertTrue(call(host, 'auth.login', {'username': 'room_host', 'password': 'private-fixture-user'})['ok'])
         logged = call(user, 'auth.login', {'username': 'seed_user_01', 'password': 'private-fixture-user'})
         self.assertTrue(logged['ok'])
         self.assertTrue(call(outsider, 'auth.login', {'username': 'seed_user_02', 'password': 'private-fixture-user'})['ok'])
+        self.assertTrue(call(admin, 'auth.login', {'username': 'seed_admin', 'password': 'private-fixture-admin'})['ok'])
         created = call(host, 'room.create', create_body, f'{101:032x}')
         self.assertTrue(created['ok'])
         self.assertEqual(created['effect'], 'APPLIED')
@@ -798,19 +823,19 @@ class BusinessTests(unittest.TestCase):
         question = {'topic_id': '1', 'difficulty': 'EASY', 'prompt': 'Câu kiểm tích hợp',
                     'options': {'A': 'a', 'B': 'b', 'C': 'c', 'D': 'd'}, 'correct_option': 'A', 'active': True}
         self.assertEqual(call(user, 'admin.question.create', question, f'{201:032x}')['error']['code'], 'FORBIDDEN')
-        bank_created = call(host, 'admin.question.create', question, f'{201:032x}')
+        bank_created = call(admin, 'admin.question.create', question, f'{201:032x}')
         self.assertTrue(bank_created['ok'], bank_created['error'])
         self.assertEqual(call(user, 'catalog.list', catalog)['body']['all_available']['easy'], 5)
-        self.assertTrue(call(host, 'admin.question.create', question, f'{201:032x}')['replayed'])
-        bank_receipt = call(host, 'operation.get', {'operation_id': f'{201:032x}'})['body']['receipt']
+        self.assertTrue(call(admin, 'admin.question.create', question, f'{201:032x}')['replayed'])
+        bank_receipt = call(admin, 'operation.get', {'operation_id': f'{201:032x}'})['body']['receipt']
         self.assertEqual(bank_receipt, {'type': 'admin.question.create', 'body': bank_created['body']})
         self.assertEqual(call(user, 'operation.get', {'operation_id': f'{201:032x}'})['body'],
                          {'found': False, 'receipt': None})
-        # Ledger chung: kiểm quyền tài nguyên gốc rồi báo conflict, không ghi W thứ hai.
-        self.assertEqual(call(host, 'admin.question.create', question, f'{101:032x}')['error']['code'],
-                         'OPERATION_CONFLICT')
-        self.assertEqual(call(host, 'room.create', create_body, f'{201:032x}')['error']['code'],
-                         'OPERATION_CONFLICT')
+        # D08: cùng operation_id không cho phép vượt vai trò hoặc đọc receipt của user khác.
+        self.assertEqual(call(user, 'admin.question.create', question, f'{101:032x}')['error']['code'],
+                         'FORBIDDEN')
+        self.assertEqual(call(admin, 'room.create', create_body, f'{201:032x}')['error']['code'],
+                         'FORBIDDEN')
         self.assertEqual(call(host, 'operation.get', {'operation_id': f'{101:032x}'})['body']['receipt']['type'],
                          'room.create')
         self.assertTrue(call(user, 'room.join', room, f'{102:032x}')['ok'])
@@ -826,14 +851,18 @@ class BusinessTests(unittest.TestCase):
         user.close()
 
         def offline():
-            snapshot = call(host, 'room.get', room)['body']
-            return snapshot if not snapshot['members'][1]['connected'] else None
+            reply = call(host, 'room.get', room)
+            self.assertTrue(reply['ok'], reply['error'])
+            snapshot = reply['body']
+            member = next(item for item in snapshot['members'] if item['user']['user_id'] == logged['body']['user']['user_id'])
+            return snapshot if not member['connected'] else None
 
         disconnected = wait_for(offline)
         self.assertEqual(disconnected['room']['member_count'], 2)
         resumed = hello()
         self.assertTrue(call(resumed, 'auth.resume', {'resume_token': logged['body']['resume_token']})['ok'])
-        self.assertTrue(call(host, 'room.get', room)['body']['members'][1]['connected'])
+        members = call(host, 'room.get', room)['body']['members']
+        self.assertTrue(next(item for item in members if item['user']['user_id'] == logged['body']['user']['user_id'])['connected'])
         self.assertEqual(call(resumed, 'state.get', {})['body']['activity']['room_id'], room['room_id'])
         self.assertTrue(call(resumed, 'room.leave', room, f'{107:032x}')['ok'])
         receipt = call(resumed, 'operation.get', {'operation_id': f'{107:032x}'})
@@ -850,10 +879,10 @@ class BusinessTests(unittest.TestCase):
         self.assertNotIn('correct_option', json.dumps(view))
         # Sau reconnect/leave/configure, ngân hàng vẫn phục vụ trên đúng server đó.
         question_update = dict(question, question_id=bank_created['body']['question_id'], expected_version=1, active=False)
-        self.assertTrue(call(host, 'admin.question.update', question_update, f'{202:032x}')['ok'])
+        self.assertTrue(call(admin, 'admin.question.update', question_update, f'{202:032x}')['ok'])
         self.assertEqual(call(resumed, 'catalog.list', catalog)['body']['all_available']['easy'], 4)
         self.assertTrue(call(host, 'room.create', create_body, f'{101:032x}')['replayed'])
-        # Cancel qua auth/C/BP thật; ADMIN không có ngoại lệ để hủy phòng của chủ khác.
+        # Cancel qua auth/C/BP thật; chỉ USER chủ phòng được điều khiển phòng.
         self.assertEqual(call(resumed, 'room.cancel', room, f'{301:032x}')['error']['code'], 'FORBIDDEN')
         cancelled = call(host, 'room.cancel', room, f'{302:032x}')
         self.assertTrue(cancelled['ok'], cancelled['error'])
@@ -942,7 +971,7 @@ class BusinessTests(unittest.TestCase):
                          {'type': 'room.start', 'body': started['body']})
         self.assertEqual(call(host, 'room.start', start, secrets.token_hex(16))['error']['code'], 'ROOM_NOT_WAITING')
         self.assertEqual(call(host, 'room.cancel', room, secrets.token_hex(16))['error']['code'], 'ROOM_NOT_WAITING')
-        self.assertEqual(call(outsider, 'room.join', room, secrets.token_hex(16))['error']['code'], 'ROOM_NOT_WAITING')
+        self.assertEqual(call(outsider, 'room.join', room, secrets.token_hex(16))['error']['code'], 'FORBIDDEN')
         self.assertTrue(any(event['type'] == 'room.changed' and event['body']['reason'] == 'STARTED' for event in events))
 
         resumed = hello()

@@ -7,6 +7,7 @@ import './question-bank.css';
 
 type Filters = Pick<QuestionFilter, 'topic_id' | 'difficulty' | 'active'>;
 const allFilters: Filters = { topic_id: null, difficulty: null, active: null };
+const BANK_PAGE_SIZE = 20;
 const fieldLabels: Record<string, string> = { name: 'Tên chủ đề', topic_id: 'Chủ đề', difficulty: 'Độ khó',
   prompt: 'Nội dung câu hỏi', 'options.A': 'Phương án A', 'options.B': 'Phương án B', 'options.C': 'Phương án C',
   'options.D': 'Phương án D', correct_option: 'Đáp án đúng', active: 'Trạng thái' };
@@ -14,10 +15,12 @@ const fieldLabels: Record<string, string> = { name: 'Tên chủ đề', topic_id
 /**
  * @brief Hiển thị ngân hàng và form quản trị sau khi App xác nhận phiên ADMIN.
  * @param api Các API theo tên cố định qua preload Electron.
- * @param onHome Về danh sách phòng bằng điều hướng giao diện hiện có.
+ * @returns Danh sách/form ngân hàng với điều hướng nội bộ và recovery hiện có.
  */
-export function QuestionBank({ api, onHome }: { api: DesktopAPI; onHome(): void }) {
-  const [query, setQuery] = useState<QuestionFilter>({ ...allFilters, after_id: null });
+export function QuestionBank({ api }: { api: DesktopAPI }) {
+  const [request, setRequest] = useState({ filters: allFilters, cursors: [null] as (string | null)[], scrollTop: 0 as number | null });
+  const query = request.filters;
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [page, setPage] = useState<Page<QuestionListItem> | null>(null);
   const [topics, setTopics] = useState<AdminTopic[]>([]);
   const [refresh, setRefresh] = useState(0);
@@ -34,7 +37,8 @@ export function QuestionBank({ api, onHome }: { api: DesktopAPI; onHome(): void 
   const [saveError, setSaveError] = useState('');
   const [pending, setPending] = useState<PendingOperation | null>(null);
   const revision = useRef(0);
-  const scroll = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLElement>(null);
+  const savedScroll = useRef<number | null>(0);
 
   useEffect(() => {
     let active = true;
@@ -68,39 +72,70 @@ export function QuestionBank({ api, onHome }: { api: DesktopAPI; onHome(): void 
   }, [api, refresh]);
 
   useEffect(() => {
-    const request = ++revision.current;
-    void api.listAdminQuestions(query).then((reply) => {
-      if (request !== revision.current) {
+    const currentRevision = ++revision.current;
+    /** @brief Ghép các frame ngắn thành một trang; chỉ công bố bảng và cursor sau khi đọc đủ. */
+    async function loadPage(): Promise<void> {
+      const target = [...request.cursors];
+      // Sau khi sửa bộ lọc/trạng thái, trang cuối có thể rỗng: lùi về trang còn dữ liệu.
+      while (target.length > 0) {
+        const items: QuestionListItem[] = [];
+        let after = target[target.length - 1];
+        let hasMore = true;
+        while (items.length < BANK_PAGE_SIZE && hasMore) {
+          const limit = BANK_PAGE_SIZE - items.length;
+          const reply = await api.listAdminQuestions({ ...request.filters, after_id: after, limit });
+          if (currentRevision !== revision.current) {
+            return;
+          }
+          if (reply.error?.code === 'FORBIDDEN' || reply.error?.code === 'AUTH_REQUIRED' ||
+              reply.error?.code === 'LOCAL_AUTH_REQUIRED') {
+            setPage(null);
+            setError('Chỉ quản trị viên đang đăng nhập mới xem được ngân hàng.');
+            return;
+          }
+          const result = reply.body;
+          // DTO đã kiểm thứ tự/cursor trong từng frame; ở đây chỉ kiểm tiến độ giữa các frame.
+          if (!reply.ok || result === null || result.items.length > limit ||
+              (after !== null && result.items.length > 0 && BigInt(result.items[0].question_id) <= BigInt(after))) {
+            throw new Error('Bank page unavailable');
+          }
+          items.push(...result.items);
+          hasMore = result.has_more;
+          after = result.next_after;
+        }
+        if (items.length === 0 && target.length > 1) {
+          target.pop();
+          continue;
+        }
+        savedScroll.current = request.scrollTop;
+        setPage({ items, has_more: hasMore, next_after: after });
+        setCursors(target);
         return;
       }
-      const result = reply.body;
-      if (!reply.ok || result === null || (query.after_id !== null && result.next_after === query.after_id)) {
-        if (reply.error?.code === 'FORBIDDEN' || reply.error?.code === 'AUTH_REQUIRED' ||
-            reply.error?.code === 'LOCAL_AUTH_REQUIRED') {
-          setPage(null);
-          setError('Chỉ quản trị viên đang đăng nhập mới xem được ngân hàng.');
-        } else {
-          setError('Chưa tải được ngân hàng câu hỏi. Hãy thử lại.');
-        }
-        return;
-      }
-      setPage((previous) => {
-        if (query.after_id === null || previous === null) {
-          return result;
-        }
-        return { ...result, items: [...previous.items, ...result.items] };
-      });
-    }).catch(() => {
-      if (request === revision.current) {
+    }
+    void loadPage().catch(() => {
+      if (currentRevision === revision.current) {
         setError('Chưa tải được ngân hàng câu hỏi. Hãy thử lại.');
       }
     }).finally(() => {
-      if (request === revision.current) {
+      if (currentRevision === revision.current) {
         setBusy(false);
       }
     });
     return () => { revision.current++; };
-  }, [api, query]);
+  }, [api, request]);
+
+  useEffect(() => {
+    if (editor === null && !showTopics) {
+      if (savedScroll.current === null) {
+        list.current?.scrollIntoView({ block: 'start' });
+      } else {
+        window.scrollTo({ top: savedScroll.current });
+      }
+    } else {
+      window.scrollTo({ top: 0 });
+    }
+  }, [page, editor, showTopics]);
 
   useEffect(() => {
     let active = true;
@@ -120,16 +155,36 @@ export function QuestionBank({ api, onHome }: { api: DesktopAPI; onHome(): void 
     };
   }, [api]);
 
-  /** @brief Đổi truy vấn, bỏ response cũ và cuộn về đầu khi đổi bộ lọc. */
-  function read(filters: Filters, cursor: string | null = null): void {
+  /**
+   * @brief Đọc trang đích; giữ trang cũ nếu tải lỗi, bỏ trang cũ khi đổi bộ lọc.
+   * @param filters Bộ lọc dùng chung với API hiện có.
+   * @param target Lịch sử cursor đến trang cần đọc; mặc định về trang đầu.
+   * @param scrollTop Vị trí cuộn trang cần giữ; null để đưa về đầu danh sách khi chuyển trang.
+   */
+  function read(filters: Filters, target: (string | null)[] = [null], scrollTop: number | null = null): void {
     revision.current++;
     setBusy(true);
     setError('');
-    if (cursor === null) {
+    if (filters.topic_id !== query.topic_id || filters.difficulty !== query.difficulty || filters.active !== query.active) {
       setPage(null);
-      scroll.current?.scrollTo({ top: 0 });
+      setCursors([null]);
     }
-    setQuery({ ...filters, after_id: cursor });
+    setRequest({ filters, cursors: target, scrollTop });
+  }
+
+  /**
+   * @brief Chuyển trước/tiếp theo cursor đã xác nhận; không gửi lặp khi đang tải.
+   * @param direction Hướng chuyển từ trang đang hiển thị.
+   */
+  function changePage(direction: 'previous' | 'next'): void {
+    if (busy || page === null) {
+      return;
+    }
+    if (direction === 'previous' && cursors.length > 1) {
+      read(query, cursors.slice(0, -1));
+    } else if (direction === 'next' && page.has_more && page.next_after !== null) {
+      read(query, [...cursors, page.next_after]);
+    }
   }
 
   /** @brief Tải lại trang đầu và danh sách chủ đề sau khi quản trị viên yêu cầu. */
@@ -138,10 +193,16 @@ export function QuestionBank({ api, onHome }: { api: DesktopAPI; onHome(): void 
     setRefresh((value) => value + 1);
   }
 
-  /** @brief Mở form với version hiện tại và bỏ thông báo của form trước. */
+  /**
+   * @brief Mở/đóng form, giữ vị trí danh sách và bỏ thông báo của form trước.
+   * @param next Form cần mở; null để quay lại danh sách hiện tại.
+   */
   function openEditor(next: BankEditor | null): void {
     if (saving) {
       return;
+    }
+    if (list.current !== null) {
+      savedScroll.current = window.scrollY;
     }
     setEditor(next);
     setConflict(false);
@@ -201,7 +262,8 @@ export function QuestionBank({ api, onHome }: { api: DesktopAPI; onHome(): void 
       if (reply.ok && reply.effect === 'APPLIED') {
         setEditor(null);
         setNotice({ text: 'Đã lưu thay đổi.', autoDismiss: true });
-        reload();
+        read(query, cursors, savedScroll.current);
+        setRefresh((value) => value + 1);
       } else if (reply.effect === 'UNKNOWN') {
         setSaveError('Chưa rõ kết quả lưu. Kiểm tra biên nhận trước khi gửi thao tác mới.');
       } else if (reply.error?.code === 'VERSION_CONFLICT') {
@@ -243,15 +305,12 @@ export function QuestionBank({ api, onHome }: { api: DesktopAPI; onHome(): void 
 
   const filtered = query.topic_id !== null || query.difficulty !== null || query.active !== null;
   const rows = page?.items ?? [];
+  const firstRow = (cursors.length - 1) * BANK_PAGE_SIZE + 1;
   const listedTopics = topics.filter((topic) => topicStatus === '' || String(topic.active) === topicStatus);
   const names = new Map(topics.map(({ topic_id, name }) => [topic_id, name]));
   const breadcrumbParents: BreadcrumbLink[] = [];
   let breadcrumbCurrent = 'Ngân hàng câu hỏi';
   if (showTopics || editor !== null) {
-    breadcrumbParents.push({ label: 'Ngân hàng câu hỏi', onClick: () => {
-      openEditor(null);
-      setShowTopics(false);
-    } });
     breadcrumbCurrent = 'Chủ đề';
   }
   if (editor !== null) {
@@ -268,9 +327,12 @@ export function QuestionBank({ api, onHome }: { api: DesktopAPI; onHome(): void 
   }
 
   return (
-    <section className="bank" id="main" aria-labelledby="bank-title">
+    <section className="bank" aria-labelledby="bank-title">
       <header className="bank-heading">
-        <Breadcrumbs onHome={onHome} parents={breadcrumbParents} current={breadcrumbCurrent} disabled={saving} />
+        {(showTopics || editor !== null) && <Breadcrumbs homeLabel="Ngân hàng câu hỏi" onHome={() => {
+          openEditor(null);
+          setShowTopics(false);
+        }} parents={breadcrumbParents} current={breadcrumbCurrent} disabled={saving} />}
         <h1 id="bank-title">Ngân hàng câu hỏi</h1>
         <p>Tra cứu nội dung và nguồn câu hỏi cho các bài thi.</p>
       </header>
@@ -336,32 +398,35 @@ export function QuestionBank({ api, onHome }: { api: DesktopAPI; onHome(): void 
         {listedTopics.length > topicLimit && <button className="bank-button"
           onClick={() => setTopicLimit(topicLimit + 20)}>Xem thêm</button>}
       </section>}
-      {editor === null && !showTopics && <section className="bank-panel" aria-labelledby="question-list-title">
+      {editor === null && !showTopics && <section ref={list} className="bank-panel" aria-labelledby="question-list-title">
         <div className="bank-controls">
           <div className="bank-controls-heading">
             <div><h2 id="question-list-title">Danh sách câu hỏi</h2><p>Lọc nội dung theo chủ đề, độ khó và trạng thái sử dụng.</p></div>
             <div className="bank-actions">
-              <button className="bank-button" onClick={() => setShowTopics(true)}>Quản lý chủ đề</button>
-              <button className="bank-button primary" disabled={pending !== null || topics.length === 0}
+              <button className="bank-button" disabled={busy} onClick={() => {
+                savedScroll.current = window.scrollY;
+                setShowTopics(true);
+              }}>Quản lý chủ đề</button>
+              <button className="bank-button primary" disabled={busy || pending !== null || topics.length === 0}
                 onClick={() => openEditor({ kind: 'question', item: null })}>Thêm câu hỏi</button>
-              <button type="button" className="bank-button bank-refresh" onClick={reload} disabled={busy}><span aria-hidden="true">↻</span> Làm mới</button>
+              <button type="button" className="bank-button bank-refresh" aria-label="Làm mới" onClick={reload} disabled={busy}><span aria-hidden="true">↻</span> Làm mới</button>
             </div>
           </div>
           <div className="bank-filters">
             <label>Chủ đề
-              <select value={query.topic_id ?? ''} onChange={(event) => read({ ...query, topic_id: event.target.value || null })}>
+              <select name="bank_topic" value={query.topic_id ?? ''} onChange={(event) => read({ ...query, topic_id: event.target.value || null })}>
                 <option value="">Tất cả chủ đề</option>
                 {topics.map((topic) => <option key={topic.topic_id} value={topic.topic_id}>{topic.name}</option>)}
               </select>
             </label>
             <label>Độ khó
-              <select value={query.difficulty ?? ''} onChange={(event) => read({ ...query, difficulty: (event.target.value || null) as Difficulty | null })}>
+              <select name="bank_difficulty" value={query.difficulty ?? ''} onChange={(event) => read({ ...query, difficulty: (event.target.value || null) as Difficulty | null })}>
                 <option value="">Tất cả độ khó</option>
                 {Object.entries(difficultyLabels).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
               </select>
             </label>
             <label>Trạng thái
-              <select value={String(query.active ?? '')} onChange={(event) => {
+              <select name="bank_active" value={String(query.active ?? '')} onChange={(event) => {
                 const value = event.target.value;
                 let active: boolean | null = null;
                 if (value !== '') {
@@ -379,8 +444,7 @@ export function QuestionBank({ api, onHome }: { api: DesktopAPI; onHome(): void 
           {topicError && <p className="bank-topic-error" role="status">Chưa tải được danh sách chủ đề. Chọn Làm mới để thử lại.</p>}
         </div>
 
-        <div className="bank-counter" aria-live="polite"><span><strong>{rows.length} câu</strong> đã tải</span><span>Theo mã</span></div>
-        <div ref={scroll} className="bank-scroll" aria-busy={busy}>
+        <div className="bank-list" aria-busy={busy}>
           {rows.length > 0 && <table className="bank-table" aria-label="Danh sách câu hỏi" role="table">
             <thead role="rowgroup"><tr role="row"><th scope="col">Nội dung câu hỏi</th><th scope="col">Chủ đề</th><th scope="col">Độ khó</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
             <tbody role="rowgroup">{rows.map((item) => (
@@ -389,19 +453,29 @@ export function QuestionBank({ api, onHome }: { api: DesktopAPI; onHome(): void 
                 <td role="cell" className="bank-topic"><span aria-hidden="true" />{names.get(item.topic_id) ?? `Chủ đề #${item.topic_id}`}</td>
                 <td role="cell" className="bank-difficulty"><span className={`bank-chip ${item.difficulty.toLowerCase()}`}>{difficultyLabels[item.difficulty]}</span></td>
                 <td role="cell" className="bank-activity"><span className={`bank-chip ${item.active ? 'active' : 'inactive'}`}>{item.active ? 'Đang dùng' : 'Ngừng dùng'}</span></td>
-                <td role="cell"><button className="bank-button" disabled={pending !== null}
+                <td role="cell"><button className="bank-button" disabled={busy || pending !== null}
                   aria-label={'Sửa câu hỏi ' + item.question_id} onClick={() => openEditor({ kind: 'question', item })}>Sửa</button></td>
               </tr>
             ))}</tbody>
           </table>}
           {busy && rows.length === 0 && <p className="bank-message" role="status">Đang tải câu hỏi…</p>}
-          {error && <div className="bank-message" role="alert"><p>{error}</p><button type="button" className="bank-button" onClick={() => read(query, query.after_id)}>Thử lại</button></div>}
           {!busy && !error && rows.length === 0 && <p className="bank-message">{filtered ? 'Không có câu hỏi khớp bộ lọc.' : 'Chưa có câu hỏi.'}</p>}
         </div>
-        {page?.has_more && <div className="bank-pagination">
-          <span>Đã tải {rows.length} câu</span>
-          <button type="button" className="bank-button" disabled={busy} onClick={() => read(query, page.next_after)}>{busy ? 'Đang tải…' : 'Xem thêm'}</button>
-        </div>}
+        {error && <div className="bank-message" role="alert"><p>{error}</p><button type="button" className="bank-button" disabled={busy}
+          onClick={() => read(query, request.cursors, request.scrollTop)}>Thử lại</button></div>}
+        <div className="bank-pagination">
+          <p role="status" aria-live="polite" aria-atomic="true">
+            {busy && <span>Đang tải… · </span>}
+            {page !== null && rows.length > 0 && <span>Đang xem {firstRow}–{firstRow + rows.length - 1} · </span>}
+            {page !== null && rows.length === 0 && <span>0 câu · </span>}
+            Tối đa {BANK_PAGE_SIZE} câu/trang
+          </p>
+          <nav className="list-pagination" aria-label="Phân trang ngân hàng câu hỏi">
+            <button type="button" className="bank-button" disabled={busy || page === null || cursors.length === 1} onClick={() => changePage('previous')}>Trang trước</button>
+            <span aria-current="page">Trang {cursors.length}</span>
+            <button type="button" className="bank-button" disabled={busy || !page?.has_more} onClick={() => changePage('next')}>Trang tiếp</button>
+          </nav>
+        </div>
       </section>}
     </section>
   );

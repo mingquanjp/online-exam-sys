@@ -57,6 +57,18 @@ qua client C → server C → Node/SQLite thật trên loopback. CLI seed F ch�
 DB tạm trước khi server listen. Ảnh chụp login/register/account lưu trong thư mục
 tmp của hệ điều hành. Đây chưa là nghiệm thu LAN hai máy hoặc tải 50 người.
 
+Danh sách câu hỏi quản trị dùng trước/tiếp theo cursor API hiện có, tối đa 20 câu
+mỗi trang hiển thị. Renderer ghép frame ngắn do giới hạn byte, chỉ thay bảng khi
+đọc xong; lỗi giữ trang cũ và cho thử lại trang đích. Đổi bộ lọc/làm mới về đầu;
+quay lại từ form sửa giữ bộ lọc/trang/vị trí cuộn, sau lưu đọc lại trang đang xem.
+Bảng giãn theo nội dung, chỉ cuộn toàn trang; không có khung cuộn riêng trong
+danh sách. Chuyển trang thành công đưa về đầu danh sách, lỗi giữ vị trí hiện tại.
+Không suy tổng kho/tổng trang từ số câu đã tải; dữ liệu không là snapshot xuyên
+suốt nhiều trang. Nếu trang cuối rỗng sau cập nhật, lùi về trang còn dữ liệu.
+Chạy `npm run test:bank-pagination-ui --workspace @exam/desktop` sau build
+native/business: Electron ẩn, DB tạm/loopback thật, câu dài vượt một frame,
+chuyển trang, lỗi giữa trang/thử lại, sửa/ngừng dùng, response cũ và responsive.
+
 ## UI phòng và điều khiển thi — SCRUM-43 / EXAM-T52
 
 Nguồn: 01 UC-03/04/04b/05, 03 §5/7.1/8; AC-04/05/19/20/21 và PT-11/15/16.

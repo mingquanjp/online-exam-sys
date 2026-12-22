@@ -13,6 +13,7 @@ import { BusinessDispatcher } from '../dist/bridge/dispatcher.js';
 import { BpOutputQueue } from '../dist/bridge/bp-output.js';
 import { openDatabase, withTransaction } from '../dist/storage/database.js';
 import { UsersRepository } from '../dist/storage/users-repository.js';
+import { READ_TYPES, WRITE_TYPES } from '../dist/validation/envelope.js';
 
 /** @brief Chờ lượt dispatcher hữu hạn; lỗi chứa tên trạng thái test, không chứa token/password. */
 async function waitFor(check) {
@@ -27,7 +28,7 @@ async function waitFor(check) {
  * @brief SQLite/dispatcher/BP encoder thật; runner điều khiển để tái hiện callback race.
  * @note real=true dùng scrypt thật; fake runner chỉ chứng minh orchestration, không chứng minh crypto.
  */
-function fixture(t, { manual = false, real = false, admit = () => true, presence = () => {} } = {}) {
+function fixture(t, { manual = false, real = false, admit = () => true, presence = () => {}, handleBusiness } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'exam-auth-'));
   const db = openDatabase(join(directory, 'exam.sqlite3'));
   const frames = [];
@@ -62,7 +63,7 @@ function fixture(t, { manual = false, real = false, admit = () => true, presence
     maintenance: () => auth.maintenance(),
     failure: () => failures.push('dispatcher'),
   });
-  const options = { admitRegistration: admit, presenceChanged: presence,
+  const options = { admitRegistration: admit, presenceChanged: presence, handleBusiness,
     now: () => ({ mono_ms: clock.mono, utc_ms: clock.utc }) };
   if (!real) {
     options.passwords = passwords;
@@ -90,8 +91,13 @@ function fixture(t, { manual = false, real = false, admit = () => true, presence
         f.open(connection);
       }
       const requestId = (++requestNumber).toString(16).padStart(32, '0');
+      let operationId = null;
+      if (WRITE_TYPES.includes(type)) {
+        operationId = requestId;
+      }
       f.accept({ bridge_v: 1, kind: 'request', connection_id: connection, generation: opened.get(connection),
-        payload: { v: 1, kind: 'request', request_id: requestId, operation_id: null, type, body } });
+        payload: { v: 1, kind: 'request', request_id: requestId,
+          operation_id: operationId, type, body } });
       return requestId;
     },
     async response(requestId) {
@@ -195,6 +201,46 @@ test('unauth/API lạ/schema sai bị chặn; không cho login đổi user ngay 
   assert.equal((await f.call('admin.topic.list')).error.code, 'INTERNAL_ERROR', 'fixture Auth không gắn handler ngân hàng');
   f.db.exec('UPDATE users SET active=0 WHERE id=1');
   assert.equal((await f.call('state.get')).error.code, 'SESSION_INVALID');
+});
+
+test('ADMIN chỉ tới handler ngân hàng/receipt; USER giữ các API thi, resume và logout không đổi', async (t) => {
+  const handled = [];
+  const f = fixture(t, { handleBusiness: (request, user) => {
+    handled.push({ type: request.type, role: user.role });
+    // Không dựng DTO thành công giả: chỉ kiểm request có qua ranh giới auth hay không.
+    return { ok: false, effect: 'NONE', replayed: false, body: null,
+      error: { code: 'NOT_FOUND', message: 'Fixture', retry_after_ms: null, details: {} } };
+  } });
+  f.user('admin', 'ADMIN');
+  f.user('student', 'USER');
+  const login = await f.login('1', 'admin');
+  const shared = ['state.get', 'operation.get', 'auth.register', 'auth.login', 'auth.logout'];
+  const examTypes = [...READ_TYPES, ...WRITE_TYPES].filter(type => !type.startsWith('admin.') && !shared.includes(type));
+  for (const type of examTypes) {
+    const denied = await f.call(type);
+    assert.equal(denied.error.code, 'FORBIDDEN', type);
+    assert.equal(denied.effect, 'NONE', type);
+    assert.equal(denied.body, null, type);
+  }
+  assert.deepEqual(handled, [], 'API bị cấm không được gọi handler hoặc replay receipt');
+  assert.equal((await f.call('state.get')).body.user.role, 'ADMIN');
+  const bankTypes = [...READ_TYPES, ...WRITE_TYPES].filter(type => type.startsWith('admin.'));
+  for (const type of [...bankTypes, 'operation.get']) {
+    assert.equal((await f.call(type)).error.code, 'NOT_FOUND', type);
+  }
+  assert.deepEqual(handled.map(item => item.type), [...bankTypes, 'operation.get']);
+  f.close();
+  assert.equal((await f.call('auth.resume', { resume_token: login.body.resume_token }, '2')).body.user.role, 'ADMIN');
+  assert.equal((await f.call('room.list', {}, '2')).error.code, 'FORBIDDEN');
+  assert.equal((await f.call('auth.logout', {}, '2')).ok, true);
+  assert.equal((await f.call('state.get', {}, '2')).error.code, 'AUTH_REQUIRED');
+  handled.length = 0;
+  await f.login('3', 'student');
+  for (const type of examTypes) {
+    assert.equal((await f.call(type, {}, '3')).error.code, 'NOT_FOUND', type);
+  }
+  assert.deepEqual(handled.map(item => item.type), examTypes);
+  assert.ok(handled.every(item => item.role === 'USER'));
 });
 
 test('auth pending: chỉ một job/context, closed/hủy vẫn chốt đúng một BP response và không tạo user muộn', async (t) => {

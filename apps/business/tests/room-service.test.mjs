@@ -470,6 +470,31 @@ test('C08 chặn công việc mới, giữ read/replay/leave/join cùng phòng',
   assert.equal(f.write('room.leave', '2', { room_id: '1' }).ok, true);
 });
 
+test('receipt thi cũ không vượt role ADMIN; dữ liệu và quyền USER sau leave vẫn giữ nguyên', (t) => {
+  const f = fixture(t);
+  f.create('1', config, operation(90));
+  f.write('room.join', '2', { room_id: '1' }, operation(91));
+  f.write('room.leave', '2', { room_id: '1' }, operation(92));
+  f.write('room.start', '1', startBody, operation(93));
+  const attemptId = f.db.prepare('SELECT CAST(id AS TEXT) AS id FROM attempts WHERE user_id = 1').get().id;
+  const before = ['rooms', 'room_members', 'attempts', 'operations'].map(table => f.count(table));
+  // Dữ liệu tạm mô phỏng tài khoản đã có bài/phòng trước khi áp D08; không đổi DB thật.
+  f.db.exec("UPDATE users SET role = 'ADMIN' WHERE id IN (1, 2)");
+  for (const [userId, op] of [['1', 90], ['1', 93], ['2', 92]]) {
+    assert.equal(f.read('operation.get', userId, { operation_id: operation(op) }).error.code, 'FORBIDDEN');
+  }
+  for (const type of ['answer.save', 'attempt.submit', 'practice.start']) {
+    assert.equal(f.service.canReadReceipt('1', type, attemptId), false, type);
+  }
+  assert.equal(f.service.canReadReceipt('1', 'admin.question.create', '1'), true);
+  assert.deepEqual(['rooms', 'room_members', 'attempts', 'operations'].map(table => f.count(table)), before);
+  f.db.exec("UPDATE users SET role = 'USER' WHERE id IN (1, 2)");
+  assert.equal(f.read('operation.get', '1', { operation_id: operation(90) }).value.body.found, true);
+  assert.equal(f.read('operation.get', '2', { operation_id: operation(92) }).value.body.found, true);
+  assert.equal(f.service.canReadReceipt('1', 'answer.save', attemptId), true);
+  assert.equal(f.service.canReadReceipt('1', 'admin.question.create', '1'), false);
+});
+
 test('trùng op khác body/conflict, quyền receipt sau leave và giữa hai user', (t) => {
   const f = fixture(t);
   f.create('1', config, operation(91));
