@@ -19,6 +19,7 @@ let relay;
 let hostRelay;
 const practiceCase = process.env.EXAM_PRACTICE_UI === '1';
 const deadlineCase = process.env.EXAM_RECOVERY_DEADLINE === '1';
+const runningRoomCase = process.env.EXAM_RUNNING_ROOM_UI === '1';
 let removeIpc;
 let step = 'startup';
 let failed = true;
@@ -273,7 +274,11 @@ app.whenReady().then(async () => {
     step = `register/login ${index}`;
     await checkpoint(client, 'Đã kết nối máy chủ');
     await click(client, 'Tạo tài khoản');
-    await fill(client, { display_name: `UI Người ${index} ${'Q'.repeat(75)}`, username: `room_ui_${index}`, password: 'fixture-room-pass' });
+    let displayName = `UI Người ${index} ${'Q'.repeat(75)}`;
+    if (runningRoomCase) {
+      displayName = ['Minh An', 'Bình'][index];
+    }
+    await fill(client, { display_name: displayName, username: `room_ui_${index}`, password: 'fixture-room-pass' });
     await click(client, 'Tạo tài khoản');
     await checkpoint(client, 'Tài khoản đã được tạo');
     await fill(client, { password: 'fixture-room-pass' });
@@ -345,7 +350,7 @@ app.whenReady().then(async () => {
     assert.equal(current.body.activity.room_id, null);
     assert.equal((await member.bridge.request('room.join', { room_id: room.body.room_id })).error.code, 'ACTIVE_ACTIVITY');
     assert.equal(requests.filter((row) => row.index === 1 && row.type === 'practice.start').length, 1);
-    await click(member, 'Mở bài làm');
+    await click(member, 'Mở bài của tôi');
     await checkpoint(member, 'Câu 1 / 1');
     const item = await member.bridge.request('attempt.items', { attempt_id: id, after_position: 0 });
     assert.doesNotMatch(JSON.stringify(item.body), /correct_option/);
@@ -358,7 +363,7 @@ app.whenReady().then(async () => {
     await checkpoint(member, 'Bạn đang có lượt luyện tập');
     const afterReconnect = await member.bridge.request('state.get', {});
     assert.equal(afterReconnect.body.activity.attempt_id, id);
-    await click(member, 'Mở bài làm');
+    await click(member, 'Mở bài của tôi');
     await checkpoint(member, 'Đã lưu · A');
     await click(member, 'Nộp bài của tôi');
     await click(member, 'Xác nhận nộp bài của tôi', 'dialog');
@@ -423,7 +428,11 @@ app.whenReady().then(async () => {
   assert.deepEqual(await host.window.webContents.executeJavaScript(
     `[...document.querySelectorAll('.difficulty-grid input')].map(input => [input.value, input.placeholder])`,
   ), [['', '0'], ['', '0'], ['', '0']]);
-  await fill(host, { room_name: 'Lớp lập trình mạng ' + 'Q'.repeat(60), topic_id: topicId, duration_seconds: 60 });
+  let durationSeconds = 60;
+  if (runningRoomCase) {
+    durationSeconds = 300;
+  }
+  await fill(host, { room_name: 'Lớp lập trình mạng ' + 'Q'.repeat(60), topic_id: topicId, duration_seconds: durationSeconds });
   assert.equal(await host.window.webContents.executeJavaScript(`document.querySelector('[type="submit"]').disabled`), true);
   await fill(host, { count_0: 2 });
   await fill(host, { count_0: '' });
@@ -580,6 +589,31 @@ app.whenReady().then(async () => {
   const a = await host.bridge.request('room.get', { room_id: roomId });
   const b = await member.bridge.request('room.get', { room_id: roomId });
   assert.notEqual(a.body.my_attempt_id, b.body.my_attempt_id);
+  if (runningRoomCase) {
+    step = 'S-006 running room: roster, timer, configuration and role-specific actions';
+    for (const client of [host, member]) {
+      await click(client, 'Về phòng thi');
+      await checkpoint(client, 'Thời gian thi còn lại');
+      await checkpoint(client, 'Phân bổ độ khó');
+    }
+    assert.equal(await has(member, 'Kết thúc phòng cho mọi người'), false);
+    assert.equal(await has(host, 'Sửa cấu hình'), false);
+    await checkResponsive(host.window, 'room-running-owner',
+      ['.running-room-clock', '.running-room-footer .danger', '.running-room-footer .primary']);
+    await click(member, 'Mở bài của tôi', '.running-room-footer');
+    await checkpoint(member, 'Câu 1 / 3');
+    await click(host, 'Kết thúc phòng cho mọi người', '.running-room-footer');
+    await checkpoint(host, 'Kết thúc phòng thi?');
+    await click(host, 'Quay lại', 'dialog');
+    assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'RUNNING');
+    await click(host, 'Kết thúc phòng cho mọi người', '.running-room-footer');
+    await click(host, 'Xác nhận', 'dialog');
+    await checkpoint(member, 'Kết quả cá nhân');
+    assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'ENDED');
+    console.log('PASS S-006 running-room UI: five window sizes, candidate navigation, host confirmation and server publication over TCP loopback.');
+    failed = false;
+    return;
+  }
   step = 'back navigation stays locked while answer ACK is pending';
   host.holdSave = true;
   await host.window.webContents.executeJavaScript(`document.querySelector('input[name="exam-choice"]').click(); true`);
@@ -747,7 +781,7 @@ app.whenReady().then(async () => {
   assert.equal(requests.some((row) => row.index === 1 && row.type === 'result.get'), false);
   await click(member, 'Về phòng hiện tại');
   await checkpoint(member, 'Thời gian thi còn');
-  await click(member, 'Mở bài làm');
+  await click(member, 'Mở bài của tôi');
   await checkpoint(member, 'Đã nộp bài');
   if (deadlineCase) {
     step = 'SCRUM-54 máy chủ chốt đủ 60 giây khi host offline';
@@ -790,11 +824,11 @@ app.whenReady().then(async () => {
   member.dropDomain = true;
   member.resultPending = true;
   await click(host, 'Về phòng thi');
-  await click(host, 'Kết thúc phòng');
+  await click(host, 'Kết thúc phòng cho mọi người');
   await checkpoint(host, 'Kết thúc phòng thi?');
   await click(host, 'Quay lại', 'dialog');
   assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'RUNNING');
-  await click(host, 'Kết thúc phòng');
+  await click(host, 'Kết thúc phòng cho mọi người');
   await click(host, 'Xác nhận', 'dialog');
   await checkpoint(host, 'Kết quả cá nhân');
   await checkpoint(member, 'Máy chủ chưa xác nhận công bố');
