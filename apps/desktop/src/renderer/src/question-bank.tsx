@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AdminTopic, DesktopAPI, Difficulty, Page, PendingOperation, QuestionDraft, QuestionFilter, QuestionListItem, Reply } from '../../shared/desktop-api';
 import { BankEditorForm, difficultyLabels, type BankEditor } from './bank-editor';
+import { useNotice } from './use-notice';
 import './question-bank.css';
 
 type Filters = Pick<QuestionFilter, 'topic_id' | 'difficulty' | 'active'>;
@@ -27,7 +28,7 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
   const [editor, setEditor] = useState<BankEditor | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useNotice();
   const [saveError, setSaveError] = useState('');
   const [pending, setPending] = useState<PendingOperation | null>(null);
   const revision = useRef(0);
@@ -143,7 +144,7 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
     setEditor(next);
     setConflict(false);
     setSaveError('');
-    setNotice('');
+    setNotice(null);
   }
 
   /**
@@ -177,7 +178,7 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
       }
       setConflict(false);
       setSaveError('');
-      setNotice('Đã tải bản mới. Kiểm tra nội dung, nhập lại thay đổi cần giữ rồi bấm Lưu.');
+      setNotice({ text: 'Đã tải bản mới. Kiểm tra nội dung, nhập lại thay đổi cần giữ rồi bấm Lưu.', autoDismiss: true });
     } catch {
       setSaveError('Không tải được bản hiện tại. Hãy thử lại.');
     } finally {
@@ -192,12 +193,12 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
     }
     setSaving(true);
     setSaveError('');
-    setNotice('');
+    setNotice(null);
     try {
       const reply = await send();
       if (reply.ok && reply.effect === 'APPLIED') {
         setEditor(null);
-        setNotice('Đã lưu thay đổi.');
+        setNotice({ text: 'Đã lưu thay đổi.', autoDismiss: true });
         reload();
       } else if (reply.effect === 'UNKNOWN') {
         setSaveError('Chưa rõ kết quả lưu. Kiểm tra biên nhận trước khi gửi thao tác mới.');
@@ -226,7 +227,7 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
       if (reply.ok && reply.body?.found) {
         setEditor(null);
         setConflict(false);
-        setNotice('Máy chủ xác nhận đã lưu thay đổi.');
+        setNotice({ text: 'Máy chủ xác nhận đã lưu thay đổi.', autoDismiss: true });
         reload();
       } else {
         setSaveError('Chưa xác nhận được kết quả lưu. Hãy kiểm tra lại biên nhận và dữ liệu trên máy chủ.');
@@ -255,7 +256,7 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
         <div><strong>Giữ nguyên đề đã phát</strong><p>Thay đổi ngân hàng chỉ áp dụng cho lần sinh đề tiếp theo. Đề đã phát và điểm đã chấm giữ nguyên.</p></div>
       </div>
 
-      {notice && <p role="status">{notice}</p>}
+      {notice && <p role="status">{notice.text}</p>}
       {saveError && <p className="bank-topic-error" role="alert">{saveError}</p>}
       {pending?.status === 'UNKNOWN' && <div className="bank-actions">
         <p role="status">Có thao tác quản trị chưa xác nhận.</p>

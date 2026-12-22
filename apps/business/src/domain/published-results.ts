@@ -3,6 +3,7 @@ import { RoomsRepository } from '../storage/rooms-repository.js';
 import { bindId, type DbId, type DbReadContext } from '../storage/storage-types.js';
 import { exactKeys, id } from '../validation/schema.js';
 import { attemptPageBody, idPageBody } from '../validation/paging.js';
+import type { OPTIONS } from '../validation/admin-bank.js';
 import type { FinalizedAttempt } from './attempt-finalizer.js';
 import { makeScore, type Score } from './score.js';
 
@@ -26,7 +27,8 @@ type FinalizedRow = Omit<PublishedResult, 'score'> & {
 };
 type ResultRow = FinalizedRow | { state: 'OPEN' | null };
 type RoomResults = { room_id: DbId; items: { user: ResultUser; result: PublishedResult }[] };
-type ResultDetails = { position: number; selected_option: 'A' | 'B' | 'C' | 'D' | null; is_correct: boolean };
+type Choice = typeof OPTIONS[number];
+type ResultDetails = { position: number; selected_option: Choice | null; is_correct: boolean; correct_option?: Choice };
 const PUBLICATION = "a.state = 'FINALIZED' AND (a.kind = 'PRACTICE' OR r.state = 'ENDED')";
 
 const RESULT_COLUMNS = `CAST(a.id AS TEXT) AS attempt_id, a.kind, CAST(a.room_id AS TEXT) AS room_id,
@@ -51,7 +53,7 @@ export class PublishedResults {
   private readonly ownDetails;
 
   /**
-   * @brief Chuẩn bị câu đọc điểm và chi tiết; SQLite chỉ dùng key để tính cờ đúng/sai.
+   * @brief Chuẩn bị câu đọc điểm và chi tiết từ snapshot của bài.
    * @param db Kết nối đã migrate của dispatcher, các câu đọc chạy trong cùng lượt đồng bộ.
    */
   constructor(db: DbReadContext) {
@@ -63,7 +65,7 @@ export class PublishedResults {
       FROM attempts AS a LEFT JOIN rooms AS r ON r.id = a.room_id
       WHERE a.user_id = ? AND (? IS NULL OR a.id < ?) AND ${PUBLICATION}
       ORDER BY a.id DESC LIMIT ?`);
-    this.ownDetails = db.prepare(`SELECT i.position, ans.selected_option,
+    this.ownDetails = db.prepare(`SELECT i.position, ans.selected_option, i.correct_option_snapshot,
       COALESCE(ans.selected_option = i.correct_option_snapshot, 0) AS is_correct
       FROM attempt_items AS i LEFT JOIN answers AS ans
         ON ans.attempt_id = i.attempt_id AND ans.position = i.position
@@ -122,10 +124,10 @@ export class PublishedResults {
   }
 
   /**
-   * @brief Đọc lựa chọn và đúng/sai theo vị trí, sau cùng phép kiểm công bố của result.get.
+   * @brief Đọc lựa chọn, đúng/sai và phương án đúng của câu sai hoặc bỏ trống sau công bố.
    * @param userId User đã xác thực, hoặc null.
    * @param body ID bài, cursor và limit từ result.items.
-   * @returns Trang của chính chủ. SQLite chỉ trả kết quả so sánh, không trả key.
+   * @returns Trang chi tiết của chính chủ. Phương án đúng lấy từ snapshot lúc phát đề.
    */
   items(userId: DbId | null, body: unknown): TransactionResult<{
     attempt_id: DbId; items: ResultDetails[]; next_after_position: number | null; has_more: boolean;
@@ -139,9 +141,15 @@ export class PublishedResults {
       return result;
     }
     const rows = this.ownDetails.all(bindId(attempt_id), after_position, limit + 1);
-    const items = rows.slice(0, limit).map(({ position, selected_option, is_correct }) => ({
-      position: position as number, selected_option: selected_option as ResultDetails['selected_option'], is_correct: is_correct === 1,
-    }));
+    const items = rows.slice(0, limit).map(({ position, selected_option, is_correct, correct_option_snapshot }) => {
+      const item: ResultDetails = {
+        position: position as number, selected_option: selected_option as Choice | null, is_correct: is_correct === 1,
+      };
+      if (!item.is_correct) {
+        item.correct_option = correct_option_snapshot as Choice;
+      }
+      return item;
+    });
     const has_more = rows.length > limit;
     let next_after_position: number | null = null;
     if (has_more) {

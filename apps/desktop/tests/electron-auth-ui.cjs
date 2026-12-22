@@ -136,6 +136,9 @@ async function checkBankForms() {
   await clickBank('Lưu chủ đề');
   await waitFor(() => has('Đã lưu thay đổi.'));
   await waitFor(() => has('Chủ đề UI'));
+  step = 'bank save notice expires while the new topic stays listed';
+  await waitFor(async () => !await has('Đã lưu thay đổi.'));
+  assert.equal(await has('Chủ đề UI'), true);
   const topic = await window.webContents.executeJavaScript(
     'window.desktop.listAdminTopics({active:null,after_id:null}).then(r=>r.body.items.find(x=>x.name==="Chủ đề UI"))');
   assert.equal(topic.version, 1);
@@ -443,6 +446,8 @@ app.whenReady().then(async () => {
   await click('Ẩn mật khẩu');
   await click('Tạo tài khoản');
   await waitFor(() => has('Tài khoản đã được tạo'));
+  step = 'registration notice expires without clearing the login form';
+  await waitFor(async () => !await has('Tài khoản đã được tạo'));
   assert.equal(bridge.status.auth, 'UNAUTHENTICATED');
   assert.equal(await window.webContents.executeJavaScript(`document.querySelector('#username').value`), 'ui_student');
   assert.equal(await window.webContents.executeJavaScript(`document.querySelector('#password').value`), '');
@@ -497,7 +502,12 @@ app.whenReady().then(async () => {
   await click('Xác nhận đăng xuất');
   await waitFor(() => has(logoutText));
   if (mode === 'fixture') {
+    await new Promise((done) => setTimeout(done, 6300));
+    assert.equal(await has(logoutText), true);
     assert.equal(await has('Máy chủ đã xác nhận thu hồi phiên'), false);
+  } else {
+    step = 'confirmed logout notice expires';
+    await waitFor(async () => !await has(logoutText));
   }
   assert.equal(bridge.status.auth, 'UNAUTHENTICATED');
   assert.equal(await window.webContents.executeJavaScript(`document.querySelector('#username').value`), '');

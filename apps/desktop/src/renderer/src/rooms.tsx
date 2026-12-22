@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Available, CurrentState, Page, Reply, RoomConfig, RoomDraft, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
 import { Exam } from './exam';
 import { Results } from './results';
+import { useNotice } from './use-notice';
 import './rooms.css';
 
 const labels: Record<RoomState, string> = { WAITING: 'Chờ bắt đầu', RUNNING: 'Đang thi', ENDED: 'Đã kết thúc', CANCELLED: 'Đã hủy' };
@@ -218,12 +219,15 @@ function RoomForm({ room, disabled, busy, message, submit, back, catalog, practi
   const { topics, all, catalogError, reload } = catalog;
   const [name, setName] = useState(room?.name ?? '');
   const [topic, setTopic] = useState(room?.config.topic_id ?? '');
-  const [counts, setCounts] = useState([room?.config.easy_count ?? 0, room?.config.medium_count ?? 0, room?.config.hard_count ?? 0]);
+  const [countInputs, setCountInputs] = useState<(number | '')[]>([
+    room?.config.easy_count || '', room?.config.medium_count || '', room?.config.hard_count || '',
+  ]);
   const [seconds, setSeconds] = useState(room?.config.duration_seconds ?? 900);
   let available = all;
   if (topic !== '') {
     available = topics.find((item) => item.topic_id === topic)?.available ?? null;
   }
+  const counts = countInputs.map(Number);
   const total = counts.reduce((sum, count) => sum + count, 0);
   const amount = [available?.easy ?? 0, available?.medium ?? 0, available?.hard ?? 0];
   const nameBytes = new TextEncoder().encode(name.trim()).length;
@@ -269,13 +273,16 @@ function RoomForm({ room, disabled, busy, message, submit, back, catalog, practi
         <h2>Phân bổ câu hỏi</h2><div className="difficulty-grid">
           {['Dễ', 'Trung bình', 'Khó'].map((label, index) => <div className="field" key={label}>
             <label htmlFor={`count-${index}`}>{label}</label>
-            <input id={`count-${index}`} name={`count_${index}`} type="number" required min="0" max={Math.min(100, amount[index])}
-              value={numberInput(counts[index])} onChange={(event) => setCounts((old) => old.map((value, at) => {
-                if (at === index) {
-                  return event.target.valueAsNumber;
-                }
-                return value;
-              }))} />
+            <input id={`count-${index}`} name={`count_${index}`} type="number" min="0" max={Math.min(100, amount[index])}
+              placeholder="0" value={countInputs[index]} onChange={(event) => {
+                const count = numberInput(event.currentTarget.valueAsNumber);
+                setCountInputs((previous) => previous.map((value, at) => {
+                  if (at === index) {
+                    return count;
+                  }
+                  return value;
+                }));
+              }} />
             <small>Có sẵn: {amount[index]} câu</small>
           </div>)}
         </div>
@@ -317,7 +324,7 @@ export function Rooms({ userId, connected, activity, onState }: {
   const [filter, setFilter] = useState<RoomState | ''>('');
   const [after, setAfter] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useNotice();
   const [listError, setListError] = useState('');
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
@@ -325,7 +332,7 @@ export function Rooms({ userId, connected, activity, onState }: {
   const [unresolved, setUnresolved] = useState(false);
   const [confirm, setConfirm] = useState<'cancel' | 'end' | null>(null);
   const [clock, setClock] = useState(performance.now());
-  const opened = useRef<string | null>(null);
+  const opened = useRef<{ roomId: string; published: boolean } | null>(null);
   const { snapshot, error } = useRoom(roomId, connected, version);
   const view = snapshot?.view ?? null;
   // Phòng cũ không được hiển thị trong lượt đọc đầu tiên của phòng mới.
@@ -396,12 +403,22 @@ export function Rooms({ userId, connected, activity, onState }: {
     if (!trusted || view === null) {
       return;
     }
-    if (view.room.state === 'RUNNING' && view.my_attempt_id !== null && opened.current !== roomId) {
-      opened.current = roomId;
+    const previous = opened.current;
+    if (view.room.state === 'RUNNING' && view.my_attempt_id !== null && previous?.roomId !== roomId) {
+      opened.current = { roomId: view.room.room_id, published: false };
       setScreen('exam');
     } else if (view.room.state === 'ENDED' || view.room.state === 'CANCELLED') {
+      // Chuyển từ sảnh sang điểm một lần để người dùng vẫn có thể quay về phòng.
+      const published = view.room.state === 'ENDED' && view.my_attempt_id !== null &&
+        previous !== null && previous.roomId === roomId && !previous.published;
+      if (published) {
+        opened.current = { roomId: view.room.room_id, published: true };
+      }
       setConfirm(null);
       setScreen((old) => {
+        if (published && old === 'lobby') {
+          return 'exam';
+        }
         if (old === 'edit' || (old === 'exam' && view.room.state === 'CANCELLED')) {
           return 'lobby';
         }
@@ -435,7 +452,7 @@ export function Rooms({ userId, connected, activity, onState }: {
     }
     writing.current = true;
     setBusy(true);
-    setMessage('');
+    setMessage(null);
     try {
       const reply = await run();
       if (!alive.current) {
@@ -443,9 +460,9 @@ export function Rooms({ userId, connected, activity, onState }: {
       }
       if (reply.ok) {
         success?.(reply);
-        setMessage('Máy chủ đã xác nhận thao tác.');
+        setMessage({ text: 'Máy chủ đã xác nhận thao tác.', autoDismiss: true });
       } else {
-        setMessage(roomError(reply));
+        setMessage({ text: roomError(reply) });
         if (reply.effect === 'UNKNOWN') {
           setUnresolved(true);
         }
@@ -454,13 +471,18 @@ export function Rooms({ userId, connected, activity, onState }: {
       // Lỗi đọc sau ACK không được biến một mutation đã xác nhận thành UNKNOWN.
       await syncActivity().catch(() => {
         if (alive.current) {
-          setMessage((old) => `${old} Chưa đồng bộ được hoạt động; hãy đọc lại.`);
+          const warning = 'Chưa đồng bộ được hoạt động; hãy đọc lại.';
+          if (reply.ok) {
+            setMessage({ text: `Thao tác đã được xác nhận. ${warning}` });
+          } else {
+            setMessage({ text: `${roomError(reply)} ${warning}` });
+          }
         }
       });
     } catch {
       if (alive.current) {
         setUnresolved(true);
-        setMessage('Chưa xác nhận kết quả thao tác. Hãy kiểm tra kết nối và đồng bộ lại.');
+        setMessage({ text: 'Chưa xác nhận kết quả thao tác. Hãy kiểm tra kết nối và đồng bộ lại.' });
       }
     } finally {
       writing.current = false;
@@ -476,15 +498,14 @@ export function Rooms({ userId, connected, activity, onState }: {
     setVersion((value) => value + 1);
     void syncActivity().catch(() => {
       if (alive.current) {
-        setMessage('Chưa đọc được hoạt động hiện tại.');
+        setMessage({ text: 'Chưa đọc được hoạt động hiện tại.' });
       }
     });
   }
 
-  /** @brief Mở snapshot bằng ID của phòng; bài thi luôn lấy my_attempt_id trong RoomView riêng. */
+  /** @brief Mở phòng theo ID, giữ phản hồi thao tác khi đồng bộ lại hoạt động. */
   function openRoom(id: string): void {
     setRoomId(id);
-    setMessage('');
     setScreen('lobby');
   }
 
@@ -505,22 +526,26 @@ export function Rooms({ userId, connected, activity, onState }: {
       onBack={() => setScreen('lobby')} onRefresh={refresh} onPersonal={() => setScreen('exam')} />;
   }
   if (screen === 'exam' && current && (view.room.state === 'RUNNING' || view.room.state === 'ENDED') && view.my_attempt_id) {
-    let onBoard: (() => void) | undefined;
-    if (host && view.room.state === 'ENDED') {
-      onBoard = () => setScreen('board');
+    if (view.room.state === 'ENDED') {
+      let onBoard: (() => void) | undefined;
+      if (host) {
+        onBoard = () => setScreen('board');
+      }
+      return <Results key={view.my_attempt_id} room={view} attemptId={view.my_attempt_id} released connected={connected}
+        remaining={0} onRefresh={refresh} onBack={() => setScreen('lobby')} onBoard={onBoard} />;
     }
     return <><div className="exam-room-tools"><span>{view.room.name}</span></div>
       <Exam key={view.my_attempt_id} backLabel="Về phòng thi" connected={connected} attemptId={view.my_attempt_id}
-        publication={{ room: view, remaining, onRefresh: refresh, onBoard }} onBack={() => setScreen('lobby')} /></>;
+        publication={{ room: view, remaining, onRefresh: refresh }} onBack={() => setScreen('lobby')} /></>;
   }
   if (screen === 'create' || (screen === 'edit' && editing !== null)) {
     let room: RoomSummary | null = null;
     if (screen === 'edit') {
       room = editing;
     }
-    return <RoomForm key={screen} catalog={catalog} room={room} disabled={blocked || (room !== null && !waiting)} busy={busy} message={message}
+    return <RoomForm key={screen} catalog={catalog} room={room} disabled={blocked || (room !== null && !waiting)} busy={busy} message={message?.text ?? ''}
       back={() => {
-        setMessage('');
+        setMessage(null);
         if (room === null) {
           setScreen('directory');
         } else {
@@ -541,17 +566,20 @@ export function Rooms({ userId, connected, activity, onState }: {
       <button className="secondary" disabled={!connected || busy} onClick={refresh}>Đồng bộ phòng</button></div>
     {!connected && <p className="notice" role="status">Mất kết nối. Không thể thao tác; mất mạng không làm bạn rời phòng.</p>}
     {unresolved && <p className="notice" role="status">Có thao tác phòng đang chờ hoặc chưa rõ kết quả. Tạm khóa thao tác ghi; không tự gửi lại.</p>}
-    {message && <p className="notice" role="alert">{message}</p>}
+    {message && <p className="notice" role={message.autoDismiss ? 'status' : 'alert'}>{message.text}</p>}
     {screen === 'directory' && <>
       <div className="room-toolbar"><label>Trạng thái <select name="room_state" aria-label="Trạng thái phòng" value={filter} onChange={(event) => {
         setFilter(event.target.value as RoomState | '');
         setAfter(null);
       }}><option value="">Tất cả</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         <button className="primary" disabled={blocked || activity.kind !== 'NONE'} onClick={() => {
-          setMessage('');
+          setMessage(null);
           setScreen('create');
         }}>Tạo phòng</button>
-        {activity.kind === 'ROOM' && activity.room_id !== null && <button className="secondary" onClick={() => openRoom(activity.room_id!)}>Về phòng hiện tại</button>}
+        {activity.kind === 'ROOM' && activity.room_id !== null && <button className="secondary" onClick={() => {
+          setMessage(null);
+          openRoom(activity.room_id!);
+        }}>Về phòng hiện tại</button>}
       </div>
       {listError && <p role="alert">{listError}</p>}
       {page === null && !listError && connected && <p role="status">Đang tải danh sách phòng…</p>}
@@ -561,7 +589,10 @@ export function Rooms({ userId, connected, activity, onState }: {
         <div className="room-card-body"><small>PHÒNG #{room.room_id}</small><h2>{room.name}</h2>
           <p>{room.config.easy_count + room.config.medium_count + room.config.hard_count} câu · {duration(room.config.duration_seconds * 1000)} · {room.member_count}/{room.capacity} người</p>
           <p className="muted">Chủ phòng: {room.owner.display_name} · @{room.owner.username}</p>
-          {(activity.room_id === room.room_id || room.owner.user_id === userId) && <button className="secondary" onClick={() => openRoom(room.room_id)}>Mở phòng</button>}
+          {(activity.room_id === room.room_id || room.owner.user_id === userId) && <button className="secondary" onClick={() => {
+            setMessage(null);
+            openRoom(room.room_id);
+          }}>Mở phòng</button>}
           {activity.room_id !== room.room_id && room.owner.user_id !== userId && <button className="primary"
             disabled={blocked || activity.kind !== 'NONE' || room.state !== 'WAITING' || room.member_count >= room.capacity}
             onClick={() => void mutate(() => window.desktop.joinRoom({ room_id: room.room_id }), () => openRoom(room.room_id))}>Tham gia</button>}
@@ -589,7 +620,7 @@ export function Rooms({ userId, connected, activity, onState }: {
             {host && view.room.state === 'WAITING' && <>
               <button className="secondary" disabled={blocked || !waiting} onClick={() => {
                 setEditing(view.room);
-                setMessage('');
+                setMessage(null);
                 setScreen('edit');
               }}>Sửa cấu hình</button>
               <button className="secondary" disabled={blocked || !waiting} onClick={() => setConfirm('cancel')}>Hủy phòng</button>

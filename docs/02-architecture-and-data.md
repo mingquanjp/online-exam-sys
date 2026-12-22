@@ -572,8 +572,9 @@ receipt cũ không làm UI mở lại bài hoặc phục hồi một lựa chọ
   Deadline đã đến vẫn khóa quyền sửa, dù lần chốt DB đang lỗi và phải xử lý lại.
 - Nộp sớm chỉ trả receipt/trạng thái. Endpoint kết quả, lịch sử và biểu đồ đều
   kiểm tra room ENDED. Không serialize thẳng hàng attempts chứa điểm thành phản hồi.
-- Chi tiết sau công bố chọn riêng dữ liệu cho phép: câu, lựa chọn và đúng/sai.
-  Không vô tình kèm correct_option_snapshot khi trả ORM/JSON.
+- Chi tiết sau công bố chỉ cho chính chủ xem lựa chọn và đúng/sai. Riêng câu sai
+  hoặc bỏ trống, `result.items` chọn thêm phương án đúng từ snapshot. Trang đề
+  `attempt.items` và bảng điểm phòng giữ DTO riêng.
 
 Không tạo bảng kết quả độc lập thứ hai: attempts là nguồn kết quả cuối. Một lần
 chốt DB và retry có receipt không được gọi là bảo đảm giao hàng exactly-once;

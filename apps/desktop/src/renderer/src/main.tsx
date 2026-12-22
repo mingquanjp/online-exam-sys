@@ -6,6 +6,7 @@ import { Exam } from './exam';
 import { QuestionBank } from './question-bank';
 import { ResultsHistory } from './results';
 import { PracticeSetup, Rooms } from './rooms';
+import { useNotice } from './use-notice';
 import authArt from './assets/auth-art.svg';
 import './styles.css';
 
@@ -286,7 +287,7 @@ function App() {
   const [status, setStatus] = useState<ClientStatus | null>(null);
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useNotice();
   const [loggingOut, setLoggingOut] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [confirmLocalLogout, setConfirmLocalLogout] = useState(false);
@@ -337,18 +338,20 @@ function App() {
     setLoggingOut(true);
     setUsername('');
     setMode('login');
-    setNotice('');
+    setNotice(null);
     let message = 'Đã đăng xuất trên máy này. Chưa xác nhận thu hồi phiên trên máy chủ.';
+    let confirmed = false;
     try {
       const reply = await window.desktop.logout();
       if (reply.ok && reply.body?.logged_out === true) {
         message = 'Đã đăng xuất. Máy chủ đã xác nhận thu hồi phiên.';
+        confirmed = true;
       }
     } catch {
       message = 'Chưa xác nhận đăng xuất. Hãy đóng ứng dụng để kết thúc phiên cục bộ.';
     } finally {
       if (mounted.current) {
-        setNotice(message);
+        setNotice({ text: message, autoDismiss: confirmed });
         setLoggingOut(false);
       }
       logoutInFlight.current = false;
@@ -364,11 +367,11 @@ function App() {
     try {
       const reply = await window.desktop.connect();
       if (mounted.current && !reply.ok) {
-        setNotice(authError(reply));
+        setNotice({ text: authError(reply) });
       }
     } catch {
       if (mounted.current) {
-        setNotice('Không kết nối được. Kiểm tra cấu hình hoặc mở lại ứng dụng.');
+        setNotice({ text: 'Không kết nối được. Kiểm tra cấu hình hoặc mở lại ứng dụng.' });
       }
     } finally {
       if (mounted.current) {
@@ -407,11 +410,11 @@ function App() {
         <p>Tham gia phòng thi cùng lớp hoặc tự luyện tập với ngân hàng câu hỏi trên mạng nội bộ.</p>
       </section>
       <section className="auth-panel" aria-label="Tài khoản"><div className="auth-inner">
-        {notice && <div className="notice" role="status">{notice}</div>}
+        {notice && <div className="notice" role="status">{notice.text}</div>}
         {status?.auth === 'REAUTH_REQUIRED' && <div className="notice" role="status">Phiên cần xác thực lại. Hãy đăng nhập và đồng bộ trạng thái; thao tác chưa xác nhận cần được đối chiếu trước khi gửi lại.</div>}
         <AuthForm key={mode} mode={mode} initialUsername={username} connected={connected}
           onSwitch={() => {
-            setNotice('');
+            setNotice(null);
             if (mode === 'login') {
               setMode('register');
             } else {
@@ -421,7 +424,7 @@ function App() {
           onRegistered={(value) => {
             setUsername(value);
             setMode('login');
-            setNotice('Tài khoản đã được tạo. Hãy đăng nhập để tiếp tục.');
+            setNotice({ text: 'Tài khoản đã được tạo. Hãy đăng nhập để tiếp tục.', autoDismiss: true });
           }} />
         <div className="server-status"><span className="status-dot" data-connected={connected} />
           <p role="status">{connectionText(status)}</p>
