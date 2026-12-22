@@ -95,10 +95,10 @@ export function Exam({ connected = true, backLabel = 'Về danh sách phòng', o
     if (props.publication) {
       parents.push({ label: `Phòng #${props.publication.room.room.room_id}`, onClick: props.onBack });
     }
-    return <main className="account-page"><section className="account-card">
+    return <section className="account-card">
       <Breadcrumbs onHome={onHome ?? props.onBack} parents={parents} current="Bài làm của bạn" />
       <p role="status">Mất kết nối. Đang chờ đồng bộ lại bài làm.</p>
-    </section></main>;
+    </section>;
   }
   return <ExamSession key={props.attemptId} {...props} onHome={onHome ?? props.onBack} backLabel={backLabel} />;
 }
@@ -443,11 +443,11 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
     breadcrumbParents.push({ label: `Phòng #${publication.room.room.room_id}`, onClick: onBack });
   }
   if (exam === null) {
-    return <main className="account-page"><section className="account-card">
+    return <section className="account-card">
       <Breadcrumbs onHome={onHome} parents={breadcrumbParents} current="Bài làm của bạn" />
       {error ? <><p role="alert">Chưa tải được bài làm. Hãy đồng bộ lại.</p>
         <button className="primary" onClick={refresh}>Đồng bộ lại</button></> : <p role="status">Đang tải bài làm…</p>}
-    </section></main>;
+    </section>;
   }
   const item = exam.items[position - 1];
   const draft = drafts.get(position);
@@ -494,7 +494,7 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
     status = `Đã lưu · ${confirmed.selected_option}`;
   }
 
-  return <main className="exam-page">
+  return <section className="exam-page" aria-label="Làm bài">
     <header className="exam-heading">
       <div><Breadcrumbs onHome={onHome} current="Bài làm của bạn" disabled={retrying || saving || submitting}
         parents={breadcrumbParents} />
@@ -568,7 +568,7 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
     </nav>
     {showSubmit && <SubmitDialog saved={saved.size} unresolved={drafts.size} blank={blank} total={exam.attempt.total_count}
       timedOut={seconds === 0} room={exam.attempt.room_id !== null} onCancel={() => setShowSubmit(false)} onConfirm={confirmSubmit} />}
-  </main>;
+  </section>;
 }
 
 /**

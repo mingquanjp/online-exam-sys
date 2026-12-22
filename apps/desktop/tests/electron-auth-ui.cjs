@@ -412,15 +412,15 @@ async function checkBankPagination() {
 async function checkAdminRecovery() {
   step = 'ADMIN reload opens the bank without exam navigation';
   await reload();
-  await waitFor(() => has('Xin chào, Seed Admin'));
+  await waitFor(() => showsAccountName('Seed Admin'));
   await waitFor(() => window.webContents.executeJavaScript('document.querySelectorAll(".bank-table tbody tr").length > 0'));
   assert.deepEqual(await window.webContents.executeJavaScript(`(() => ({
     navigation: [...document.querySelectorAll('.account-navigation button')].map(button => button.textContent.trim()),
     exams: document.querySelectorAll('.room-directory-toolbar, .room-studio, #history-title, .exam-page').length,
     homeTargets: document.querySelectorAll('#main').length,
     title: document.querySelector('h1').textContent.trim()
-  }))()`), { navigation: [], exams: 0, homeTargets: 1, title: 'Ngân hàng câu hỏi' });
-  await checkResponsive(window, 'admin-bank-home', ['.account-actions button', '.bank-filters select']);
+  }))()`), { navigation: ['Ngân hàng câu hỏi'], exams: 0, homeTargets: 1, title: 'Ngân hàng câu hỏi' });
+  await checkResponsive(window, 'admin-bank-home', ['.account-logout', '.bank-filters select']);
 
   step = 'ADMIN lost bank ACK survives renderer reload and reconnect';
   await clickBank('Quản lý chủ đề');
@@ -472,6 +472,12 @@ async function has(text) {
   return window.webContents.executeJavaScript(`document.body.textContent.includes(${JSON.stringify(text)})`);
 }
 
+/** @brief Kiểm đúng tên phiên đang hiển thị trong thanh tài khoản. */
+async function showsAccountName(name) {
+  return window.webContents.executeJavaScript(
+    `document.querySelector('.account-name')?.textContent === ${JSON.stringify(name)}`);
+}
+
 /** @brief Chờ renderer reload xong; cùng main/C tiếp tục sở hữu phiên. */
 async function reload() {
   const loaded = new Promise((done) => window.webContents.once('did-finish-load', done));
@@ -512,7 +518,7 @@ async function checkRecovery({ ClientBridge, executable, config }) {
   assert.ok(pending);
   step = 'reload with committed save awaiting ACK';
   await reload();
-  await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+  await waitFor(() => showsAccountName('Người dùng thứ hai'));
   const afterReload = await window.webContents.executeJavaScript('window.desktop.getPendingOperations()');
   assert.deepEqual(afterReload.items.find((item) => item.type === 'answer.save'), pending);
   assert.equal(bridge.child.pid, pid);
@@ -542,7 +548,7 @@ async function checkRecovery({ ClientBridge, executable, config }) {
   assert.equal(bridge.status.user, null);
   relay.resume();
   await waitFor(() => bridge.status.auth === 'AUTHENTICATED');
-  await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+  await waitFor(() => showsAccountName('Người dùng thứ hai'));
   bridge.options.onChanged = notify;
   // Màn Exam có sẵn có thể đã tra receipt; quan sát registry ngay ở event resume trước callback UI.
   assert.equal(resumedIntent?.status, 'UNKNOWN');
@@ -578,7 +584,7 @@ async function checkRecovery({ ClientBridge, executable, config }) {
   await waitFor(() => has('Đã kết nối máy chủ'));
   await fill({ username: 'ui_student', password: 'ui-fixture-pass' });
   await click('Đăng nhập');
-  await waitFor(() => has('Xin chào, Thí sinh UI'));
+  await waitFor(() => showsAccountName('Thí sinh UI'));
   assert.equal(await has('Người dùng thứ hai'), false);
 
   step = 'logout ACK lost has no false revoke confirmation';
@@ -599,7 +605,7 @@ async function checkRecovery({ ClientBridge, executable, config }) {
   step = 'login after lost logout ACK';
   await fill({ username: 'ui_other', password: 'ui-fixture-other' });
   await click('Đăng nhập');
-  await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+  await waitFor(() => showsAccountName('Người dùng thứ hai'));
 
   step = 'new instance separates old UNKNOWN';
   const oldInstance = bridge.status.server_instance_id;
@@ -620,7 +626,7 @@ async function checkRecovery({ ClientBridge, executable, config }) {
   ));
   await fill({ username: 'ui_other', password: 'ui-fixture-other' });
   await click('Đăng nhập');
-  await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+  await waitFor(() => showsAccountName('Người dùng thứ hai'));
   assert.deepEqual(bridge.getPendingOperations().items.filter((item) => item.operation_id !== null), []);
   console.log('PASS recovery UI: pending reload, one child/TCP, lost save ACK/resume, offline/lost-ACK logout, user switch, instance fence');
 }
@@ -822,7 +828,7 @@ app.whenReady().then(async () => {
     await waitFor(() => has('Tài khoản đã được tạo'));
     await fill({ password: 'ui-fixture-other' });
     await click('Đăng nhập');
-    await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+    await waitFor(() => showsAccountName('Người dùng thứ hai'));
     await waitFor(() => has('Chọn phòng bên dưới hoặc bắt đầu luyện tập.'));
     assert.equal(await has('Thí sinh UI'), false);
     if (!recovery) {

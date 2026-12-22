@@ -58,9 +58,20 @@ async function checkResponsive(window, name, selectors = []) {
             heights: [...nav.querySelectorAll('button')].map(button => button.getBoundingClientRect().height) };
         });
         const account = document.querySelector('.account-header');
+        const page = document.querySelector('.account-shell > .account-page');
+        let pageBounds = null;
+        if (page) {
+          const rect = page.getBoundingClientRect();
+          const style = getComputedStyle(page);
+          const left = rect.left + parseFloat(style.paddingLeft);
+          const right = rect.right - parseFloat(style.paddingRight);
+          pageBounds = { left, right, width: right - left };
+        }
         let accountLayout = null;
         if (account && visible(account)) {
-          const navigation = account.querySelector('.account-navigation');
+          const sidebar = document.querySelector('.account-sidebar');
+          const navigation = sidebar.querySelector('.account-navigation');
+          const sidebarRect = sidebar.getBoundingClientRect();
           const brand = account.querySelector('.brand').getBoundingClientRect();
           const actions = account.querySelector('.account-actions').getBoundingClientRect();
           const empty = document.querySelector('.activity[data-kind="NONE"]:not(:has(button))');
@@ -69,11 +80,13 @@ async function checkResponsive(window, name, selectors = []) {
           accountLayout = {
             connectionButtons: account.querySelectorAll('.account-connection button').length,
             role: account.dataset.role,
-            navigationLabels: [...(navigation?.querySelectorAll('button') ?? [])].map(button => button.textContent.trim()),
-            currentLabels: [...account.querySelectorAll('[aria-current="true"]')].map(button => button.textContent.trim()),
+            navigationLabels: [...navigation.querySelectorAll('button')].map(button => button.getAttribute('aria-label')),
+            currentLabels: [...navigation.querySelectorAll('[aria-current="page"]')].map(button => button.getAttribute('aria-label')),
+            labelled: [...sidebar.querySelectorAll('button')].every(button => button.getAttribute('aria-label')?.length > 0),
+            compact: !visible(navigation.querySelector('button span')),
+            hasLogout: Boolean(sidebar.querySelector('.account-logout')),
+            sidebarTop: sidebarRect.top, sidebarRight: sidebarRect.right,
             brandRight: brand.right, actionsLeft: actions.left,
-            navigationTop: navigation?.getBoundingClientRect().top ?? null,
-            brandBottom: brand.bottom, actionsBottom: actions.bottom,
             headerBottom: account.getBoundingClientRect().bottom,
             summaryTop: summary?.getBoundingClientRect().top ?? null,
             emptyVisible: empty && visible(empty),
@@ -98,7 +111,7 @@ async function checkResponsive(window, name, selectors = []) {
           const bounds = element => element?.getBoundingClientRect().toJSON();
           const question = document.querySelector('.result-question-content');
           resultLayout = {
-            summary: bounds(resultSummary), account: bounds(account),
+            summary: bounds(resultSummary), account: pageBounds,
             scoreLabel: bounds(resultSummary.querySelector('.results-summary-score h2')),
             countLabel: bounds(resultSummary.querySelector('.results-summary-count h2')),
             questionColumns: question && getComputedStyle(question).gridTemplateColumns.split(' ').length,
@@ -119,7 +132,7 @@ async function checkResponsive(window, name, selectors = []) {
             tiles: [...roster.children].map(tile => tile.getBoundingClientRect().toJSON()),
             rosterHeight: roster.clientHeight, rosterScrollHeight: roster.scrollHeight,
             workspace: document.querySelector('.rooms-workspace').getBoundingClientRect().toJSON(),
-            account: document.querySelector('.account-header').getBoundingClientRect().toJSON(),
+            account: pageBounds,
             headingBottom: document.querySelector('.room-heading').getBoundingClientRect().bottom,
             refreshInHeading: Boolean(document.querySelector('.room-heading > button')),
             refreshCount: [...document.querySelectorAll('.rooms-workspace button')].filter(button => button.textContent === 'Làm mới phòng').length };
@@ -134,7 +147,7 @@ async function checkResponsive(window, name, selectors = []) {
             contentTop: content.top, contentBottom: content.bottom,
             navTop: nav.top, navBottom: nav.bottom,
             pageHeight: document.documentElement.scrollHeight,
-            accountVisible: [...document.querySelectorAll('.account-header, .account-summary')].some(visible),
+            accountVisible: [...document.querySelectorAll('.account-header, .account-sidebar, .account-summary')].some(visible),
             statusInQuestion: Boolean(exam.querySelector('.exam-card > header .exam-status')),
           };
         }
@@ -152,7 +165,7 @@ async function checkResponsive(window, name, selectors = []) {
           probe.remove();
         }
         return { width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth,
-          overflow, historyRows, breadcrumbs, modalOpen: Boolean(document.querySelector("dialog[open]")), roomColumns, lobbyLayout, examLayout, accountLayout, resultLayout, setupLayout, artVisible: Boolean(auth && visible(auth)) };
+          contentWidth: pageBounds?.width ?? innerWidth, overflow, historyRows, breadcrumbs, modalOpen: Boolean(document.querySelector("dialog[open]")), roomColumns, lobbyLayout, examLayout, accountLayout, resultLayout, setupLayout, artVisible: Boolean(auth && visible(auth)) };
       })()`);
       const context = `${name} ${width}x${height}`;
       if (layout.resultLayout !== null) {
@@ -166,7 +179,7 @@ async function checkResponsive(window, name, selectors = []) {
         assert.equal(result.labelsVisible, true, `${context}: answer states need visible text`);
         if (result.questionColumns) {
           let expectedColumns = 2;
-          if (width <= 1000) {
+          if (layout.contentWidth <= 1000) {
             expectedColumns = 1;
           }
           assert.equal(result.questionColumns, expectedColumns, `${context}: question layout adapts to available width`);
@@ -178,7 +191,7 @@ async function checkResponsive(window, name, selectors = []) {
       assert.deepEqual(layout.overflow, [], `${context}: controls/text outside page`);
       if (layout.setupLayout !== null) {
         const { fields, preview, actions } = layout.setupLayout;
-        if (width > 980) {
+        if (layout.contentWidth > 780) {
           assert.ok(fields.right <= preview.left + 1 && Math.abs(fields.top - preview.top) <= 1, `${context}: room preview shares the form row`);
         } else {
           assert.ok(fields.bottom <= preview.top + 1, `${context}: room preview follows the compact form`);
@@ -192,19 +205,23 @@ async function checkResponsive(window, name, selectors = []) {
         assert.equal(lobby.refreshCount, 1, `${context}: one room refresh action`);
         assert.ok(lobby.headingBottom <= info.top, `${context}: heading overlaps room information`);
         if (lobby.active) {
-          assert.ok(members.right <= info.left + 1, `${context}: roster and exam configuration share a row`);
+          if (layout.contentWidth > 620) {
+            assert.ok(members.right <= info.left + 1, `${context}: roster and exam configuration share a row`);
+          } else {
+            assert.ok(members.bottom <= info.top + 1, `${context}: configuration follows roster at compact widths`);
+          }
           assert.ok(lobby.footer.bottom <= height + 1, `${context}: room actions end at ${lobby.footer.bottom}px`);
         } else {
           assert.ok(info.bottom <= members.top, `${context}: roster follows the shared overview`);
         }
         assert.ok(Math.abs(lobby.workspace.left - lobby.account.left) <= 1 &&
           Math.abs(lobby.workspace.right - lobby.account.right) <= 1,
-        `${context}: room uses the same page gutters as the account header`);
+        `${context}: room uses the main content gutters`);
         assert.ok(lobby.rosterScrollHeight <= lobby.rosterHeight + 1,
           `${context}: roster uses page scrolling instead of a nested scrollbar`);
         assert.ok(lobby.tiles.every(tile => tile.left >= members.left && tile.right <= members.right + 1 &&
           (lobby.active || tile.width <= 380)), `${context}: member tiles fit inside the shared grid`);
-        if (lobby.tiles.length > 1 && (!lobby.active || width > 900)) {
+        if (lobby.tiles.length > 1 && (!lobby.active || layout.contentWidth > 900)) {
           assert.ok(lobby.tiles[1].left > lobby.tiles[0].left && lobby.tiles[1].top === lobby.tiles[0].top,
             `${context}: roster uses available desktop width for multiple columns`);
         }
@@ -222,7 +239,7 @@ async function checkResponsive(window, name, selectors = []) {
         }
         assert.ok(row.metrics[0].right <= row.metrics[1].left, `${context}: metric columns overlap`);
         assert.ok(Math.abs(row.button.left - first.button.left) <= 1, `${context}: action column must align`);
-        if (width > 900) {
+        if (layout.contentWidth > 900) {
           assert.ok(row.meta.right <= row.metrics[0].left && row.metrics[1].right <= row.button.left,
             `${context}: desktop history columns overlap`);
         } else {
@@ -249,8 +266,8 @@ async function checkResponsive(window, name, selectors = []) {
         const account = layout.accountLayout;
         assert.equal(account.connectionButtons, 0, `${context}: connection status must not duplicate page refresh controls`);
         if (account.role === 'ADMIN') {
-          assert.deepEqual(account.navigationLabels, [], `${context}: admin must not have exam navigation`);
-          assert.deepEqual(account.currentLabels, [], `${context}: bank has no redundant single-item navigation`);
+          assert.deepEqual(account.navigationLabels, ['Ngân hàng câu hỏi'], `${context}: admin sidebar only exposes the bank`);
+          assert.deepEqual(account.currentLabels, ['Ngân hàng câu hỏi'], `${context}: bank is the current admin section`);
         } else {
           assert.deepEqual(account.navigationLabels, ['Phòng thi', 'Luyện tập cá nhân', 'Lịch sử cá nhân'],
             `${context}: primary navigation must stay consistent`);
@@ -271,10 +288,10 @@ async function checkResponsive(window, name, selectors = []) {
         if (account.emptyVisible !== null) {
           assert.equal(account.emptyVisible, false, `${context}: idle activity must not occupy a card`);
         }
-        if (width <= 1100 && account.navigationTop !== null) {
-          assert.ok(account.navigationTop >= Math.max(account.brandBottom, account.actionsBottom),
-            `${context}: narrow header navigation needs its own row`);
-        }
+        assert.ok(account.labelled && account.hasLogout, `${context}: sidebar controls retain accessible names`);
+        assert.equal(account.compact, width <= 1050, `${context}: sidebar labels collapse on compact windows`);
+        assert.ok(account.sidebarTop >= account.headerBottom - 1 && account.sidebarRight < width / 2,
+          `${context}: sidebar sits below the header at the left edge`);
       }
       if (layout.examLayout !== null) {
         const exam = layout.examLayout;

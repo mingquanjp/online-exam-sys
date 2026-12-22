@@ -1,6 +1,7 @@
-import { StrictMode, useEffect, useRef, useState, type ReactNode } from 'react';
+import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ClientStatus, CurrentState, RoomConfig } from '../../shared/desktop-api';
+import { AccountShell, AppBrand, type AccountSection } from './account-shell';
 import { AuthForm, authError } from './auth-form';
 import { Exam } from './exam';
 import { QuestionBank } from './question-bank';
@@ -53,45 +54,21 @@ function LogoutDialog({ onCancel, onConfirm, description = 'Bài đã lưu vẫn
 }
 
 /**
- * @brief Dùng chung header tài khoản và trạng thái kết nối; caller cung cấp điều hướng đúng vai trò.
- * @param props Phiên từ bridge, điều hướng giao diện và callback mở xác nhận đăng xuất.
- * @returns Header dùng chung cho USER và ADMIN.
- */
-function AccountHeader({ status, navigation, logoutDisabled = false, onLogout }: {
-  status: ClientStatus; navigation?: ReactNode; logoutDisabled?: boolean; onLogout(): void;
-}) {
-  const connected = status.transport === 'CONNECTED';
-  return <header className="account-header" data-role={status.user?.role}>
-    <a className="brand" href="#main">◈ <span>Online Exam</span></a>
-    {navigation}
-    <div className="account-actions">
-      <div className="account-identity">
-        <p className="account-name" title={status.user?.display_name}>Xin chào, {status.user?.display_name}</p>
-        <p className="account-username">@{status.user?.username}</p>
-      </div>
-      <button className="secondary" disabled={logoutDisabled} onClick={onLogout}>Đăng xuất</button>
-    </div>
-    <div className="account-connection">
-      <p className="connection" role="status"><span className="status-dot" data-connected={connected} aria-hidden="true" />{connectionText(status)}</p>
-    </div>
-  </header>;
-}
-
-/**
- * @brief ADMIN mở thẳng ngân hàng, không gắn màn thi hoặc đồng bộ activity dành cho USER.
- * @param props Phiên đã xác thực và callback logout hiện có; pending/reconnect vẫn do bridge quản lý.
- * @returns Màn ngân hàng hoặc trạng thái kết nối, không gắn các màn thi.
+ * @brief ADMIN dùng sidebar chung, chỉ gắn ngân hàng; recovery vẫn do bridge quản lý.
+ * @param props Phiên đã xác thực và callback logout hiện có.
+ * @returns Workspace ngân hàng hoặc trạng thái kết nối theo phiên ADMIN.
  */
 function AdminAccount({ status, onLogout }: { status: ClientStatus; onLogout(): void }) {
   const [confirm, setConfirm] = useState(false);
   const connected = status.transport === 'CONNECTED';
-  return <main className="account-page" id="main">
-    <AccountHeader status={status} onLogout={() => setConfirm(true)} />
+  return <AccountShell user={status.user} connected={connected} connection={connectionText(status)} active="bank"
+    disabled={{ rooms: true, practice: true, history: true, bank: true }} logoutDisabled={false}
+    onSelect={() => {}} onLogout={() => setConfirm(true)}>
     {connected && <QuestionBank api={window.desktop} />}
     {!connected && <p className="notice" role="status">{connectionText(status)}</p>}
     {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout}
       description="Bạn có thể đăng nhập lại để tiếp tục quản lý ngân hàng câu hỏi." />}
-  </main>;
+  </AccountShell>;
 }
 
 /**
@@ -259,20 +236,18 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
   const attemptId = snapshot?.activity.attempt_id ?? unconfirmedAttempt ?? recentPractice;
   const accountAttempt = snapshot?.activity.kind === 'PRACTICE' ||
     (snapshot?.activity.kind === 'NONE' && attemptId !== null);
-  if (connected && !loading && error === '' && examOpen && attemptId && accountAttempt) {
-    return <Exam key={attemptId} attemptId={attemptId} onBack={() => {
-      setExamOpen(false);
-      setRevision((value) => value + 1);
-    }} />;
-  }
-
   /**
    * @brief Chuyển vùng giao diện; không tạo/rời phòng, bắt đầu bài hoặc gọi API nghiệp vụ.
-   * @param section Mục giao diện được chọn trên header.
+   * @param section Mục giao diện được chọn trên sidebar.
    */
-  function showSection(section: 'rooms' | 'practice' | 'history'): void {
+  function showSection(section: AccountSection): void {
     setPracticeOpen(section === 'practice');
     setHistoryOpen(section === 'history');
+    if (examOpen) {
+      setExamOpen(false);
+      setRevision((value) => value + 1);
+    }
+    window.scrollTo(0, 0);
   }
 
   const inRoom = snapshot?.activity.kind === 'ROOM';
@@ -280,34 +255,11 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
   if (snapshot?.activity.kind === 'PRACTICE') {
     activity = `Bạn đang có lượt luyện tập #${snapshot.activity.attempt_id}.`;
   }
-  // Header của form luyện tập giữ cùng khóa busy với nút quay lại trong form.
+  // Sidebar giữ cùng khóa busy với nút quay lại trong form luyện tập.
   const navigationBusy = practiceOpen && practicePending;
-  const header = <AccountHeader status={status} logoutDisabled={navigationBusy} onLogout={() => setConfirm(true)}
-    navigation={
-      <nav className="account-navigation" aria-label="Chức năng chính">
-        <button aria-current={!practiceOpen && !historyOpen} disabled={navigationBusy}
-          onClick={() => showSection('rooms')}>Phòng thi</button>
-        <button aria-current={practiceOpen}
-          disabled={!(snapshot?.activity.kind === 'NONE' && connected && !loading && !practicePending)}
-          onClick={() => showSection('practice')}>Luyện tập cá nhân</button>
-        <button aria-current={historyOpen} disabled={navigationBusy || !(connected && snapshot?.activity.kind === 'NONE')}
-          onClick={() => showSection('history')}>Lịch sử cá nhân</button>
-      </nav>
-    } />;
-  if (connected && practiceOpen && snapshot?.activity.kind === 'NONE') {
-    return <main className="account-page" id="main">{header}
-      <PracticeSetup busy={practicePending} message={practiceMessage} onStart={(config: RoomConfig) => startPractice({ config })}
-        onBack={() => setPracticeOpen(false)} />
-      {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
-    </main>;
-  }
-  if (connected && historyOpen) {
-    return <main className="account-page" id="main">{header}<ResultsHistory onHome={() => setHistoryOpen(false)} />
-      {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
-    </main>;
-  }
-  return <main className="account-page" id="main">
-    {header}
+  const canLeaveForPersonal = connected && snapshot?.activity.kind === 'NONE';
+  let section: AccountSection = 'rooms';
+  let content = <>
     {(!inRoom || loading || error !== '' || practicePending) && <section className="account-summary" aria-label="Hoạt động hiện tại">
       <div className="account-activity">
         {loading && <p role="status">Đang đồng bộ hoạt động từ máy chủ…</p>}
@@ -329,8 +281,25 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
       </div>
     </section>}
     {snapshot && connected && !loading && error === '' && <Rooms userId={snapshot.user.user_id} connected={connected} activity={snapshot.activity} onState={setSnapshot} />}
+  </>;
+  if (connected && !loading && error === '' && examOpen && attemptId && accountAttempt) {
+    section = 'practice';
+    content = <Exam key={attemptId} attemptId={attemptId} onBack={() => showSection('rooms')} />;
+  } else if (practiceOpen && canLeaveForPersonal) {
+    section = 'practice';
+    content = <PracticeSetup busy={practicePending} message={practiceMessage} onStart={(config: RoomConfig) => startPractice({ config })}
+      onBack={() => showSection('rooms')} />;
+  } else if (connected && historyOpen) {
+    section = 'history';
+    content = <ResultsHistory onHome={() => showSection('rooms')} />;
+  }
+  return <AccountShell user={status.user} connected={connected} connection={connectionText(status)} active={section}
+    disabled={{ rooms: navigationBusy, practice: !canLeaveForPersonal || loading || practicePending,
+      history: navigationBusy || !canLeaveForPersonal, bank: !connected || navigationBusy }}
+    logoutDisabled={navigationBusy} onSelect={showSection} onLogout={() => setConfirm(true)}>
+    {content}
     {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
-  </main>;
+  </AccountShell>;
 }
 
 /** @brief Điều phối màn tài khoản trên bridge hiện có; React không mở socket hoặc tự lưu phiên. */
@@ -455,7 +424,7 @@ function App() {
     (status.transport === 'RECONNECTING' || status.auth === 'PENDING' ||
       (status.transport === 'DISCONNECTED' && status.server_instance_id !== null));
   return <div className="auth-page">
-    <header className="auth-header"><a className="brand" href="#main">◈ <span>Online Exam</span></a><span>THI TRẮC NGHIỆM · NHÓM 4</span></header>
+    <header className="auth-header"><AppBrand /><span>THI TRẮC NGHIỆM · NHÓM 4</span></header>
     <main className="auth-layout" id="main" data-register={mode === 'register'}>
       <section className="auth-art" aria-label="Giới thiệu Online Exam">
         <span className="art-tag">Online Exam · Học tập cùng nhau</span>

@@ -22,7 +22,8 @@ button, input { transition: border-color .15s, background .15s; }
 button:focus-visible, a:focus-visible { outline: 3px solid #a7a5e2; outline-offset: 3px; }
 .brand { display: inline-flex; align-items: center; gap: 9px; font-size: 23px; font-weight: 750; color: var(--primary); text-decoration: none; }
 .auth-page { min-height: 100dvh; display: flex; flex-direction: column; }
-.auth-header, .account-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding-block: 20px; }
+.auth-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding-block: 20px; }
+.brand img { display: block; width: 174px; height: auto; }
 .auth-header { width: min(100%, var(--auth-max)); margin-inline: auto; padding-inline: var(--page-gutter); }
 .auth-header > span { font-size: 11px; letter-spacing: .12em; color: var(--muted); }
 .auth-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, var(--auth-max)); margin: auto; padding: 16px var(--page-gutter); min-height: 570px; }
@@ -79,17 +80,75 @@ h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.025em; line-height: 1.2
 .status-dot[data-connected="true"] { background: #3f8c64; }
 footer { color: #85838d; text-align: center; font-size: 11px; padding: 20px; }
 .account-page { width: min(100%, var(--page-max)); margin: auto; padding: 0 var(--page-gutter) 32px; }
-.account-header { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 12px 24px; padding: 20px 0 12px; border-bottom: 1px solid var(--line); }
-.account-navigation, .account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
-.account-navigation button { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 14px; font-weight: 650; }
-.account-navigation [aria-current="true"], .account-actions [aria-current="true"] { color: var(--primary); background: #edecfb; }
-.account-navigation button:hover:not(:disabled) { color: var(--primary); background: #edecfb; }
-.account-actions { grid-column: 3; justify-content: flex-end; }
+.account-shell {
+  --sidebar-width: 216px;
+  --topbar-height: 64px;
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-rows: var(--topbar-height) 1fr;
+  min-height: 100dvh;
+}
+.account-shell > .account-page { min-width: 0; margin: 0 auto; container: account-content / inline-size; }
+.account-header {
+  grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 var(--page-gutter);
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+.account-header .brand { flex: 0 0 auto; }
+.account-sidebar {
+  position: sticky;
+  top: var(--topbar-height);
+  height: calc(100dvh - var(--topbar-height));
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  overflow-y: auto;
+  padding: 14px 12px;
+  border-right: 1px solid var(--line);
+}
+.account-navigation { display: grid; gap: 6px; }
+.account-navigation button, .account-logout {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 44px;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #505166;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+.account-navigation svg, .account-logout svg {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.account-navigation [aria-current="page"],
+.account-sidebar button:hover:not(:disabled) { color: var(--primary); background: #edecfb; }
+.account-logout { margin-top: auto; }
+.account-actions { display: flex; align-items: center; justify-content: flex-end; gap: 16px; min-width: 0; }
 .account-identity { min-width: 0; max-width: 250px; overflow-wrap: anywhere; }
 .account-identity p { margin: 0; }
 .account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; }
 .account-username { color: var(--muted); font-size: 12px; }
-.account-connection { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
+.account-connection { padding-right: 16px; border-right: 1px solid var(--line); }
 .account-connection .connection { display: flex; align-items: center; gap: 7px; margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
 .account-card { margin-top: 24px; background: white; border: 1px solid var(--line); border-radius: 20px; padding: 32px; }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .12em; color: var(--primary); display: block; margin-bottom: 12px; }
@@ -102,12 +161,12 @@ dialog::backdrop { background: #25263a66; }
 dialog h2 { margin-top: 0; font-size: 23px; }
 dialog p { color: var(--muted); font-size: 14px; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 24px; }
-/* Khi header không đủ rộng, điều hướng có hàng riêng thay vì ép nhỏ chữ/nút. */
-@media (max-width: 1100px) {
-  .account-header { grid-template-columns: auto minmax(0, 1fr); gap: 12px 20px; }
-  .account-actions { grid-column: 2; }
-  .account-navigation { grid-column: 1 / -1; grid-row: 2; }
-  .account-connection { justify-content: flex-start; }
+/* Nút thu gọn vẫn có tên truy cập và vùng bấm như bản rộng. */
+@media (max-width: 1050px) {
+  .account-shell { --sidebar-width: 64px; }
+  .account-sidebar { padding-inline: 8px; }
+  .account-sidebar button { justify-content: center; padding-inline: 0; }
+  .account-sidebar button span { display: none; }
 }
 @media (max-width: 900px) {
   .auth-header { padding-block: 16px; }

@@ -118,12 +118,12 @@
 .submission-clock strong { color: var(--primary); font-size: 2rem; line-height: 1.15; }
 .submission-room > button { width: 100%; }
 .submission-footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
-@media (max-width: 900px) {
+@container account-content (max-width: 900px) {
   .submission-grid { grid-template-columns: minmax(0, 1fr) minmax(0, .75fr); }
   .results-submission { grid-template-columns: minmax(0, 1fr); }
   .results-submission img { display: none; }
 }
-@media (max-width: 700px) {
+@container account-content (max-width: 700px) {
   .submission-grid { grid-template-columns: minmax(0, 1fr); }
 }
 .results-tag {
@@ -147,7 +147,7 @@
 .results-table th small { display: block; font-weight: 400; color: #656679; }
 .results-table td strong { color: #4645a8; }
 .results-board input { max-width: 100%; }
-@media (max-width: 900px) {
+@container account-content (max-width: 900px) {
   .results-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .results-summary > .results-summary-meta { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); margin: 0 24px; padding: 16px 0; }
 }
@@ -186,10 +186,10 @@
 .result-pagination { margin-bottom: 0; gap: 6px; }
 .result-pagination .result-page-number { min-width: 40px; padding-inline: 10px; }
 .result-pagination [aria-current="page"] { color: var(--primary); background: #edecfb; border-color: #d6d3f1; }
-@media (max-width: 1000px) {
+@container account-content (max-width: 1000px) {
   .result-question-content { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
-@media (max-width: 600px) {
+@container account-content (max-width: 600px) {
   .results-summary > div { padding: 16px; }
   .results-summary > .results-summary-meta { margin-inline: 16px; }
   .results-summary .results-score { font-size: 2.25rem; }
@@ -210,12 +210,12 @@
 .history-metric strong { display: block; white-space: nowrap; }
 .history-score strong { color: var(--primary); }
 .history-list button { justify-self: stretch; }
-@media (max-width: 900px) {
+@container account-content (max-width: 900px) {
   .history-list li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 11rem; }
   .history-meta { grid-column: 1 / -1; }
   .history-list .history-metric { text-align: left; }
 }
-@media (max-width: 600px) {
+@container account-content (max-width: 600px) {
   .history-list li { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .history-list button { grid-column: 1 / -1; justify-self: start; }
 }
