@@ -144,7 +144,8 @@ app.whenReady().then(async () => {
     const window = new BrowserWindow({ width: 1120, height: 760, show: false,
       webPreferences: { preload: resolve(__dirname, '../out/preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
     const client = { window, bridge: null, failStart: false, waitingExpired: false, unknownCreate: false, pendingFixture: null, holdSave: false, releaseSave: null, rejectState: false,
-      dropDomain: false, resultPending: false };
+      dropDomain: false, resultPending: false, holdCancel: false, releaseCancel: null, unknownCancel: false,
+      cancelReason: undefined };
     const bridge = new ClientBridge({ executable: resolve(root, 'build/dev/bin/exam-client'), args: ['--config', configPath], config,
       onChanged: (kind) => {
         if (!window.isDestroyed()) {
@@ -180,6 +181,18 @@ app.whenReady().then(async () => {
           ok: false, effect: 'NONE', replayed: false, body: null,
           error: { code: 'INSUFFICIENT_QUESTIONS', message: 'ignored', retry_after_ms: null, details: { available: { easy: 0, medium: 0, hard: 0 } } } });
       }
+      if (type === 'room.cancel' && client.holdCancel) {
+        client.holdCancel = false;
+        // Giữ trước gửi và sau ACK để kiểm busy khi event đã công bố CANCELLED.
+        return new Promise((done, reject) => {
+          client.releaseCancel = () => {
+            client.releaseCancel = null;
+            void request(type, body).then((reply) => {
+              client.releaseCancel = () => done(reply);
+            }, reject);
+          };
+        });
+      }
       const result = request(type, body);
       if (type === 'answer.save' && client.holdSave) {
         return result.then((reply) => new Promise((done) => {
@@ -194,12 +207,25 @@ app.whenReady().then(async () => {
           return reply;
         });
       }
-      if (type === 'room.create' && client.unknownCreate) {
+      if (type === 'room.get' && client.cancelReason !== undefined) {
+        return result.then((reply) => {
+          if (reply.ok && reply.body.room.state === 'CANCELLED') {
+            return { ...reply, body: { ...reply.body, room: { ...reply.body.room, cancel_reason: client.cancelReason } } };
+          }
+          return reply;
+        });
+      }
+      if ((type === 'room.create' && client.unknownCreate) || (type === 'room.cancel' && client.unknownCancel)) {
         client.unknownCreate = false;
+        client.unknownCancel = false;
         return result.then((reply) => {
           assert.equal(reply.ok, true);
+          let resourceId = null;
+          if (type === 'room.cancel') {
+            resourceId = body.room_id;
+          }
           client.pendingFixture = { request_id: reply.request_id, operation_id: reply.operation_id,
-            type, server_instance_id: bridge.status.server_instance_id, resource_id: null,
+            type, server_instance_id: bridge.status.server_instance_id, resource_id: resourceId,
             position: null, selected_option: null, status: 'UNKNOWN' };
           return { ...reply, ok: false, effect: 'UNKNOWN', body: null,
             error: { code: 'LOCAL_TIMEOUT', message: 'ignored', retry_after_ms: null, details: {} } };
@@ -265,6 +291,13 @@ app.whenReady().then(async () => {
     step = 'history pagination';
     const { checkHistoryPagination } = require('./fixtures/history-pagination.cjs');
     await checkHistoryPagination({ member, click, waitFor, checkResponsive });
+    failed = false;
+    return;
+  }
+  if (process.env.EXAM_CANCELLATION_UI === '1') {
+    const { checkCancellationFeedback } = require('./fixtures/cancellation-feedback.cjs');
+    await checkCancellationFeedback({ host, click, fill, waitFor, has, checkpoint, requests, checkResponsive,
+      channels: CHANNELS, setStep: (value) => { step = value; } });
     failed = false;
     return;
   }
@@ -395,9 +428,9 @@ app.whenReady().then(async () => {
   await checkpoint(host, 'Hạn chờ còn');
   await checkpoint(host, 'TCP và framing');
   step = 'room ACK notice is shown in the lobby';
-  await checkpoint(host, 'Máy chủ đã xác nhận thao tác.');
+  await checkpoint(host, 'Đã tạo phòng.');
   step = 'room ACK notice expires without leaving the lobby';
-  await waitFor(async () => !await has(host, 'Máy chủ đã xác nhận thao tác.'));
+  await waitFor(async () => !await has(host, 'Đã tạo phòng.'));
   assert.equal(await has(host, 'Hạn chờ còn'), true);
   assert.equal(requests.filter((item) => item.type === 'room.create').length, creates + 1);
   const state = await host.bridge.request('state.get', {});
@@ -795,21 +828,24 @@ app.whenReady().then(async () => {
   const expiredControls = await host.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')]
     .filter(x => ['Bắt đầu thi','Sửa cấu hình','Hủy phòng'].includes(x.textContent.trim())).map(x=>x.disabled)`);
   assert.deepEqual(expiredControls, [true, true, true]);
-  assert.equal(await has(host, 'Phòng đã hủy;'), false);
+  assert.equal(await host.window.webContents.executeJavaScript('document.querySelector(".room-cancelled") !== null'), false);
   host.waitingExpired = false;
   await click(host, 'Làm mới phòng');
   host.rejectState = true;
   await click(host, 'Hủy phòng');
-  await click(host, 'Xác nhận', 'dialog');
-  await checkpoint(host, 'Phòng đã hủy; không phát sinh bài hoặc điểm.');
-  await checkpoint(host, 'Chưa đồng bộ được hoạt động; hãy đọc lại.');
+  await click(host, 'Hủy phòng', 'dialog');
+  await checkpoint(host, 'Không có bài làm hoặc điểm được tạo.');
+  await checkpoint(host, 'Đã hủy phòng. Chưa cập nhật được hoạt động.');
+  assert.equal(await host.window.webContents.executeJavaScript('document.querySelector(".room-feedback.warning")?.getAttribute("role")'), 'alert');
   assert.equal(await has(host, 'Có thao tác phòng đang chờ hoặc chưa rõ kết quả.'), false,
     'read failure after an APPLIED ACK must not invent an UNKNOWN write');
   await new Promise((done) => setTimeout(done, 6300));
-  assert.equal(await has(host, 'Chưa đồng bộ được hoạt động; hãy đọc lại.'), true);
+  assert.equal(await has(host, 'Đã hủy phòng. Chưa cập nhật được hoạt động.'), true);
   host.rejectState = false;
   await click(host, 'Làm mới phòng');
   assert.equal((await host.bridge.request('state.get', {})).body.activity.kind, 'NONE');
+  await checkResponsive(host.window, 'room-cancelled-read-warning', ['.room-feedback', '.room-cancelled button']);
+
   step = 'UNKNOWN create: committed response lost, no duplicate mutation on sync/reload';
   await click(host, 'Phòng thi', '.breadcrumbs');
   await fill(host, { room_state: 'ENDED' });

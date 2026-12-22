@@ -49,6 +49,8 @@ h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.025em; line-height: 1.2
 .primary, .secondary { border-radius: 9px; min-height: 42px; padding: 10px 17px; font-size: 14px; font-weight: 650; }
 .primary { border: 1px solid var(--primary); background: var(--primary); color: white; }
 .primary:hover:not(:disabled) { background: #3d40a5; }
+.primary.danger { background: #a13b46; border-color: #a13b46; }
+.primary.danger:hover:not(:disabled) { background: #832d37; }
 .secondary { border: 1px solid var(--line); background: white; color: #3d3e58; }
 .secondary:hover { background: #f5f4fc; }
 .submit { width: 100%; display: flex; justify-content: space-between; align-items: center; margin-top: 22px; }
@@ -65,6 +67,7 @@ h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.025em; line-height: 1.2
 .switch-auth { margin-top: 20px; text-align: center; font-size: 13px; color: var(--muted); }
 .notice { padding: 11px 13px; border: 1px solid #e7dec9; border-radius: 9px; background: #faf0df; color: #84541b; font-size: 13px; margin-bottom: 16px; overflow-wrap: anywhere; }
 .notice.error { background: #fae9eb; border-color: #efd2d8; color: #a13b46; }
+.notice.success { background: #e8f4ec; border-color: #c9e4d3; color: #276344; }
 .feedback { font-size: 12px; color: var(--muted); }
 .server-status { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line); margin-top: 24px; padding-top: 16px; font-size: 12px; color: var(--muted); }
 .server-status p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }

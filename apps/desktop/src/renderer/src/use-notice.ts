@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 const NOTICE_DURATION_MS = 6000;
 
-type Notice = { text: string; autoDismiss?: boolean };
+type Notice = { text: string; autoDismiss?: boolean; tone?: 'success' | 'warning' | 'error' };
 
 /**
  * @brief Chỉ tự ẩn phản hồi được đánh dấu.
