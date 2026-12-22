@@ -118,12 +118,12 @@ export function Results({ room, attemptId, released, connected, remaining, final
   const config = room?.room.config;
 
   if (history) {
-    return <ResultsHistory onBack={() => setHistory(false)} />;
+    return <ResultsHistory backLabel="← Về kết quả" onBack={() => setHistory(false)} />;
   }
 
   return <section className="results-page" aria-labelledby="results-title">
     <header className="results-heading">
-      <div><button className="link" onClick={onBack}>{backLabel}</button><h1 id="results-title" aria-live="polite">{title}</h1></div>
+      <div className="page-heading"><button className="link page-back" onClick={onBack}>{backLabel}</button><h1 id="results-title" aria-live="polite">{title}</h1></div>
       <div className="results-actions">
         <button className="secondary" disabled={!connected} onClick={() => {
           onRefresh?.();
@@ -213,12 +213,12 @@ export function Results({ room, attemptId, released, connected, remaining, final
 
 /**
  * @brief Xem chi tiết bằng màn điểm hiện có và giữ trang lịch sử khi quay lại.
- * @param props Callback quay về màn gọi.
+ * @param props Callback và nhãn quay về màn gọi; mặc định là danh sách phòng.
  */
-export function ResultsHistory({ onBack }: { onBack(): void }) {
+export function ResultsHistory({ onBack, backLabel = '← Về danh sách phòng' }: { onBack(): void; backLabel?: string }) {
   const [selected, setSelected] = useState<string | null>(null);
   return <>
-    <div hidden={selected !== null}><ResultHistoryList onBack={onBack} onSelect={setSelected} /></div>
+    <div hidden={selected !== null}><ResultHistoryList onBack={onBack} onSelect={setSelected} backLabel={backLabel} /></div>
     {selected !== null && <Results key={selected} room={null} attemptId={selected} released connected
       remaining={0} historyEnabled={false} backLabel="← Về lịch sử" onBack={() => setSelected(null)} />}
   </>;

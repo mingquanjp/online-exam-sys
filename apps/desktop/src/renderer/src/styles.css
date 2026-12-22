@@ -53,6 +53,8 @@ h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.025em; line-height: 1.2
 .secondary:hover { background: #f5f4fc; }
 .submit { width: 100%; display: flex; justify-content: space-between; align-items: center; margin-top: 22px; }
 .link { color: var(--primary); border: 0; padding: 3px; background: transparent; font-weight: 650; font-size: inherit; }
+.page-back { display: flex; align-items: center; width: fit-content; max-width: 100%; min-height: 36px; margin: 0 0 8px; padding: 4px 0; font-size: 14px; line-height: 1.5; text-align: left; }
+.page-heading h1 { margin: 0; }
 .switch-auth { margin-top: 20px; text-align: center; font-size: 13px; color: var(--muted); }
 .notice { padding: 11px 13px; border: 1px solid #e7dec9; border-radius: 9px; background: #faf0df; color: #84541b; font-size: 13px; margin-bottom: 16px; overflow-wrap: anywhere; }
 .notice.error { background: #fae9eb; border-color: #efd2d8; color: #a13b46; }
@@ -65,7 +67,19 @@ h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.025em; line-height: 1.2
 .status-dot[data-connected="true"] { background: #3f8c64; }
 footer { color: #85838d; text-align: center; font-size: 11px; padding: 20px; }
 .account-page { width: min(100%, var(--page-max)); margin: auto; padding: 0 var(--page-gutter) 32px; }
-.account-header { padding: 24px 0; }
+.account-header { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 12px 24px; padding: 20px 0 12px; border-bottom: 1px solid var(--line); }
+.account-navigation, .account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.account-navigation button { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 14px; font-weight: 650; }
+.account-navigation [aria-current="true"], .account-actions [aria-current="true"] { color: var(--primary); background: #edecfb; }
+.account-navigation button:hover:not(:disabled) { color: var(--primary); background: #edecfb; }
+.account-actions { grid-column: 3; justify-content: flex-end; }
+.account-identity { min-width: 0; max-width: 250px; overflow-wrap: anywhere; }
+.account-identity p { margin: 0; }
+.account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; }
+.account-username { color: var(--muted); font-size: 12px; }
+.account-connection { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
+.account-connection .connection { display: flex; align-items: center; gap: 7px; margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+.account-connection .link { font-size: 12px; }
 .account-card { margin-top: 24px; background: white; border: 1px solid var(--line); border-radius: 20px; padding: 32px; }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .12em; color: var(--primary); display: block; margin-bottom: 12px; }
 .activity { padding: 18px; background: #edecfb; border-radius: 12px; margin: 24px 0; }
@@ -77,6 +91,13 @@ dialog::backdrop { background: #25263a66; }
 dialog h2 { margin-top: 0; font-size: 23px; }
 dialog p { color: var(--muted); font-size: 14px; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 24px; }
+/* Khi header không đủ rộng, điều hướng có hàng riêng thay vì ép nhỏ chữ/nút. */
+@media (max-width: 1100px) {
+  .account-header { grid-template-columns: auto minmax(0, 1fr); gap: 12px 20px; }
+  .account-actions { grid-column: 2; }
+  .account-navigation { grid-column: 1 / -1; grid-row: 2; }
+  .account-connection { justify-content: flex-start; }
+}
 @media (max-width: 900px) {
   .auth-header { padding-block: 16px; }
   .auth-layout { grid-template-columns: minmax(0, 1fr); max-width: 680px; min-height: 0; }

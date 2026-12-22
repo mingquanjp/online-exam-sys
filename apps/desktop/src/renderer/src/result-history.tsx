@@ -7,9 +7,9 @@ export const resultDecimals = new Intl.NumberFormat('vi-VN', { minimumFractionDi
 
 /**
  * @brief Liệt kê kết quả đã công bố và vẽ điểm từ chính các hàng đã tải.
- * @param props Điều hướng về hoạt động hoặc vào chi tiết của một bài.
+ * @param props Nhãn và callback về màn gọi, hoặc vào chi tiết của một bài.
  */
-export function ResultHistoryList({ onBack, onSelect }: { onBack(): void; onSelect(id: string): void }) {
+export function ResultHistoryList({ onBack, onSelect, backLabel }: { onBack(): void; onSelect(id: string): void; backLabel: string }) {
   const [items, setItems] = useState<PublishedResult[]>([]);
   const [after, setAfter] = useState<string | null>(null);
   const [next, setNext] = useState<string | null>(null);
@@ -46,7 +46,7 @@ export function ResultHistoryList({ onBack, onSelect }: { onBack(): void; onSele
 
   return <section className="results-page" aria-labelledby="history-title">
     <header className="results-heading">
-      <div><button className="link" onClick={onBack}>← Quay lại</button><h1 id="history-title">Lịch sử cá nhân</h1></div>
+      <div className="page-heading"><button className="link page-back" onClick={onBack}>{backLabel}</button><h1 id="history-title">Lịch sử cá nhân</h1></div>
       <button className="secondary" disabled={busy} onClick={() => { setAfter(null); setRefresh(refresh + 1); }}>Làm mới lịch sử</button>
     </header>
     {items.length > 0 && <>

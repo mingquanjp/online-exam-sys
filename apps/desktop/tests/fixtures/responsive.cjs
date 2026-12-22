@@ -38,6 +38,40 @@ async function checkResponsive(window, name, selectors = []) {
             return rect.left < -1 || rect.right > innerWidth + 1;
           }).map(element => element.tagName + '#' + element.id + '.' + element.className);
         const auth = document.querySelector('.auth-art');
+        const backLayout = [...document.querySelectorAll('.page-heading')].filter(visible).flatMap(heading => {
+          const button = heading.querySelector('.page-back');
+          const title = heading.querySelector('h1');
+          if (!button || !title) {
+            return [];
+          }
+          const backRect = button.getBoundingClientRect();
+          const titleRect = title.getBoundingClientRect();
+          return [{ label: button.textContent.trim(), left: backRect.left, titleLeft: titleRect.left,
+            gap: titleRect.top - backRect.bottom, height: backRect.height }];
+        });
+        const account = document.querySelector('.account-header');
+        let accountLayout = null;
+        if (account && visible(account)) {
+          const navigation = account.querySelector('.account-navigation');
+          const brand = account.querySelector('.brand').getBoundingClientRect();
+          const actions = account.querySelector('.account-actions').getBoundingClientRect();
+          const empty = document.querySelector('.activity[data-kind="NONE"]:not(:has(button))');
+          const tools = document.querySelector('.room-directory-toolbar');
+          const summary = document.querySelector('.account-summary');
+          accountLayout = {
+            navigationLabels: [...navigation.querySelectorAll('button')].map(button => button.textContent.trim()),
+            currentLabels: [...account.querySelectorAll('[aria-current="true"]')].map(button => button.textContent.trim()),
+            brandRight: brand.right, actionsLeft: actions.left,
+            navigationTop: navigation?.getBoundingClientRect().top ?? null,
+            brandBottom: brand.bottom, actionsBottom: actions.bottom,
+            headerBottom: account.getBoundingClientRect().bottom,
+            summaryTop: summary?.getBoundingClientRect().top ?? null,
+            emptyVisible: empty && visible(empty),
+            legacyCard: Boolean(document.querySelector('.account-card.account-summary')),
+            roomActionsGrouped: !tools?.querySelector('select[name="room_state"]') ||
+              Boolean(tools.querySelector('.room-toolbar-actions .primary')),
+          };
+        }
         const exam = document.querySelector('.exam-page');
         let examLayout = null;
         if (exam) {
@@ -67,13 +101,44 @@ async function checkResponsive(window, name, selectors = []) {
           probe.remove();
         }
         return { width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth,
-          overflow, roomColumns, examLayout, artVisible: Boolean(auth && visible(auth)) };
+          overflow, backLayout, roomColumns, examLayout, accountLayout, artVisible: Boolean(auth && visible(auth)) };
       })()`);
       const context = `${name} ${width}x${height}`;
       assert.equal(layout.width, width, `${context}: actual viewport width`);
       assert.equal(layout.height, height, `${context}: actual viewport height`);
       assert.ok(layout.scrollWidth <= width + 1, `${context}: page overflows horizontally`);
       assert.deepEqual(layout.overflow, [], `${context}: controls/text outside page`);
+      for (const back of layout.backLayout) {
+        assert.match(back.label, /^← Về .+/, `${context}: back label must name its destination`);
+        assert.ok(Math.abs(back.left - back.titleLeft) <= 1, `${context}: back aligns with title`);
+        assert.ok(Math.abs(back.gap - 8) <= 1, `${context}: back/title spacing stays consistent`);
+        assert.ok(back.height >= 36, `${context}: back target stays reachable`);
+      }
+      if (layout.accountLayout !== null) {
+        const account = layout.accountLayout;
+        assert.deepEqual(account.navigationLabels, ['Phòng thi', 'Luyện tập cá nhân', 'Lịch sử cá nhân'],
+          `${context}: primary navigation must stay consistent`);
+        assert.equal(account.currentLabels.length, 1, `${context}: exactly one current section`);
+        if (name === 'practice-setup' || name === 'practice-navigation') {
+          assert.deepEqual(account.currentLabels, ['Luyện tập cá nhân'], `${context}: practice section must be current`);
+        }
+        if (name === 'history-empty') {
+          assert.deepEqual(account.currentLabels, ['Lịch sử cá nhân'], `${context}: history section must be current`);
+        }
+        assert.ok(account.brandRight <= account.actionsLeft + 1, `${context}: account overlaps the brand`);
+        assert.equal(account.legacyCard, false, `${context}: account must not occupy a dashboard card`);
+        assert.equal(account.roomActionsGrouped, true, `${context}: room actions belong together`);
+        if (account.summaryTop !== null) {
+          assert.ok(account.headerBottom <= account.summaryTop + 1, `${context}: header overlaps activity`);
+        }
+        if (account.emptyVisible !== null) {
+          assert.equal(account.emptyVisible, false, `${context}: idle activity must not occupy a card`);
+        }
+        if (width <= 1100 && account.navigationTop !== null) {
+          assert.ok(account.navigationTop >= Math.max(account.brandBottom, account.actionsBottom),
+            `${context}: narrow header navigation needs its own row`);
+        }
+      }
       if (layout.examLayout !== null) {
         const exam = layout.examLayout;
         assert.equal(exam.accountVisible, false, `${context}: account must not displace exam`);
@@ -90,7 +155,11 @@ async function checkResponsive(window, name, selectors = []) {
       if (name.startsWith('auth-')) {
         assert.equal(layout.artVisible, width > 900, `${context}: illustration breakpoint`);
       }
-      for (const selector of selectors) {
+      const reachableSelectors = [...selectors];
+      if (layout.backLayout.length > 0) {
+        reachableSelectors.push('.page-heading .page-back');
+      }
+      for (const selector of reachableSelectors) {
         const reachable = await window.webContents.executeJavaScript(`(async () => {
           const element = document.querySelector(${JSON.stringify(selector)});
           if (!element || !element.getClientRects().length) {

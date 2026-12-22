@@ -1,12 +1,16 @@
 /* Bố cục phòng theo V7.1: thẻ phòng, form cấu hình và roster; dữ liệu hoàn toàn từ API. */
 .rooms-workspace, .room-studio { margin-top: 24px; padding-bottom: 24px; }
 .room-heading, .room-toolbar, .room-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.room-heading { justify-content: space-between; margin: 24px 0; }
+.room-heading { justify-content: space-between; margin: 0 0 16px; }
 .room-heading h1 { margin: 0; }
+.room-intro { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
 .room-toolbar { margin: 20px 0; }
 .room-toolbar label { color: var(--muted); font-size: 14px; }
 .room-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin-block: 20px; }
 .room-pagination > span { color: var(--muted); font-size: 14px; text-align: center; }
+.room-directory-toolbar { justify-content: space-between; }
+.room-directory-toolbar label { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.room-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .room-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 20px; }
 .room-card, .room-panel, .room-studio { background: white; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
 .room-card { min-width: 0; display: flex; flex-direction: column; }
@@ -51,20 +55,14 @@ select:focus-visible { outline: 3px solid #a7a5e2; outline-offset: 2px; }
   .room-panel, .room-studio { padding: 18px; }
 }
 
-/* Tóm tắt tài khoản gọn để phòng thi là nội dung chính sau đăng nhập. */
-.account-card.account-summary { padding: 20px; margin-top: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 16px 24px; }
-.account-identity, .account-activity { min-width: 0; overflow-wrap: anywhere; }
-.account-identity p { margin: 4px 0 0; font-size: 13px; }
-.account-summary-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.account-summary .eyebrow { display: none; }
-.account-summary h1 { font-size: 20px; margin: 0; }
-.account-summary .activity { padding: 12px 16px; margin: 0; font-size: 13px; }
+/* Không có hoạt động là trạng thái bình thường; chỉ hoạt động thật cần một thẻ riêng. */
+.account-summary { font-size: 14px; }
+.account-activity > p, .account-summary .activity { margin-top: 16px; }
+.account-activity { min-width: 0; overflow-wrap: anywhere; }
+.account-summary .activity { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; margin-bottom: 0; background: white; border: 1px solid var(--line); border-radius: 10px; }
 .account-summary .activity h2 { display: none; }
 .account-summary .activity p { margin: 0; }
-.account-summary .activity button { margin-top: 10px; }
-.account-activity .notice { margin: 0; }
-.account-summary > .muted { display: none; }
-.account-summary .secondary { min-height: 32px; padding: 5px 10px; font-size: 12px; }
-@media (max-width: 900px) {
-  .account-card.account-summary { grid-template-columns: minmax(0, 1fr); }
-}
+.account-summary .activity[data-kind="NONE"]:not(:has(button)) { display: none; }
+.account-activity .notice { margin: 16px 0 0; }
+.account-summary-actions:empty { display: none; }
+.account-summary-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
