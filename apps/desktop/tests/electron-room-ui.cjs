@@ -472,9 +472,14 @@ app.whenReady().then(async () => {
     assert.equal(await has(member, 'Đang chờ chủ phòng bắt đầu.'), true);
     assert.equal(await has(host, 'Phòng tự hủy khi hết thời gian chờ.'), true);
     assert.equal(await has(host, 'Thời lượng làm bài'), true);
+    assert.equal(await host.window.webContents.executeJavaScript(
+      "[...document.querySelectorAll('.lobby-controls button')].some(button => button.textContent === 'Rời phòng')"), false);
+    assert.equal(await member.window.webContents.executeJavaScript('document.querySelector(".room-overview-heading button")'), null);
+    assert.equal(await host.window.webContents.executeJavaScript(
+      'document.querySelector(".lobby-timeline [aria-current=step]")?.textContent'), '1Phòng chờ');
     assert.equal(await host.window.webContents.executeJavaScript('document.querySelector(".room-heading h1").textContent'),
       'Lớp lập trình mạng ' + 'Q'.repeat(60));
-    await checkResponsive(member.window, 'room-lobby-member', ['.room-heading > button', '.room-actions button']);
+    await checkResponsive(member.window, 'room-lobby-member', ['.lobby-clock', '.lobby-controls button']);
     // Chỉ thay DOM để duyệt bố cục 1/6/50 người; API vẫn có hai thành viên thật.
     for (const count of [1, 6, 50]) {
       for (const longNames of [false, true]) {
@@ -508,7 +513,7 @@ app.whenReady().then(async () => {
           nameKind = 'long';
         }
         await checkResponsive(host.window, `room-lobby-${count}-${nameKind}`,
-          ['.roster .member-tile:last-child', '.room-overview-heading button', '.room-actions .primary', '.room-exit button']);
+          ['.roster .member-tile:last-child', '.room-overview-heading button', '.lobby-controls .primary', '.lobby-controls .danger']);
       }
     }
     console.log('PASS waiting-room UI: owner/member actions, single refresh, countdown context and responsive 1/6/50-member grids with normal/long names; member counts above two are presentation fixtures.');
@@ -574,8 +579,10 @@ app.whenReady().then(async () => {
   await click(host, 'Sửa cấu hình');
   await fill(host, { room_name: 'Lớp lập trình mạng', count_0: 3 });
   await click(host, 'Lưu cấu hình');
-  await checkpoint(member, 'Dễ 3 · Trung bình 0 · Khó 0');
-  await checkpoint(host, 'Dễ 3 · Trung bình 0 · Khó 0');
+  for (const client of [member, host]) {
+    await waitFor(() => client.window.webContents.executeJavaScript(
+      "document.querySelector('.lobby-difficulty dl [data-level=easy] dd')?.textContent === '3 câu'"));
+  }
   step = 'UI error fixture: insufficient bank does not claim start success';
   host.failStart = true;
   await click(host, 'Bắt đầu thi');
@@ -599,14 +606,14 @@ app.whenReady().then(async () => {
     assert.equal(await has(member, 'Kết thúc phòng cho mọi người'), false);
     assert.equal(await has(host, 'Sửa cấu hình'), false);
     await checkResponsive(host.window, 'room-running-owner',
-      ['.running-room-clock', '.running-room-footer .danger', '.running-room-footer .primary']);
-    await click(member, 'Mở bài của tôi', '.running-room-footer');
+      ['.lobby-clock', '.lobby-controls .danger', '.lobby-controls .primary']);
+    await click(member, 'Mở bài của tôi', '.lobby-controls');
     await checkpoint(member, 'Câu 1 / 3');
-    await click(host, 'Kết thúc phòng cho mọi người', '.running-room-footer');
+    await click(host, 'Kết thúc phòng cho mọi người', '.lobby-controls');
     await checkpoint(host, 'Kết thúc phòng thi?');
     await click(host, 'Quay lại', 'dialog');
     assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'RUNNING');
-    await click(host, 'Kết thúc phòng cho mọi người', '.running-room-footer');
+    await click(host, 'Kết thúc phòng cho mọi người', '.lobby-controls');
     await click(host, 'Xác nhận', 'dialog');
     await checkpoint(member, 'Kết quả cá nhân');
     assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'ENDED');
@@ -924,7 +931,7 @@ app.whenReady().then(async () => {
   step = 'UI expiry fixture: remaining zero disables controls without claiming CANCELLED';
   host.waitingExpired = true;
   await click(host, 'Làm mới phòng');
-  await waitFor(() => host.window.webContents.executeJavaScript(`document.querySelector('.room-waiting .room-countdown')?.textContent === '0:00'`));
+  await waitFor(() => host.window.webContents.executeJavaScript(`document.querySelector('.lobby-clock .room-countdown')?.textContent === '00:00'`));
   const expiredControls = await host.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')]
     .filter(x => ['Bắt đầu thi','Sửa cấu hình','Hủy phòng'].includes(x.textContent.trim())).map(x=>x.disabled)`);
   assert.deepEqual(expiredControls, [true, true, true]);
