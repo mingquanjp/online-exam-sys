@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { AttemptItem, ResultItem } from '../../shared/desktop-api';
 
-type ReviewedItem = AttemptItem & Pick<ResultItem, 'selected_option' | 'is_correct'>;
+type ReviewedItem = AttemptItem & Pick<ResultItem, 'selected_option' | 'is_correct' | 'correct_option'>;
 
 /**
- * @brief Ghép đúng trang đề gốc với lựa chọn và kết quả đúng/sai của chính chủ.
+ * @brief Ghép trang đề gốc với lựa chọn và phương án đúng được công bố cho chính chủ.
  * @param attemptId Bài đã được xác nhận công bố ở màn điểm.
  */
 export function ResultDetails({ attemptId }: { attemptId: string }) {
@@ -69,8 +69,22 @@ export function ResultDetails({ attemptId }: { attemptId: string }) {
     {rows.map((item) => <article className="result-detail-item" key={item.position}>
       <h3>Câu {item.position} · {item.topic_name}</h3>
       <p>{item.prompt}</p>
-      <ul>{Object.entries(item.options).map(([choice, text]) => <li key={choice}>{choice}. {text}</li>)}</ul>
-      <p><strong>{item.is_correct ? 'Đúng' : 'Sai'}</strong> · {item.selected_option === null ? 'Chưa trả lời' : 'Đã chọn ' + item.selected_option}</p>
+      <ul>{Object.entries(item.options).map(([choice, text]) => {
+        let status: 'correct' | 'incorrect' | undefined;
+        let label: string | undefined;
+        if (choice === item.correct_option || (choice === item.selected_option && item.is_correct)) {
+          status = 'correct';
+          label = 'Đáp án đúng';
+        } else if (choice === item.selected_option) {
+          status = 'incorrect';
+          label = 'Đáp án đã chọn, sai';
+        }
+        return <li key={choice} data-result={status}>
+          {choice}. {text}
+          {label && <span className="result-option-status">, {label}</span>}
+        </li>;
+      })}</ul>
+      <p>{item.selected_option === null ? 'Chưa trả lời' : 'Đã chọn ' + item.selected_option}</p>
     </article>)}
     {busy && <p role="status">Đang đọc chi tiết…</p>}
     {error && <p role="alert">{error} <button className="secondary" onClick={() => setRetry(retry + 1)}>Thử lại chi tiết</button></p>}

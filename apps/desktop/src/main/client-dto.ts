@@ -4,8 +4,8 @@ import { ROOM_READS, ROOM_WRITES, roomCommand, roomReply, publicAvailable, pageR
 import { exactKeys, text, id, nullableId, hexId, integer, enumeration, boolean, invalid } from '../../../business/src/validation/schema.js';
 import { localBody } from '../../../business/src/validation/envelope.js';
 import { adminQuestionListBody } from '../../../business/src/validation/question-reads.js';
-import { adminTopicListBody, BANK_WRITES, MAX_VERSION, parseQuestionWrite, parseTopicWrite, questionDraft } from '../../../business/src/validation/admin-bank.js';
-import type { User, ClientStatus, PublishedResult, Reply } from '../shared/desktop-api.js';
+import { adminTopicListBody, BANK_WRITES, MAX_VERSION, OPTIONS, parseQuestionWrite, parseTopicWrite, questionDraft } from '../../../business/src/validation/admin-bank.js';
+import type { User, ClientStatus, PublishedResult, Reply, ResultItem } from '../shared/desktop-api.js';
 
 export const COMMANDS = ['local.connect', 'local.status', 'local.shutdown',
   'auth.register', 'auth.login', 'auth.logout', 'state.get', 'answer.save', 'attempt.get', 'attempt.items',
@@ -218,16 +218,24 @@ export function publicReply(row: Record<string, unknown>): Reply {
           invalid('items');
         }
         const items = data.items.map((value) => {
-          const item = exactKeys(value, ['position', 'selected_option', 'is_correct']);
+          const item = exactKeys(value, ['position', 'selected_option', 'is_correct'], ['correct_option']);
           let selected_option = null;
           if (item.selected_option !== null) {
-            selected_option = enumeration(item.selected_option, ['A', 'B', 'C', 'D'] as const, 'selected_option');
+            selected_option = enumeration(item.selected_option, OPTIONS, 'selected_option');
           }
           const is_correct = boolean(item.is_correct, 'is_correct');
           if (selected_option === null && is_correct) {
             invalid('is_correct');
           }
-          return { position: integer(item.position, 1, 100, 'position'), selected_option, is_correct };
+          const result: ResultItem = { position: integer(item.position, 1, 100, 'position'), selected_option, is_correct };
+          if (Object.hasOwn(item, 'correct_option')) {
+            const correctOption = enumeration(item.correct_option, OPTIONS, 'correct_option');
+            if (is_correct || selected_option === correctOption) {
+              invalid('correct_option');
+            }
+            result.correct_option = correctOption;
+          }
+          return result;
         });
         body = positionPage(data, items);
         break;

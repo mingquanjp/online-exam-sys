@@ -345,7 +345,13 @@ app.whenReady().then(async () => {
   await checkpoint(host, 'Có sẵn:');
   await waitFor(() => host.window.webContents.executeJavaScript(`document.querySelectorAll('#room-topic option').length > 1`));
   const topicId = await host.window.webContents.executeJavaScript(`document.querySelector('#room-topic option:nth-child(2)').value`);
-  await fill(host, { room_name: 'Lớp lập trình mạng', topic_id: topicId, count_0: '', duration_seconds: 60 });
+  assert.deepEqual(await host.window.webContents.executeJavaScript(
+    `[...document.querySelectorAll('.difficulty-grid input')].map(input => [input.value, input.placeholder])`,
+  ), [['', '0'], ['', '0'], ['', '0']]);
+  await fill(host, { room_name: 'Lớp lập trình mạng', topic_id: topicId, duration_seconds: 60 });
+  assert.equal(await host.window.webContents.executeJavaScript(`document.querySelector('[type="submit"]').disabled`), true);
+  await fill(host, { count_0: 2 });
+  await fill(host, { count_0: '' });
   assert.equal(await host.window.webContents.executeJavaScript(`document.querySelector('[type="submit"]').disabled`), true);
   await fill(host, { count_0: 2 });
   // Bấm hai lần trong cùng lượt React vẫn chỉ được gửi một mutation.
@@ -353,11 +359,18 @@ app.whenReady().then(async () => {
   await host.window.webContents.executeJavaScript(`document.querySelector('[type="submit"]').click(); document.querySelector('[type="submit"]')?.click()`);
   await checkpoint(host, 'Hạn chờ còn');
   await checkpoint(host, 'TCP và framing');
+  step = 'room ACK notice is shown in the lobby';
+  await checkpoint(host, 'Máy chủ đã xác nhận thao tác.');
+  step = 'room ACK notice expires without leaving the lobby';
+  await waitFor(async () => !await has(host, 'Máy chủ đã xác nhận thao tác.'));
+  assert.equal(await has(host, 'Hạn chờ còn'), true);
   assert.equal(requests.filter((item) => item.type === 'room.create').length, creates + 1);
   const state = await host.bridge.request('state.get', {});
   const roomId = state.body.activity.room_id;
   assert.ok(roomId);
-  assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.config.topic_id, topicId);
+  const createdConfig = (await host.bridge.request('room.get', { room_id: roomId })).body.room.config;
+  assert.equal(createdConfig.topic_id, topicId);
+  assert.deepEqual([createdConfig.easy_count, createdConfig.medium_count, createdConfig.hard_count], [2, 0, 0]);
   await click(member, 'Đồng bộ phòng');
   await checkpoint(member, 'Lớp lập trình mạng');
   await click(member, 'Tham gia');
@@ -398,6 +411,9 @@ app.whenReady().then(async () => {
   await checkpoint(host, 'Thành viên · 2/50');
   step = 'edit keeps version and reports real version conflict';
   await click(host, 'Sửa cấu hình');
+  assert.deepEqual(await host.window.webContents.executeJavaScript(
+    `[...document.querySelectorAll('.difficulty-grid input')].map(input => input.value)`,
+  ), ['2', '', '']);
   await fill(host, { room_name: 'Bản nháp của chủ', count_0: 3 });
   const before = await host.bridge.request('room.get', { room_id: roomId });
   const renamed = await host.bridge.request('room.configure', { name: 'Cấu hình mới từ phiên hiện tại', config: before.body.room.config,
@@ -454,8 +470,13 @@ app.whenReady().then(async () => {
   const latest = await host.bridge.request('attempt.get', { attempt_id: a.body.my_attempt_id });
   assert.equal(latest.body.answers[0].revision, 3);
   assert.equal(await host.window.webContents.executeJavaScript('document.querySelector("input[name=exam-choice]:checked").value'), 'C');
+  step = 'exam sync notice expires while saved answer stays visible';
+  host.window.webContents.send(CHANNELS.domainChanged, { type: 'attempt.changed', body: { attempt_id: a.body.my_attempt_id } });
+  await checkpoint(host, 'Đã đồng bộ từ máy chủ.');
   await host.window.webContents.executeJavaScript(`window.__examMarker = document.querySelector('.exam-page'); true`);
   await new Promise((done) => setTimeout(done, 6300));
+  assert.equal(await has(host, 'Đã đồng bộ từ máy chủ.'), false);
+  assert.equal(await has(host, 'Đã lưu · C'), true);
   assert.equal(await host.window.webContents.executeJavaScript(`window.__examMarker === document.querySelector('.exam-page')`), true);
   await click(member, 'Về phòng thi');
   assert.equal(await member.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].some(x=>x.textContent==='Rời phòng')`), false);
@@ -588,6 +609,9 @@ app.whenReady().then(async () => {
   assert.equal((await host.bridge.request('result.items', memberAttempt)).error.code, 'NOT_FOUND');
   assert.deepEqual((await member.bridge.request('history.list', { after_id: null })).body.items, []);
   step = 'host end confirmation and publication state';
+  await click(member, '← Về phòng thi', '.results-page');
+  await checkpoint(member, 'Thời gian thi còn');
+  assert.equal(await has(member, 'Chi tiết từng câu'), false);
   // Bỏ event trên máy thành viên để kiểm polling dự phòng. Lượt đọc điểm đầu giả lập lỗi chốt.
   member.dropDomain = true;
   member.resultPending = true;
@@ -598,7 +622,7 @@ app.whenReady().then(async () => {
   assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'RUNNING');
   await click(host, 'Kết thúc phòng');
   await click(host, 'Xác nhận', 'dialog');
-  await checkpoint(host, 'Phòng đã kết thúc.');
+  await checkpoint(host, 'Kết quả cá nhân');
   await checkpoint(member, 'Máy chủ chưa xác nhận công bố');
   assert.equal(await member.window.webContents.executeJavaScript(`document.querySelector('[data-testid="personal-score"]')`), null);
   await checkpoint(member, 'Kết quả cá nhân');
@@ -614,11 +638,47 @@ app.whenReady().then(async () => {
   step = 'SCRUM-57 công bố chi tiết chính chủ và mở lại bài thi từ lịch sử';
   const details = await member.bridge.request('result.items', { ...memberAttempt, limit: 1 });
   assert.equal(details.body.next_after_position, 1);
-  assert.deepEqual(details.body.items, [{ position: 1, selected_option: 'B', is_correct: details.body.items[0].is_correct }]);
+  const answered = details.body.items[0];
+  assert.equal(answered.position, 1);
+  assert.equal(answered.selected_option, 'B');
+  if (answered.is_correct) {
+    assert.equal(Object.hasOwn(answered, 'correct_option'), false);
+  } else {
+    assert.ok(['A', 'C', 'D'].includes(answered.correct_option));
+  }
+  const blank = await member.bridge.request('result.items', { ...memberAttempt, after_position: 1, limit: 1 });
+  assert.ok(blank.ok);
+  assert.equal(blank.body.items[0].selected_option, null);
+  assert.ok(['A', 'B', 'C', 'D'].includes(blank.body.items[0].correct_option));
   assert.equal((await host.bridge.request('result.items', memberAttempt)).error.code, 'NOT_FOUND');
-  await click(member, 'Xem lại từng câu', '.results-page');
+  await checkpoint(member, 'Chi tiết từng câu');
   await checkpoint(member, 'Đã chọn B');
   await checkpoint(member, 'Chưa trả lời');
+  const rows = await member.window.webContents.executeJavaScript(`Array.from(
+    document.querySelectorAll('.result-detail-item'), (row) => Array.from(
+      row.querySelectorAll('li[data-result]'), (option) => ({
+        choice: option.textContent.trim()[0], state: option.dataset.result,
+        color: getComputedStyle(option).color,
+        labelHeight: option.querySelector('.result-option-status').offsetHeight,
+      }),
+    ),
+  ).slice(0, 2)`);
+  const [answeredColors, blankColors] = rows;
+  assert.deepEqual(blankColors, [
+    { choice: blank.body.items[0].correct_option, state: 'correct', color: 'rgb(40, 103, 71)', labelHeight: 1 },
+  ]);
+  const selectedColor = answeredColors.find(({ choice }) => choice === 'B');
+  if (answered.is_correct) {
+    assert.deepEqual(answeredColors, [
+      { choice: 'B', state: 'correct', color: 'rgb(40, 103, 71)', labelHeight: 1 },
+    ]);
+  } else {
+    assert.equal(answeredColors.length, 2);
+    assert.deepEqual(selectedColor, { choice: 'B', state: 'incorrect', color: 'rgb(161, 59, 70)', labelHeight: 1 });
+    assert.deepEqual(answeredColors.find(({ state }) => state === 'correct'), {
+      choice: answered.correct_option, state: 'correct', color: 'rgb(40, 103, 71)', labelHeight: 1,
+    });
+  }
   await click(member, 'Lịch sử cá nhân', '.results-page');
   await checkpoint(member, '1 lượt đã tải');
   await click(member, 'Xem kết quả #' + b.body.my_attempt_id, '.history-list');
@@ -626,6 +686,10 @@ app.whenReady().then(async () => {
   await click(member, '← Về lịch sử', '.results-page:has([data-testid="personal-score"])');
   await click(member, '← Quay lại', '.results-page');
   await checkpoint(member, 'Kết quả cá nhân');
+  await click(member, '← Về phòng thi', '.results-page');
+  await checkpoint(member, 'Phòng đã kết thúc.');
+  await click(member, 'Kết quả của tôi');
+  await checkpoint(member, 'Đã chọn B');
   await click(host, 'Bảng kết quả phòng');
   await checkpoint(host, '2 thành viên có kết quả công bố');
   await checkpoint(host, 'Chủ phòng kết thúc');
@@ -660,6 +724,8 @@ app.whenReady().then(async () => {
   await checkpoint(host, 'Chưa đồng bộ được hoạt động; hãy đọc lại.');
   assert.equal(await has(host, 'Có thao tác phòng đang chờ hoặc chưa rõ kết quả.'), false,
     'read failure after an APPLIED ACK must not invent an UNKNOWN write');
+  await new Promise((done) => setTimeout(done, 6300));
+  assert.equal(await has(host, 'Chưa đồng bộ được hoạt động; hãy đọc lại.'), true);
   host.rejectState = false;
   await click(host, 'Đồng bộ phòng');
   assert.equal((await host.bridge.request('state.get', {})).body.activity.kind, 'NONE');

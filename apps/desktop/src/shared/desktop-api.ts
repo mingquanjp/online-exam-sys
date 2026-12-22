@@ -67,6 +67,7 @@ export interface ResultItem {
   position: number;
   selected_option: Choice | null;
   is_correct: boolean;
+  correct_option?: Choice;
 }
 export interface ResultItemPage {
   attempt_id: string;

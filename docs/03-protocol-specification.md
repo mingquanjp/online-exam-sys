@@ -491,7 +491,7 @@ Retry operation đã commit trước hạn trả receipt trước đó, không x
 | Type | R/W | Request body | Reply body | Quyền/điều kiện |
 | --- | --- | --- | --- | --- |
 | result.get | R | attempt_id | result: PublishedResult | Chính chủ, được công bố. |
-| result.items | R | attempt_id, after_position, limit? | attempt_id, items:[{position,selected_option nullable,is_correct}], next_after_position nullable, has_more | Chính chủ, đã công bố; dùng attempt.items lấy nội dung; không correct_option. |
+| result.items | R | attempt_id, after_position, limit? | attempt_id, items:[{position,selected_option nullable,is_correct,correct_option?}], next_after_position nullable, has_more | Chính chủ, đã công bố; dùng attempt.items lấy nội dung. correct_option (A/B/C/D từ snapshot) chỉ có khi câu sai hoặc bỏ trống. |
 | room.results | R | room_id | room_id, items:[{user:User,result:PublishedResult}] | Chủ phòng, ENDED; tối đa 50, không chi tiết lựa chọn người khác. |
 | history.list | R | after_id nullable, limit? | Page<PublishedResult> | Chính chủ, chỉ bài đã công bố; UI dùng cùng dữ liệu vẽ biểu đồ. |
 

@@ -31,7 +31,7 @@ export function Results({ room, attemptId, released, connected, remaining, final
   const [revision, setRevision] = useState(0);
   const [query, setQuery] = useState('');
   const [history, setHistory] = useState(false);
-  const [details, setDetails] = useState(false);
+  const [details, setDetails] = useState(room !== null && attemptId !== null && released);
 
   useEffect(() => {
     setData(null);
@@ -176,12 +176,14 @@ export function Results({ room, attemptId, released, connected, remaining, final
       </article>
     </div>}
 
-    {personal && <div className="results-actions">
-      <button className="secondary" aria-expanded={details} onClick={() => setDetails(!details)}>
-        {details ? 'Ẩn chi tiết' : 'Xem lại từng câu'}
-      </button>
+    {personal && <div className="results-review">
+      <div className="results-actions">
+        <button className="secondary" aria-expanded={details} onClick={() => setDetails(!details)}>
+          {details ? 'Ẩn chi tiết' : 'Xem lại từng câu'}
+        </button>
+      </div>
+      {details && <ResultDetails key={personal.attempt_id} attemptId={personal.attempt_id} />}
     </div>}
-    {personal && details && <ResultDetails key={personal.attempt_id} attemptId={personal.attempt_id} />}
 
     {board && room && <div className="results-board">
       <article className="results-hero"><span className="results-tag">✓ Đã công bố</span>
