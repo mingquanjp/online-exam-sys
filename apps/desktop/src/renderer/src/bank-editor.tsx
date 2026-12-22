@@ -79,7 +79,7 @@ export function BankEditorForm({ editor, topics, locked, onCancel, onSaveTopic, 
       {active === 'false' && <p>Ngừng dùng chỉ ảnh hưởng nguồn câu cho lượt thi mới.</p>}
     </fieldset>
     <div className="bank-actions">
-      <button className="bank-button" type="button" onClick={onCancel}>Quay lại</button>
+      <button className="bank-button" type="button" onClick={onCancel}>Hủy</button>
       <button className="bank-button primary" type="submit" disabled={locked}>Lưu {target}</button>
     </div>
   </form>;

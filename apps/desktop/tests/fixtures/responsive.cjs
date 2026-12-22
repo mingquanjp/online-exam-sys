@@ -47,16 +47,15 @@ async function checkResponsive(window, name, selectors = []) {
             metrics: [...row.querySelectorAll('.history-metric')].map(bounds),
             button: bounds(row.querySelector('button')) };
         });
-        const backLayout = [...document.querySelectorAll('.page-heading')].filter(visible).flatMap(heading => {
-          const button = heading.querySelector('.page-back');
-          const title = heading.querySelector('h1');
-          if (!button || !title) {
-            return [];
-          }
-          const backRect = button.getBoundingClientRect();
-          const titleRect = title.getBoundingClientRect();
-          return [{ label: button.textContent.trim(), left: backRect.left, titleLeft: titleRect.left,
-            gap: titleRect.top - backRect.bottom, height: backRect.height }];
+        const breadcrumbs = [...document.querySelectorAll('.breadcrumbs')].filter(visible).map(nav => {
+          const rect = nav.getBoundingClientRect();
+          const title = nav.closest('header')?.querySelector('h1');
+          const titleRect = title?.getBoundingClientRect();
+          return { labels: [...nav.querySelectorAll('button')].map(button => button.textContent.trim()),
+            current: [...nav.querySelectorAll('[aria-current="page"]')].map(element => element.textContent.trim()),
+            label: nav.getAttribute('aria-label'), left: rect.left, bottom: rect.bottom,
+            titleLeft: titleRect?.left, titleTop: titleRect?.top,
+            heights: [...nav.querySelectorAll('button')].map(button => button.getBoundingClientRect().height) };
         });
         const account = document.querySelector('.account-header');
         let accountLayout = null;
@@ -110,7 +109,7 @@ async function checkResponsive(window, name, selectors = []) {
           probe.remove();
         }
         return { width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth,
-          overflow, historyRows, backLayout, roomColumns, examLayout, accountLayout, artVisible: Boolean(auth && visible(auth)) };
+          overflow, historyRows, breadcrumbs, modalOpen: Boolean(document.querySelector("dialog[open]")), roomColumns, examLayout, accountLayout, artVisible: Boolean(auth && visible(auth)) };
       })()`);
       const context = `${name} ${width}x${height}`;
       assert.equal(layout.width, width, `${context}: actual viewport width`);
@@ -137,11 +136,17 @@ async function checkResponsive(window, name, selectors = []) {
           assert.ok(row.meta.bottom <= row.metrics[0].top, `${context}: narrow history metadata needs its own row`);
         }
       }
-      for (const back of layout.backLayout) {
-        assert.match(back.label, /^← Về .+/, `${context}: back label must name its destination`);
-        assert.ok(Math.abs(back.left - back.titleLeft) <= 1, `${context}: back aligns with title`);
-        assert.ok(Math.abs(back.gap - 8) <= 1, `${context}: back/title spacing stays consistent`);
-        assert.ok(back.height >= 36, `${context}: back target stays reachable`);
+      for (const breadcrumb of layout.breadcrumbs) {
+        assert.equal(breadcrumb.label, 'Đường dẫn trang', `${context}: named navigation landmark`);
+        assert.equal(breadcrumb.labels[0], 'Phòng thi', `${context}: direct home shortcut is first`);
+        assert.equal(breadcrumb.current.length, 1, `${context}: one current page per breadcrumb`);
+        assert.ok(breadcrumb.current[0].length > 0, `${context}: current page has a name`);
+        assert.ok(breadcrumb.labels.length <= 3, `${context}: no browsing-history chain`);
+        assert.ok(breadcrumb.heights.every(height => height >= 36), `${context}: breadcrumb targets stay reachable`);
+        if (breadcrumb.titleLeft !== undefined) {
+          assert.ok(Math.abs(breadcrumb.left - breadcrumb.titleLeft) <= 1, `${context}: breadcrumb aligns with title`);
+          assert.ok(breadcrumb.bottom <= breadcrumb.titleTop + 1, `${context}: breadcrumb stays above title`);
+        }
       }
       if (layout.accountLayout !== null) {
         const account = layout.accountLayout;
@@ -185,12 +190,16 @@ async function checkResponsive(window, name, selectors = []) {
         assert.equal(layout.artVisible, width > 900, `${context}: illustration breakpoint`);
       }
       const reachableSelectors = [...selectors];
-      if (layout.backLayout.length > 0) {
-        reachableSelectors.push('.page-heading .page-back');
+      // Dialog native khóa trang nền; chỉ hit-test breadcrumb khi không có modal.
+      if (layout.breadcrumbs.length > 0 && !layout.modalOpen) {
+        const linkCount = Math.max(...layout.breadcrumbs.map(breadcrumb => breadcrumb.labels.length));
+        for (let index = 1; index <= linkCount; index++) {
+          reachableSelectors.push('.breadcrumbs li:nth-child(' + index + ') button');
+        }
       }
       for (const selector of reachableSelectors) {
         const reachable = await window.webContents.executeJavaScript(`(async () => {
-          const element = document.querySelector(${JSON.stringify(selector)});
+          const element = [...document.querySelectorAll(${JSON.stringify(selector)})].find(item => item.getClientRects().length > 0);
           if (!element || !element.getClientRects().length) {
             return false;
           }

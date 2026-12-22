@@ -53,8 +53,15 @@ h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.025em; line-height: 1.2
 .secondary:hover { background: #f5f4fc; }
 .submit { width: 100%; display: flex; justify-content: space-between; align-items: center; margin-top: 22px; }
 .link { color: var(--primary); border: 0; padding: 3px; background: transparent; font-weight: 650; font-size: inherit; }
-.page-back { display: flex; align-items: center; width: fit-content; max-width: 100%; min-height: 36px; margin: 0 0 8px; padding: 4px 0; font-size: 14px; line-height: 1.5; text-align: left; }
+.breadcrumbs { margin-bottom: 8px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.breadcrumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; list-style: none; margin: 0; padding: 0; }
+.breadcrumbs li { display: flex; align-items: center; min-width: 0; gap: 8px; }
+.breadcrumbs .link { min-height: 36px; padding: 4px 0; text-align: left; font-size: inherit; }
+.breadcrumb-separator { color: var(--muted); }
+.breadcrumbs [aria-current="page"] { overflow-wrap: anywhere; }
 .page-heading h1 { margin: 0; }
+.list-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin-block: 20px; }
+.list-pagination > span { color: var(--muted); font-size: 14px; text-align: center; }
 .switch-auth { margin-top: 20px; text-align: center; font-size: 13px; color: var(--muted); }
 .notice { padding: 11px 13px; border: 1px solid #e7dec9; border-radius: 9px; background: #faf0df; color: #84541b; font-size: 13px; margin-bottom: 16px; overflow-wrap: anywhere; }
 .notice.error { background: #fae9eb; border-color: #efd2d8; color: #a13b46; }

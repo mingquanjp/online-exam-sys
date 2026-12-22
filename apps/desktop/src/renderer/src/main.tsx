@@ -271,14 +271,14 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
     </main>;
   }
   if (connected && historyOpen) {
-    return <main className="account-page" id="main">{header}<ResultsHistory onBack={() => setHistoryOpen(false)} />
+    return <main className="account-page" id="main">{header}<ResultsHistory onHome={() => setHistoryOpen(false)} />
       {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
     </main>;
   }
   if (status.user?.role === 'ADMIN' && bankOpen) {
     return <main className="account-page" id="main">
       {header}
-      {connected && <QuestionBank api={window.desktop} />}
+      {connected && <QuestionBank api={window.desktop} onHome={() => showSection('rooms')} />}
       {!connected && <p className="notice" role="status">{connectionText(status)}</p>}
       {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
     </main>;

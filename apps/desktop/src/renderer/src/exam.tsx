@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Breadcrumbs, type BreadcrumbLink } from './breadcrumbs';
 import type { AttemptItem, AttemptView, Choice, PendingOperation, RoomView, SavedAnswer } from '../../shared/desktop-api';
 import { Results } from './results';
 import { useNotice } from './use-notice';
@@ -80,7 +81,7 @@ async function readExam(attemptId: string, active: () => boolean) {
 }
 
 type ExamProps = {
-  attemptId: string; onBack: () => void; connected?: boolean; backLabel?: string;
+  attemptId: string; onBack: () => void; onHome?: () => void; connected?: boolean; backLabel?: string;
   publication?: { room: RoomView; remaining: number; onRefresh: () => void; onBoard?: () => void };
 };
 
@@ -88,21 +89,25 @@ type ExamProps = {
  * @brief Đóng lượt đọc/sửa cũ khi mất kết nối; mở lại bài từ snapshot sau khi nối lại.
  * @param props Bài hiện hành, trạng thái kết nối và thông tin phòng do màn cha cấp.
  */
-export function Exam({ connected = true, backLabel = 'Về danh sách phòng', ...props }: ExamProps) {
+export function Exam({ connected = true, backLabel = 'Về danh sách phòng', onHome, ...props }: ExamProps) {
   if (!connected) {
+    const parents: BreadcrumbLink[] = [];
+    if (props.publication) {
+      parents.push({ label: `Phòng #${props.publication.room.room.room_id}`, onClick: props.onBack });
+    }
     return <main className="account-page"><section className="account-card">
+      <Breadcrumbs onHome={onHome ?? props.onBack} parents={parents} current="Bài làm của bạn" />
       <p role="status">Mất kết nối. Đang chờ đồng bộ lại bài làm.</p>
-      <button className="secondary" onClick={props.onBack}>{backLabel}</button>
     </section></main>;
   }
-  return <ExamSession key={props.attemptId} {...props} backLabel={backLabel} />;
+  return <ExamSession key={props.attemptId} {...props} onHome={onHome ?? props.onBack} backLabel={backLabel} />;
 }
 
 /**
  * @brief Hiển thị dữ liệu server và ý định riêng cho một bài trong phiên hiện hành.
  * @param props ID bài và điều hướng được giữ trong một lượt kết nối.
  */
-function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
+function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publication }: ExamProps) {
   const [exam, setExam] = useState<(AttemptView & { items: AttemptItem[]; deadline: number }) | null>(null);
   const [reload, setReload] = useState(0);
   const [syncNotice, setSyncNotice] = useNotice();
@@ -425,19 +430,23 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
 
   if (!publication && exam?.attempt.room_id === null && exam.attempt.state === 'FINALIZED' && exam.attempt.result_available) {
     return <Results room={null} attemptId={attemptId} released connected remaining={0}
-      onBack={onBack} onRefresh={refresh} backLabel="← Về danh sách phòng" />;
+      onBack={onBack} onHome={onHome} onRefresh={refresh} />;
   }
   if (publication && showingResults) {
     return <Results room={publication.room} attemptId={attemptId} connected
       released={publication.room.room.state === 'ENDED' || exam?.attempt.result_available === true}
       remaining={publication.remaining} finalizedAt={exam?.attempt.finalized_at}
-      onRefresh={publication.onRefresh} onBack={onBack} onBoard={publication.onBoard} />;
+      onRefresh={publication.onRefresh} onBack={onBack} onHome={onHome} onBoard={publication.onBoard} />;
+  }
+  const breadcrumbParents: BreadcrumbLink[] = [];
+  if (publication) {
+    breadcrumbParents.push({ label: `Phòng #${publication.room.room.room_id}`, onClick: onBack });
   }
   if (exam === null) {
     return <main className="account-page"><section className="account-card">
+      <Breadcrumbs onHome={onHome} parents={breadcrumbParents} current="Bài làm của bạn" />
       {error ? <><p role="alert">Chưa tải được bài làm. Hãy đồng bộ lại.</p>
         <button className="primary" onClick={refresh}>Đồng bộ lại</button></> : <p role="status">Đang tải bài làm…</p>}
-      {' '}<button className="secondary" onClick={onBack}>{backLabel}</button>
     </section></main>;
   }
   const item = exam.items[position - 1];
@@ -487,7 +496,8 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
 
   return <main className="exam-page">
     <header className="exam-heading">
-      <div><small>Online Exam {exam.attempt.room_id && `· Phòng #${exam.attempt.room_id}`}</small>
+      <div><Breadcrumbs onHome={onHome} current="Bài làm của bạn" disabled={retrying || saving || submitting}
+        parents={breadcrumbParents} />
         {publication && <p className="exam-room-name">{publication.room.room.name}</p>}
         <h1>Bài làm của bạn</h1></div>
       <div className="exam-clock"><small>Thời gian còn lại</small><strong>{time}</strong></div>

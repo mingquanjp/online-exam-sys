@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Available, CurrentState, Page, Reply, RoomConfig, RoomDraft, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
 import { Exam } from './exam';
 import { Results } from './results';
+import { Breadcrumbs } from './breadcrumbs';
 import { useNotice } from './use-notice';
 import './rooms.css';
 
@@ -214,9 +215,9 @@ function useCatalog(connected: boolean) {
 }
 
 /** @brief Form chỉ dự báo khả dụng; server kiểm lại kho và version khi ghi/start. */
-function RoomForm({ room, disabled, busy, message, submit, back, catalog, practice = false }: {
+function RoomForm({ room, disabled, busy, message, submit, back, onHome, catalog, practice = false }: {
   room: RoomSummary | null; disabled: boolean; busy: boolean; message: string; practice?: boolean;
-  submit: (draft: RoomDraft) => Promise<void>; back: () => void; catalog: ReturnType<typeof useCatalog>;
+  submit: (draft: RoomDraft) => Promise<void>; back: () => void; onHome?: () => void; catalog: ReturnType<typeof useCatalog>;
 }) {
   const { topics, all, catalogError, reload } = catalog;
   const [name, setName] = useState(room?.name ?? '');
@@ -255,13 +256,13 @@ function RoomForm({ room, disabled, busy, message, submit, back, catalog, practi
     await submit({ name, config: { topic_id: topicId, easy_count: counts[0], medium_count: counts[1],
       hard_count: counts[2], duration_seconds: seconds } });
   }
-  let backLabel = '← Về danh sách phòng';
+  const parents = [];
   if (room !== null) {
-    backLabel = '← Về phòng thi';
+    parents.push({ label: `Phòng #${room.room_id}`, onClick: back });
   }
   return <section className="room-studio">
     <header className="page-heading">
-      <button className="link page-back" disabled={busy} onClick={back}>{backLabel}</button>
+      <Breadcrumbs onHome={onHome ?? back} parents={parents} current={title} disabled={busy} />
       <h1>{title}</h1>
     </header>
     <p className="muted">Chọn nguồn câu hỏi và phân bổ độ khó.</p>
@@ -571,7 +572,7 @@ export function Rooms({ userId, connected, activity, onState }: {
   } else if (page !== null) {
     pageDetails = `${page.items.length} phòng`;
   }
-  const pagination = <nav className="room-pagination" aria-label="Phân trang phòng thi">
+  const pagination = <nav className="room-pagination list-pagination" aria-label="Phân trang phòng thi">
     <button className="secondary" disabled={blocked || listLoading || cursors.length === 1}
       onClick={() => changePage('previous')}>Trang trước</button>
     <span><span aria-current="page">Trang {cursors.length}</span> · {pageDetails}</span>
@@ -591,7 +592,7 @@ export function Rooms({ userId, connected, activity, onState }: {
 
   if (screen === 'board' && host && view?.room.state === 'ENDED') {
     return <Results key={roomId} room={view} attemptId={null} released connected={connected} remaining={0}
-      onBack={() => setScreen('lobby')} onRefresh={refresh} onPersonal={() => setScreen('exam')} />;
+      onHome={() => setScreen('directory')} onBack={() => setScreen('lobby')} onRefresh={refresh} onPersonal={() => setScreen('exam')} />;
   }
   if (screen === 'exam' && current && (view.room.state === 'RUNNING' || view.room.state === 'ENDED') && view.my_attempt_id) {
     if (view.room.state === 'ENDED') {
@@ -600,10 +601,11 @@ export function Rooms({ userId, connected, activity, onState }: {
         onBoard = () => setScreen('board');
       }
       return <Results key={view.my_attempt_id} room={view} attemptId={view.my_attempt_id} released connected={connected}
-        remaining={0} onRefresh={refresh} onBack={() => setScreen('lobby')} onBoard={onBoard} />;
+        remaining={0} onRefresh={refresh} onHome={() => setScreen('directory')} onBack={() => setScreen('lobby')} onBoard={onBoard} />;
     }
     return <><div className="exam-room-tools"><span>{view.room.name}</span></div>
       <Exam key={view.my_attempt_id} backLabel="Về phòng thi" connected={connected} attemptId={view.my_attempt_id}
+        onHome={() => setScreen('directory')}
         publication={{ room: view, remaining, onRefresh: refresh }} onBack={() => setScreen('lobby')} /></>;
   }
   if (screen === 'create' || (screen === 'edit' && editing !== null)) {
@@ -612,6 +614,10 @@ export function Rooms({ userId, connected, activity, onState }: {
       room = editing;
     }
     return <RoomForm key={screen} catalog={catalog} room={room} disabled={blocked || (room !== null && !waiting)} busy={busy} message={message?.text ?? ''}
+      onHome={() => {
+        setMessage(null);
+        setScreen('directory');
+      }}
       back={() => {
         setMessage(null);
         if (room === null) {
@@ -629,10 +635,14 @@ export function Rooms({ userId, connected, activity, onState }: {
       }} />;
   }
 
+  let breadcrumbCurrent = 'Chi tiết phòng';
+  if (roomId !== null) {
+    breadcrumbCurrent = `Phòng #${roomId}`;
+  }
   return <section className="rooms-workspace" aria-label="Phòng thi" ref={directoryStart}>
     <div className="room-heading"><div className="page-heading">
-      {screen !== 'directory' && <button className="link page-back" disabled={busy}
-        onClick={() => setScreen('directory')}>← Về danh sách phòng</button>}
+      {screen !== 'directory' && <Breadcrumbs onHome={() => setScreen('directory')}
+        current={breadcrumbCurrent} disabled={busy} />}
       <h1>Phòng thi</h1>
       {activity.kind === 'NONE' && <p className="room-intro">Chọn phòng bên dưới hoặc bắt đầu luyện tập.</p>}
     </div></div>

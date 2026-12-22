@@ -6,8 +6,6 @@
 .room-intro { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
 .room-toolbar { margin: 20px 0; }
 .room-toolbar label { color: var(--muted); font-size: 14px; }
-.room-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin-block: 20px; }
-.room-pagination > span { color: var(--muted); font-size: 14px; text-align: center; }
 .room-directory-toolbar { justify-content: space-between; }
 .room-directory-toolbar label { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .room-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
