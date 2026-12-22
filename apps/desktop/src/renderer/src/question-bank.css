@@ -1,5 +1,4 @@
 .bank { --ink: #25263a; --soft: #eeedf9; }
-.account-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .bank p, .bank h2 { margin: 0; }
 .bank { display: flex; flex-direction: column; gap: 13px; width: 100%; min-width: 0; padding-block: 24px; overflow-wrap: anywhere; }
 .bank-heading h1 { font-size: 29px; line-height: 1.2; letter-spacing: -.04em; margin: 5px 0 6px; }
@@ -63,7 +62,7 @@
 .bank-option > label:last-child { display: flex; align-items: center; margin-top: 4px; }
 .bank-topic-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
 .bank-topic-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-@media (max-width: 980px) {
+@container account-content (max-width: 980px) {
   .bank { padding-block: 14px; gap: 11px; }
   .bank-heading h1 { font-size: 24px; }
   .bank-notice, .bank-controls-heading p, .bank-counter > span:last-child { display: none; }
@@ -79,10 +78,10 @@
   .bank-question > div { display: block; max-width: 100%; }
   .bank-question .bank-question-icon { display: none; }
 }
-@media (max-width: 900px) {
+@container account-content (max-width: 900px) {
   .bank-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 550px) {
+@container account-content (max-width: 550px) {
   .bank-options { grid-template-columns: minmax(0, 1fr); }
   .bank-controls-heading { flex-wrap: wrap; }
 }

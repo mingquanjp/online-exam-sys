@@ -224,6 +224,12 @@ async function has(text) {
   return window.webContents.executeJavaScript(`document.body.textContent.includes(${JSON.stringify(text)})`);
 }
 
+/** @brief Kiểm đúng tên phiên đang hiển thị trong thanh tài khoản. */
+async function showsAccountName(name) {
+  return window.webContents.executeJavaScript(
+    `document.querySelector('.account-name')?.textContent === ${JSON.stringify(name)}`);
+}
+
 /** @brief Chờ renderer reload xong; cùng main/C tiếp tục sở hữu phiên. */
 async function reload() {
   const loaded = new Promise((done) => window.webContents.once('did-finish-load', done));
@@ -264,7 +270,7 @@ async function checkRecovery({ ClientBridge, executable, config }) {
   assert.ok(pending);
   step = 'reload with committed save awaiting ACK';
   await reload();
-  await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+  await waitFor(() => showsAccountName('Người dùng thứ hai'));
   const afterReload = await window.webContents.executeJavaScript('window.desktop.getPendingOperations()');
   assert.deepEqual(afterReload.items.find((item) => item.type === 'answer.save'), pending);
   assert.equal(bridge.child.pid, pid);
@@ -294,7 +300,7 @@ async function checkRecovery({ ClientBridge, executable, config }) {
   assert.equal(bridge.status.user, null);
   relay.resume();
   await waitFor(() => bridge.status.auth === 'AUTHENTICATED');
-  await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+  await waitFor(() => showsAccountName('Người dùng thứ hai'));
   bridge.options.onChanged = notify;
   // Màn Exam có sẵn có thể đã tra receipt; quan sát registry ngay ở event resume trước callback UI.
   assert.equal(resumedIntent?.status, 'UNKNOWN');
@@ -330,7 +336,7 @@ async function checkRecovery({ ClientBridge, executable, config }) {
   await waitFor(() => has('Đã kết nối máy chủ'));
   await fill({ username: 'ui_student', password: 'ui-fixture-pass' });
   await click('Đăng nhập');
-  await waitFor(() => has('Xin chào, Thí sinh UI'));
+  await waitFor(() => showsAccountName('Thí sinh UI'));
   assert.equal(await has('Người dùng thứ hai'), false);
 
   step = 'logout ACK lost has no false revoke confirmation';
@@ -351,7 +357,7 @@ async function checkRecovery({ ClientBridge, executable, config }) {
   step = 'login after lost logout ACK';
   await fill({ username: 'ui_other', password: 'ui-fixture-other' });
   await click('Đăng nhập');
-  await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+  await waitFor(() => showsAccountName('Người dùng thứ hai'));
 
   step = 'new instance separates old UNKNOWN';
   const oldInstance = bridge.status.server_instance_id;
@@ -372,7 +378,7 @@ async function checkRecovery({ ClientBridge, executable, config }) {
   ));
   await fill({ username: 'ui_other', password: 'ui-fixture-other' });
   await click('Đăng nhập');
-  await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+  await waitFor(() => showsAccountName('Người dùng thứ hai'));
   assert.deepEqual(bridge.getPendingOperations().items.filter((item) => item.operation_id !== null), []);
   console.log('PASS recovery UI: pending reload, one child/TCP, lost save ACK/resume, offline/lost-ACK logout, user switch, instance fence');
 }
@@ -545,7 +551,7 @@ app.whenReady().then(async () => {
     await waitFor(() => has('Tài khoản đã được tạo'));
     await fill({ password: 'ui-fixture-other' });
     await click('Đăng nhập');
-    await waitFor(() => has('Xin chào, Người dùng thứ hai'));
+    await waitFor(() => showsAccountName('Người dùng thứ hai'));
     await waitFor(() => has('Chọn phòng bên dưới hoặc bắt đầu luyện tập.'));
     assert.equal(await has('Thí sinh UI'), false);
     if (!recovery) {
@@ -585,7 +591,7 @@ app.whenReady().then(async () => {
       assert.equal(await window.webContents.executeJavaScript('document.documentElement.scrollWidth <= innerWidth'), true);
       await checkBankForms();
       await click('Phòng thi');
-      await waitFor(() => has('Xin chào, Seed Admin'));
+      await waitFor(() => showsAccountName('Seed Admin'));
     }
     const log = readFileSync(resolve(directory, 'log/exam.log'), 'utf8');
     assert.doesNotMatch(log, /ui-fixture-pass|ui-fixture-other|incorrect-password|fixture-admin-pass/);
