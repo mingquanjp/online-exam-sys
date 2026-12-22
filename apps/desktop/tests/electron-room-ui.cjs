@@ -307,7 +307,7 @@ app.whenReady().then(async () => {
     assert.equal(result.body.result.kind, 'PRACTICE');
     assert.equal(result.body.result.finalize_reason, 'EARLY_SUBMIT');
     assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'NONE');
-    await click(member, '← Về hoạt động');
+    await click(member, '← Về danh sách phòng');
 
     step = 'SCRUM-56 lượt luyện mới hết 60 giây và công bố trên UI';
     await click(member, 'Luyện tập cá nhân');
@@ -329,10 +329,13 @@ app.whenReady().then(async () => {
     assert.deepEqual(older.body.items, [result.body.result]);
     assert.equal(older.body.next_after, null);
     assert.deepEqual((await member.bridge.request('history.list', { after_id: id, limit: 1 })).body.items, []);
-    await click(member, '← Về hoạt động', '.results-page');
+    await click(member, '← Về danh sách phòng', '.results-page');
     await click(member, 'Lịch sử cá nhân');
     await checkpoint(member, '2 lượt đã tải');
     await click(member, 'Xem kết quả #' + id, '.history-list');
+    // Tên mục giờ luôn có trên header; phải đợi dữ liệu điểm trong vùng kết quả.
+    await waitFor(() => member.window.webContents.executeJavaScript(
+      'document.querySelector(".results-page [data-testid=personal-score]") !== null'));
     await checkpoint(member, 'Luyện tập cá nhân');
     step = 'SCRUM-57 mở chi tiết bài luyện từ lịch sử';
     await click(member, 'Xem lại từng câu', '.results-page:has([data-testid="personal-score"])');
@@ -428,7 +431,8 @@ app.whenReady().then(async () => {
   await click(host, 'Lưu cấu hình');
   await checkpoint(host, 'Cấu hình đã thay đổi');
   assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.name, 'Cấu hình mới từ phiên hiện tại');
-  await click(host, '← Quay về phòng');
+  await checkResponsive(host.window, 'room-edit', ['.room-studio .page-back', '#room-name']);
+  await click(host, '← Về phòng thi');
   await checkpoint(host, 'Cấu hình mới từ phiên hiện tại');
   await click(host, 'Sửa cấu hình');
   await fill(host, { room_name: 'Lớp lập trình mạng', count_0: 3 });
@@ -455,7 +459,10 @@ app.whenReady().then(async () => {
   const backButtons = await host.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')]
     .filter(x=>x.textContent.trim()==='Về phòng thi').map(x=>x.disabled)`);
   assert.deepEqual(backButtons, [true], 'no second back button may bypass saving guard');
-  assert.equal(await has(host, 'Lịch sử cá nhân'), false, 'history must not bypass the in-flight save guard');
+  // Header vẫn mounted nhưng bị ẩn khi làm bài; chỉ nút hiện và dùng được mới là lối điều hướng.
+  assert.equal(await host.window.webContents.executeJavaScript(
+    `[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Lịch sử cá nhân' &&
+      !button.disabled && button.getClientRects().length > 0)`), false, 'history must not bypass the in-flight save guard');
   host.releaseSave();
   host.holdSave = false;
   await checkpoint(host, 'Đã lưu · A');
@@ -711,7 +718,7 @@ app.whenReady().then(async () => {
   await click(member, 'Xem kết quả #' + b.body.my_attempt_id, '.history-list');
   await waitFor(() => member.window.webContents.executeJavaScript('document.querySelector("[data-testid=personal-score]") !== null'));
   await click(member, '← Về lịch sử', '.results-page:has([data-testid="personal-score"])');
-  await click(member, '← Quay lại', '.results-page');
+  await click(member, '← Về kết quả', '.results-page');
   await checkpoint(member, 'Kết quả cá nhân');
   await click(member, '← Về phòng thi', '.results-page');
   await checkpoint(member, 'Phòng đã kết thúc.');
@@ -730,7 +737,7 @@ app.whenReady().then(async () => {
   await click(host, '← Về phòng thi');
   assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'NONE');
   step = 'cancel second waiting room';
-  await click(host, '← Danh sách phòng');
+  await click(host, '← Về danh sách phòng');
   await click(host, 'Tạo phòng');
   await fill(host, { room_name: 'Phòng để hủy', count_0: 1 });
   await click(host, 'Lưu cấu hình');
@@ -758,7 +765,7 @@ app.whenReady().then(async () => {
   await click(host, 'Đồng bộ phòng');
   assert.equal((await host.bridge.request('state.get', {})).body.activity.kind, 'NONE');
   step = 'UNKNOWN create: committed response lost, no duplicate mutation on sync/reload';
-  await click(host, '← Danh sách phòng');
+  await click(host, '← Về danh sách phòng');
   await fill(host, { room_state: 'ENDED' });
   await checkpoint(host, 'Lớp lập trình mạng');
   assert.equal(await host.window.webContents.executeJavaScript(`document.querySelectorAll('.room-card').length`), 1);

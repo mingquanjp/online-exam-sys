@@ -13,7 +13,7 @@
 }
 .results-heading { justify-content: space-between; margin-bottom: 18px; }
 .results-heading > div, .results-heading label { min-width: 0; overflow-wrap: anywhere; }
-.results-heading h1 { margin: 4px 0 0; font-size: clamp(1.5rem, 3vw, 2rem); }
+.results-heading h1 { margin: 0; font-size: clamp(1.5rem, 3vw, 2rem); }
 .results-wait, .results-summary, .results-board { display: grid; gap: 16px; margin-block: 16px; }
 .results-wait > div { min-width: 0; }
 .results-wait { grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr); align-items: start; }

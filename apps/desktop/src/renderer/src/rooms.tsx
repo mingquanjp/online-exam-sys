@@ -253,9 +253,16 @@ function RoomForm({ room, disabled, busy, message, submit, back, catalog, practi
     await submit({ name, config: { topic_id: topicId, easy_count: counts[0], medium_count: counts[1],
       hard_count: counts[2], duration_seconds: seconds } });
   }
+  let backLabel = '← Về danh sách phòng';
+  if (room !== null) {
+    backLabel = '← Về phòng thi';
+  }
   return <section className="room-studio">
-    <button className="link" disabled={busy} onClick={back}>{practice ? '← Về hoạt động' : '← Quay về phòng'}</button>
-    <h1>{title}</h1><p className="muted">Chọn nguồn câu hỏi và phân bổ độ khó.</p>
+    <header className="page-heading">
+      <button className="link page-back" disabled={busy} onClick={back}>{backLabel}</button>
+      <h1>{title}</h1>
+    </header>
+    <p className="muted">Chọn nguồn câu hỏi và phân bổ độ khó.</p>
     {message && <p role="alert" className="notice error">{message}</p>}
     {catalogError && <p role="alert">{catalogError} <button className="link" onClick={reload}>Tải lại ngân hàng</button></p>}
     <button type="button" className="link" disabled={disabled || busy} onClick={reload}>Cập nhật ngân hàng</button>
@@ -562,25 +569,35 @@ export function Rooms({ userId, connected, activity, onState }: {
   }
 
   return <section className="rooms-workspace" aria-label="Phòng thi">
-    <div className="room-heading"><div><span className="eyebrow">CÙNG HỌC · CÙNG THI</span><h1>Phòng thi</h1></div>
-      <button className="secondary" disabled={!connected || busy} onClick={refresh}>Đồng bộ phòng</button></div>
+    <div className="room-heading"><div className="page-heading">
+      {screen !== 'directory' && <button className="link page-back" disabled={busy}
+        onClick={() => setScreen('directory')}>← Về danh sách phòng</button>}
+      <h1>Phòng thi</h1>
+      {activity.kind === 'NONE' && <p className="room-intro">Chọn phòng bên dưới hoặc bắt đầu luyện tập.</p>}
+    </div></div>
     {!connected && <p className="notice" role="status">Mất kết nối. Không thể thao tác; mất mạng không làm bạn rời phòng.</p>}
     {unresolved && <p className="notice" role="status">Có thao tác phòng đang chờ hoặc chưa rõ kết quả. Tạm khóa thao tác ghi; không tự gửi lại.</p>}
     {message && <p className="notice" role={message.autoDismiss ? 'status' : 'alert'}>{message.text}</p>}
-    {screen === 'directory' && <>
-      <div className="room-toolbar"><label>Trạng thái <select name="room_state" aria-label="Trạng thái phòng" value={filter} onChange={(event) => {
+    <div className="room-toolbar room-directory-toolbar">
+      {screen === 'directory' && <label>Trạng thái <select name="room_state" aria-label="Trạng thái phòng" value={filter} onChange={(event) => {
         setFilter(event.target.value as RoomState | '');
         setAfter(null);
-      }}><option value="">Tất cả</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-        <button className="primary" disabled={blocked || activity.kind !== 'NONE'} onClick={() => {
-          setMessage(null);
-          setScreen('create');
-        }}>Tạo phòng</button>
-        {activity.kind === 'ROOM' && activity.room_id !== null && <button className="secondary" onClick={() => {
-          setMessage(null);
-          openRoom(activity.room_id!);
-        }}>Về phòng hiện tại</button>}
+      }}><option value="">Tất cả</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
+      <div className="room-toolbar-actions">
+        <button className="secondary" disabled={!connected || busy} onClick={refresh}>Đồng bộ phòng</button>
+        {screen === 'directory' && <>
+          <button className="primary" disabled={blocked || activity.kind !== 'NONE'} onClick={() => {
+            setMessage(null);
+            setScreen('create');
+          }}>Tạo phòng</button>
+          {activity.kind === 'ROOM' && activity.room_id !== null && <button className="secondary" onClick={() => {
+            setMessage(null);
+            openRoom(activity.room_id!);
+          }}>Về phòng hiện tại</button>}
+        </>}
       </div>
+    </div>
+    {screen === 'directory' && <>
       {listError && <p role="alert">{listError}</p>}
       {page === null && !listError && connected && <p role="status">Đang tải danh sách phòng…</p>}
       {page?.items.length === 0 && <p>Chưa có phòng phù hợp.</p>}
@@ -602,7 +619,6 @@ export function Rooms({ userId, connected, activity, onState }: {
         {page?.has_more && <button className="secondary" disabled={blocked} onClick={() => setAfter(page.next_after)}>Trang tiếp</button>}</div>
     </>}
     {screen !== 'directory' && <>
-      <button className="link" disabled={busy} onClick={() => setScreen('directory')}>← Danh sách phòng</button>
       {error && <p className="notice error" role="alert">{error}</p>}
       {!current && connected && !error && <p role="status">Đang tải phòng…</p>}
       {current && view !== null && <div className="lobby-layout">

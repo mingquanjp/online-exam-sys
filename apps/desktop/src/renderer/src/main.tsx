@@ -218,52 +218,78 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
       setRevision((value) => value + 1);
     }} />;
   }
-  if (connected && practiceOpen && snapshot?.activity.kind === 'NONE') {
-    return <main className="account-page"><PracticeSetup busy={practicePending} message={practiceMessage} onStart={(config: RoomConfig) => startPractice({ config })}
-      onBack={() => setPracticeOpen(false)} /></main>;
+
+  /**
+   * @brief Chuyển vùng giao diện; không tạo/rời phòng, bắt đầu bài hoặc gọi API nghiệp vụ.
+   * @param section Mục giao diện được chọn trên header.
+   */
+  function showSection(section: 'rooms' | 'practice' | 'history' | 'bank'): void {
+    setPracticeOpen(section === 'practice');
+    setHistoryOpen(section === 'history');
+    setBankOpen(section === 'bank');
   }
 
-  let activity = 'Bạn chưa tham gia phòng thi hoặc lượt luyện tập nào.';
+  let activity = 'Hiện không có hoạt động đang diễn ra.';
   if (snapshot?.activity.kind === 'ROOM') {
     activity = `Bạn đang tham gia phòng thi #${snapshot.activity.room_id}.`;
   } else if (snapshot?.activity.kind === 'PRACTICE') {
     activity = `Bạn đang có lượt luyện tập #${snapshot.activity.attempt_id}.`;
   }
+  // Header của form luyện tập giữ cùng khóa busy với nút quay lại trong form.
+  const navigationBusy = practiceOpen && practicePending;
   const header =
     <header className="account-header"><a className="brand" href="#main">◈ <span>Online Exam</span></a>
+      <nav className="account-navigation" aria-label="Chức năng chính">
+        <button aria-current={!practiceOpen && !historyOpen && !bankOpen} disabled={navigationBusy}
+          onClick={() => showSection('rooms')}>Phòng thi</button>
+        <button aria-current={practiceOpen}
+          disabled={!(snapshot?.activity.kind === 'NONE' && connected && !loading && !practicePending)}
+          onClick={() => showSection('practice')}>Luyện tập cá nhân</button>
+        <button aria-current={historyOpen} disabled={navigationBusy || !(connected && snapshot?.activity.kind === 'NONE')}
+          onClick={() => showSection('history')}>Lịch sử cá nhân</button>
+      </nav>
       <div className="account-actions">
-        {status.user?.role === 'ADMIN' && !bankOpen && <button className="secondary" disabled={!connected}
-          onClick={() => setBankOpen(true)}>Ngân hàng câu hỏi</button>}
-        {status.user?.role === 'ADMIN' && bankOpen && <button className="secondary"
-          onClick={() => setBankOpen(false)}>Về hoạt động</button>}
-        <button className="secondary" onClick={() => setConfirm(true)}>Đăng xuất</button>
-      </div></header>;
+        <div className="account-identity">
+          <p className="account-name" title={status.user?.display_name}>Xin chào, {status.user?.display_name}</p>
+          <p className="account-username">@{status.user?.username}</p>
+        </div>
+        {status.user?.role === 'ADMIN' && <button className="secondary" aria-current={bankOpen} disabled={!connected || navigationBusy}
+          onClick={() => showSection('bank')}>Ngân hàng câu hỏi</button>}
+        <button className="secondary" disabled={navigationBusy} onClick={() => setConfirm(true)}>Đăng xuất</button>
+      </div>
+      <div className="account-connection">
+        <p className="connection" role="status"><span className="status-dot" data-connected={connected} aria-hidden="true" />{connectionText(status)}</p>
+        {!practiceOpen && !historyOpen && !bankOpen && !loading && connected &&
+          <button className="link" onClick={() => setRevision(revision + 1)}>Đồng bộ lại</button>}
+      </div>
+    </header>;
+  if (connected && practiceOpen && snapshot?.activity.kind === 'NONE') {
+    return <main className="account-page" id="main">{header}
+      <PracticeSetup busy={practicePending} message={practiceMessage} onStart={(config: RoomConfig) => startPractice({ config })}
+        onBack={() => setPracticeOpen(false)} />
+      {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
+    </main>;
+  }
   if (connected && historyOpen) {
-    return <main className="account-page">{header}<ResultsHistory onBack={() => setHistoryOpen(false)} />
+    return <main className="account-page" id="main">{header}<ResultsHistory onBack={() => setHistoryOpen(false)} />
       {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
     </main>;
   }
   if (status.user?.role === 'ADMIN' && bankOpen) {
-    return <main className="account-page">
+    return <main className="account-page" id="main">
       {header}
       {connected && <QuestionBank api={window.desktop} />}
-      {!connected && <p id="main" className="notice" role="status">{connectionText(status)}</p>}
+      {!connected && <p className="notice" role="status">{connectionText(status)}</p>}
       {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
     </main>;
   }
-  return <main className="account-page">
+  return <main className="account-page" id="main">
     {header}
-    <section className="account-card account-summary" id="main" aria-labelledby="account-title">
-      <div className="account-identity">
-        <span className="eyebrow">TÀI KHOẢN CỦA BẠN</span>
-        <h1 id="account-title">Xin chào, {status.user?.display_name}</h1>
-        <p>@{status.user?.username}</p>
-        <p className="connection" role="status">{connectionText(status)}</p>
-      </div>
+    <section className="account-summary" aria-label="Hoạt động hiện tại">
       <div className="account-activity">
         {loading && <p role="status">Đang đồng bộ hoạt động từ máy chủ…</p>}
         {error && <div className="notice error" role="alert">{error}</div>}
-        {snapshot && <div className="activity" data-testid="activity"><h2>Hoạt động hiện tại</h2><p>{activity}</p>
+        {snapshot && <div className="activity" data-kind={snapshot.activity.kind} data-testid="activity"><h2>Hoạt động hiện tại</h2><p>{activity}</p>
           {connected && attemptId && accountAttempt && <button className="primary" onClick={() => setExamOpen(true)}>
             {snapshot.activity.attempt_id === null ? 'Kiểm tra bài đã gửi' : 'Mở bài làm'}
           </button>}
@@ -271,17 +297,11 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
         {practicePending && !practiceOpen && <p role="status">Chưa xác nhận lượt luyện tập mới. Chọn Đồng bộ lại để kiểm tra.</p>}
       </div>
       <div className="account-summary-actions">
-        {snapshot?.activity.kind === 'NONE' && connected && !loading && !practicePending &&
-          <button className="primary" onClick={() => setPracticeOpen(true)}>Luyện tập cá nhân</button>}
         {snapshot?.activity.kind === 'NONE' && connected && !loading && retryPracticeId !== null &&
           <button className="secondary" onClick={() => void startPractice({ operation_id: retryPracticeId })}>
             Xác nhận gửi lại lượt luyện tập
           </button>}
-        {!loading && connected && <button className="secondary" onClick={() => setRevision(revision + 1)}>Đồng bộ lại</button>}
-        {connected && snapshot?.activity.kind === 'NONE' &&
-          <button className="secondary" onClick={() => setHistoryOpen(true)}>Lịch sử cá nhân</button>}
       </div>
-      <p className="muted">Hoạt động và bài đã lưu được giữ trên máy chủ khi bạn đăng xuất.</p>
     </section>
     {snapshot && connected && !loading && error === '' && <Rooms userId={snapshot.user.user_id} connected={connected} activity={snapshot.activity} onState={setSnapshot} />}
     {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
