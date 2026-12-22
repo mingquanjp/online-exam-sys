@@ -10,6 +10,16 @@ const ROOM_PAGE_SIZE = 6;
 
 const labels: Record<RoomState, string> = { WAITING: 'Chờ bắt đầu', RUNNING: 'Đang thi', ENDED: 'Đã kết thúc', CANCELLED: 'Đã hủy' };
 
+type RoomAction = 'create' | 'configure' | 'join' | 'leave' | 'start' | 'cancel' | 'end';
+const successMessages: Record<RoomAction, string> = {
+  create: 'Đã tạo phòng.', configure: 'Đã lưu cấu hình phòng.', join: 'Đã tham gia phòng.',
+  leave: 'Đã rời phòng.', start: 'Đã bắt đầu thi.', cancel: 'Đã hủy phòng.', end: 'Đã kết thúc phòng thi.',
+};
+const cancellationReasons = {
+  HOST_CANCEL: 'Chủ phòng đã hủy phòng này.',
+  WAIT_TIMEOUT: 'Phòng tự hủy vì đã hết 30 phút chờ.',
+};
+
 /** @brief Thông báo theo mã cố định; không hiển thị message hoặc dữ liệu thô của peer. */
 function roomError(reply: Pick<Reply, 'effect' | 'error'>): string {
   if (reply.effect === 'UNKNOWN') {
@@ -139,15 +149,21 @@ function useRoom(roomId: string | null, connected: boolean, changed: number) {
 }
 
 /** @brief Dialog native dùng focus/Tab/Escape của trình duyệt; không tự dựng modal framework. */
-function ConfirmRoom({ action, busy, disabled, onCancel, onConfirm }: {
-  action: 'cancel' | 'end'; busy: boolean; disabled: boolean; onCancel: () => void; onConfirm: () => void;
+function ConfirmRoom({ action, roomName, busy, disabled, onCancel, onConfirm }: {
+  action: 'cancel' | 'end'; roomName: string; busy: boolean; disabled: boolean; onCancel: () => void; onConfirm: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  let title = 'Hủy phòng chờ?';
-  let description = 'Mọi thành viên được giải phóng khỏi phòng. Phòng đã hủy không mở lại.';
+  let title = `Hủy phòng “${roomName}”?`;
+  let description = 'Phòng sẽ không thể mở lại. Các thành viên có thể tham gia phòng khác; không tạo bài làm hoặc điểm.';
+  let cancelLabel = 'Giữ phòng';
+  let confirmLabel = 'Hủy phòng';
+  let confirmClass = 'primary danger';
   if (action === 'end') {
     title = 'Kết thúc phòng thi?';
     description = 'Máy chủ sẽ chốt bài của tất cả thành viên và công bố kết quả. Không thể tiếp tục sửa đáp án.';
+    cancelLabel = 'Quay lại';
+    confirmLabel = 'Xác nhận';
+    confirmClass = 'primary';
   }
   useEffect(() => {
     dialog.current?.showModal();
@@ -159,10 +175,10 @@ function ConfirmRoom({ action, busy, disabled, onCancel, onConfirm }: {
     } else {
       onCancel();
     }
-  }} aria-labelledby="room-confirm-title">
-    <h2 id="room-confirm-title">{title}</h2><p>{description}</p>
-    <div className="dialog-actions"><button className="secondary" disabled={busy} onClick={onCancel}>Quay lại</button>
-      <button className="primary" disabled={disabled} onClick={onConfirm}>Xác nhận</button></div>
+  }} aria-labelledby="room-confirm-title" aria-describedby="room-confirm-description">
+    <h2 id="room-confirm-title">{title}</h2><p id="room-confirm-description">{description}</p>
+    <div className="dialog-actions"><button className="secondary" disabled={busy} onClick={onCancel}>{cancelLabel}</button>
+      <button className={confirmClass} disabled={disabled} onClick={onConfirm}>{confirmLabel}</button></div>
   </dialog>;
 }
 
@@ -469,44 +485,59 @@ export function Rooms({ userId, connected, activity, onState }: {
     }
   }
 
-  /** @brief Một mutation tại một thời điểm; chỉ ACK thành công mới đổi màn/hiển thị đã lưu. */
-  async function mutate(run: () => Promise<Reply>, success?: (reply: Reply) => void): Promise<void> {
+  /**
+   * @brief Một mutation tại một thời điểm; chỉ ACK thành công mới đổi màn/hiển thị đã lưu.
+   * @param action Chọn lời phản hồi UI, không thay lệnh, payload hoặc điều kiện gửi.
+   * @param run Callback API hiện có của thao tác.
+   * @param success Callback điều hướng sau ACK thành công nếu có.
+   */
+  async function mutate(action: RoomAction, run: () => Promise<Reply>, success?: (reply: Reply) => void): Promise<void> {
     if (writing.current || !connected || unresolved) {
       return;
     }
     writing.current = true;
     setBusy(true);
     setMessage(null);
+    let unknownText = 'Chưa xác nhận kết quả thao tác. Hãy kiểm tra kết nối và đồng bộ lại.';
+    if (action === 'cancel') {
+      unknownText = 'Chưa xác nhận được việc hủy phòng. Hãy làm mới phòng để kiểm tra; ứng dụng không tự gửi lại.';
+    }
     try {
       const reply = await run();
       if (!alive.current) {
         return;
       }
+      let feedbackText = successMessages[action];
+      if (action === 'cancel' && reply.body?.cancel_reason === 'WAIT_TIMEOUT') {
+        feedbackText = 'Phòng đã hết hạn chờ và được hủy.';
+      }
       if (reply.ok) {
         success?.(reply);
-        setMessage({ text: 'Máy chủ đã xác nhận thao tác.', autoDismiss: true });
+        setMessage({ text: feedbackText, autoDismiss: true, tone: 'success' });
       } else {
-        setMessage({ text: roomError(reply) });
+        feedbackText = roomError(reply);
+        let tone: 'warning' | 'error' = 'error';
         if (reply.effect === 'UNKNOWN') {
+          tone = 'warning';
+          if (action === 'cancel') {
+            feedbackText = unknownText;
+          }
           setUnresolved(true);
         }
+        setMessage({ text: feedbackText, tone });
       }
       setVersion((value) => value + 1);
       // Lỗi đọc sau ACK không được biến một mutation đã xác nhận thành UNKNOWN.
       await syncActivity().catch(() => {
         if (alive.current) {
-          const warning = 'Chưa đồng bộ được hoạt động; hãy đọc lại.';
-          if (reply.ok) {
-            setMessage({ text: `Thao tác đã được xác nhận. ${warning}` });
-          } else {
-            setMessage({ text: `${roomError(reply)} ${warning}` });
-          }
+          const warning = 'Chưa cập nhật được hoạt động. Hãy làm mới để kiểm tra.';
+          setMessage({ text: `${feedbackText} ${warning}`, tone: 'warning' });
         }
       });
     } catch {
       if (alive.current) {
         setUnresolved(true);
-        setMessage({ text: 'Chưa xác nhận kết quả thao tác. Hãy kiểm tra kết nối và đồng bộ lại.' });
+        setMessage({ text: unknownText, tone: 'warning' });
       }
     } finally {
       writing.current = false;
@@ -528,7 +559,7 @@ export function Rooms({ userId, connected, activity, onState }: {
     setVersion((value) => value + 1);
     void syncActivity().catch(() => {
       if (alive.current) {
-        setMessage({ text: 'Chưa đọc được hoạt động hiện tại.' });
+        setMessage({ text: 'Chưa đọc được hoạt động hiện tại.', tone: 'warning' });
       }
     });
   }
@@ -626,7 +657,11 @@ export function Rooms({ userId, connected, activity, onState }: {
           setScreen('lobby');
         }
       }} submit={async (draft) => {
-        await mutate(() => {
+        let action: RoomAction = 'create';
+        if (room !== null) {
+          action = 'configure';
+        }
+        await mutate(action, () => {
           if (room !== null) {
             return window.desktop.configureRoom({ ...draft, room_id: room.room_id, expected_config_version: room.config_version });
           }
@@ -643,16 +678,26 @@ export function Rooms({ userId, connected, activity, onState }: {
   if (roomId !== null) {
     breadcrumbCurrent = `Phòng #${roomId}`;
   }
+  let messageRole: 'status' | 'alert' = 'status';
+  if (message?.tone === 'error' || message?.tone === 'warning') {
+    messageRole = 'alert';
+  }
+  let cancellationDescription = '';
+  if (view?.room.cancel_reason !== null && view?.room.cancel_reason !== undefined) {
+    cancellationDescription = cancellationReasons[view.room.cancel_reason];
+  }
   return <section className="rooms-workspace" aria-label="Phòng thi" ref={directoryStart}>
     <div className="room-heading"><div className="page-heading">
       {screen !== 'directory' && <Breadcrumbs onHome={() => setScreen('directory')}
         current={breadcrumbCurrent} disabled={busy} />}
       <h1>Phòng thi</h1>
-      {activity.kind === 'NONE' && <p className="room-intro">Chọn phòng bên dưới hoặc bắt đầu luyện tập.</p>}
+      {screen === 'directory' && activity.kind === 'NONE' && <p className="room-intro">Chọn phòng bên dưới hoặc bắt đầu luyện tập.</p>}
     </div></div>
     {!connected && <p className="notice" role="status">Mất kết nối. Không thể thao tác; mất mạng không làm bạn rời phòng.</p>}
     {unresolved && <p className="notice" role="status">Có thao tác phòng đang chờ hoặc chưa rõ kết quả. Tạm khóa thao tác ghi; không tự gửi lại.</p>}
-    {message && <p className="notice" role={message.autoDismiss ? 'status' : 'alert'}>{message.text}</p>}
+    {message && <p className={`notice room-feedback ${message.tone ?? 'warning'}`} role={messageRole}>
+      {message.tone === 'success' && <span aria-hidden="true">✓ </span>}{message.text}
+    </p>}
     <div className="room-toolbar room-directory-toolbar">
       {screen === 'directory' && <label>Trạng thái <select name="room_state" aria-label="Trạng thái phòng" value={filter} onChange={(event) => {
         setFilter(event.target.value as RoomState | '');
@@ -696,7 +741,7 @@ export function Rooms({ userId, connected, activity, onState }: {
           }}>Mở phòng</button>}
           {activity.room_id !== room.room_id && room.owner.user_id !== userId && <button className="primary"
             disabled={blocked || activity.kind !== 'NONE' || room.state !== 'WAITING' || room.member_count >= room.capacity}
-            onClick={() => void mutate(() => window.desktop.joinRoom({ room_id: room.room_id }), () => openRoom(room.room_id))}>Tham gia</button>}
+            onClick={() => void mutate('join', () => window.desktop.joinRoom({ room_id: room.room_id }), () => openRoom(room.room_id))}>Tham gia</button>}
         </div>
       </article>)}</div>
       {pagination}
@@ -712,7 +757,11 @@ export function Rooms({ userId, connected, activity, onState }: {
             <dt>Thời lượng</dt><dd>{duration(view.room.config.duration_seconds * 1000)}</dd></dl>
           {view.room.state === 'WAITING' && <p className="room-countdown">Hạn chờ còn {duration(remaining)}</p>}
           {view.room.state === 'RUNNING' && <p className="room-countdown">Thời gian thi còn {duration(remaining)}</p>}
-          {view.room.state === 'CANCELLED' && <p>Phòng đã hủy; không phát sinh bài hoặc điểm. Lý do: {view.room.cancel_reason}</p>}
+          {view.room.state === 'CANCELLED' && <section className="room-cancelled" aria-labelledby="room-cancelled-title">
+            <h3 id="room-cancelled-title">Phòng đã hủy</h3>
+            <p>{cancellationDescription} Không có bài làm hoặc điểm được tạo.</p>
+            <button className="secondary" disabled={busy} onClick={() => setScreen('directory')}>Về danh sách phòng</button>
+          </section>}
           {view.room.state === 'ENDED' && <p>Phòng đã kết thúc. Hoạt động được giải phóng sau xác nhận của máy chủ.</p>}
           {view.room.state === 'WAITING' && <p className="muted">Chủ phòng cũng thi. Mất mạng vẫn giữ thành viên; sửa cấu hình không gia hạn chờ.</p>}
           <div className="room-actions">
@@ -723,12 +772,12 @@ export function Rooms({ userId, connected, activity, onState }: {
                 setScreen('edit');
               }}>Sửa cấu hình</button>
               <button className="secondary" disabled={blocked || !waiting} onClick={() => setConfirm('cancel')}>Hủy phòng</button>
-              <button className="primary" disabled={blocked || !waiting} onClick={() => void mutate(() => window.desktop.startRoom({
+              <button className="primary" disabled={blocked || !waiting} onClick={() => void mutate('start', () => window.desktop.startRoom({
                 room_id: view.room.room_id, expected_config_version: view.room.config_version,
               }))}>Bắt đầu thi</button>
             </>}
             {!host && view.room.state === 'WAITING' && <button className="secondary" disabled={blocked || !waiting}
-              onClick={() => void mutate(() => window.desktop.leaveRoom({ room_id: view.room.room_id }), () => {
+              onClick={() => void mutate('leave', () => window.desktop.leaveRoom({ room_id: view.room.room_id }), () => {
                 setRoomId(null);
                 setScreen('directory');
               })}>Rời phòng</button>}
@@ -752,8 +801,8 @@ export function Rooms({ userId, connected, activity, onState }: {
         </article>
       </div>}
     </>}
-    {confirm !== null && current && view !== null && <ConfirmRoom action={confirm} busy={busy} disabled={blocked || !trusted || (confirm === 'cancel' && !waiting) || (confirm === 'end' && view.room.state !== 'RUNNING')} onCancel={() => setConfirm(null)}
-      onConfirm={() => void mutate(() => {
+    {confirm !== null && current && view !== null && <ConfirmRoom action={confirm} roomName={view.room.name} busy={busy} disabled={blocked || !trusted || (confirm === 'cancel' && !waiting) || (confirm === 'end' && view.room.state !== 'RUNNING')} onCancel={() => setConfirm(null)}
+      onConfirm={() => void mutate(confirm, () => {
         if (confirm === 'cancel') {
           return window.desktop.cancelRoom({ room_id: view.room.room_id });
         }
