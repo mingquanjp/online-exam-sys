@@ -26,7 +26,7 @@ export function AccountShell({ user, connected, connection, active, disabled, lo
   onSelect: (section: AccountSection) => void; onLogout: () => void; children: ReactNode;
 }) {
   return <div className="account-shell">
-    <header className="account-header">
+    <header className="account-header" data-role={user?.role}>
       <AppBrand />
       <div className="account-actions">
         <div className="account-connection">
@@ -40,7 +40,12 @@ export function AccountShell({ user, connected, connection, active, disabled, lo
     </header>
     <aside className="account-sidebar" aria-label="Điều hướng tài khoản">
       <nav className="account-navigation" aria-label="Chức năng chính">
-        {items.filter(({ section }) => section !== 'bank' || user?.role === 'ADMIN').map(({ section, label, text, path }) =>
+        {items.filter(({ section }) => {
+          if (user?.role === 'ADMIN') {
+            return section === 'bank';
+          }
+          return section !== 'bank';
+        }).map(({ section, label, text, path }) =>
           <button key={section} aria-current={active === section ? 'page' : undefined} aria-label={label} title={label}
             disabled={disabled[section]} onClick={() => onSelect(section)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg><span>{text}</span>

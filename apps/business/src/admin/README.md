@@ -22,3 +22,8 @@ Mật khẩu được nhập qua terminal, không qua đối số, biến môi t
 Sau khi build native, chạy `npm run test:admin-cli` để kiểm launcher, khóa DB,
 terminal và SQLite trên dữ liệu tạm. Sau khi có Auth, dùng tên và mật khẩu vừa
 tạo để kiểm đăng nhập qua client.
+
+Tài khoản ADMIN chỉ quản lý ngân hàng chủ đề/câu hỏi. Đăng nhập mở thẳng ngân
+hàng; các API thi và receipt thi cũ trả FORBIDDEN theo D08. Để tạo/tham gia
+phòng, luyện tập hoặc xem lịch sử, dùng tài khoản USER riêng. Không tự chuyển
+role hoặc sửa dữ liệu thi hiện có khi triển khai thay đổi này.

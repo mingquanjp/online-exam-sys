@@ -220,6 +220,8 @@ SCRUM-35/SCRUM-12 và cùng 46 vectors. Startup/BP/runtime tích hợp vẫn NOT
   ADMIN trong transaction. Tên đã tồn tại thì lỗi, không UPDATE role/password.
 - Chỉ báo tạo thành công sau commit. Không có admin/password mặc định, không có
   đường đăng ký mạng tự nhận ADMIN. Không thêm UI quản trị toàn bộ tài khoản.
+- ADMIN chỉ quản lý ngân hàng chủ đề/câu hỏi (D08); dùng USER riêng để thi,
+  luyện tập và xem lịch sử. FE mở thẳng ngân hàng; server cũng chặn API thi.
 
 Xem [lệnh tạo admin và kiểm thử trên WSL](../apps/business/src/admin/README.md).
 Luồng nghiệm thu AC-27/28 tiếp tục từ tài khoản đã tạo đến đăng nhập và mở UI ngân hàng.

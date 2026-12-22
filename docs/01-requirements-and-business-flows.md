@@ -2,7 +2,7 @@
 
 Nhóm 4 — Nguyễn Minh Quân (20235816), Đặng Hoàng Quân (20235813).
 
-**Trạng thái: v1.8. Nhóm đã duyệt D01–D07 và nhóm 1 (C01–C03) ngày 02/11/2026.**
+**Trạng thái: v1.9. Nhóm đã duyệt D01–D07 và nhóm 1 (C01–C03) ngày 02/11/2026.**
 Nhóm 1 bổ sung hủy/hết hạn phòng chờ và phạm vi khôi phục; C04–C06 đã duyệt
 ngày 02/11/2026. C07–C12 đã duyệt ngày 03/11/2026. M01 ngày 15/11/2026
 chuyển nghiệp vụ và SQLite sang TypeScript/Node trên máy chủ. TCP client/server
@@ -109,18 +109,23 @@ cam kết hoạt động đúng và nhóm quyết định thay đổi phạm vi.
 | Vai trò | Quyền |
 | --- | --- |
 | Chưa đăng nhập | Đăng ký và đăng nhập; không truy cập dữ liệu thi cần xác thực. |
-| Người dùng đã đăng nhập | Xem phòng, tạo/tham gia phòng hợp lệ, luyện tập và xem dữ liệu cá nhân theo quyền. |
+| USER đã đăng nhập | Xem phòng, tạo/tham gia phòng hợp lệ, luyện tập và xem dữ liệu cá nhân theo quyền. |
 | Chủ phòng | Quyền điều khiển trên phòng do mình tạo: cấu hình trước thi, bắt đầu và kết thúc sớm. |
 | Thí sinh của phòng | Nhận đề của mình, lưu/đổi đáp án khi hợp lệ, nộp và xem kết quả được phép. |
-| Admin | Quản lý ngân hàng câu hỏi; tài khoản được thiết lập trước, không tự cấp qua đăng ký thường. |
+| ADMIN | Chỉ quản lý chủ đề và câu hỏi trong ngân hàng; không tạo/tham gia/điều khiển phòng, làm bài, luyện tập hoặc xem kết quả/lịch sử thi. Tài khoản được thiết lập offline, không tự cấp qua đăng ký thường. |
 
 Chủ phòng và thí sinh là vai trò theo từng phòng. Người dùng thông thường tạo phòng
 không vì thế trở thành admin hoặc được đọc đáp án đúng. Admin vốn có quyền quản trị
 ngân hàng, nên hệ thống không cam kết giấu nội dung ngân hàng khỏi admin.
 
 Quyền xem kết quả đã thống nhất: người thi xem kết quả của mình; chủ phòng xem bảng
-kết quả thành viên trong phòng mình sau khi phòng kết thúc. Admin không mặc nhiên
-được cấp chức năng đọc mọi bài làm trong phạm vi phiên bản đầu.
+kết quả thành viên trong phòng mình sau khi phòng kết thúc. ADMIN không
+được đọc bài làm hoặc bảng kết quả, kể cả dữ liệu thi cũ của chính tài khoản ADMIN.
+ADMIN đăng nhập vào thẳng ngân hàng; muốn kiểm thử thi phải dùng USER riêng.
+Auth/state và tra receipt ngân hàng của chính mình vẫn dùng chung cơ chế phiên,
+reconnect và recovery. Server trả FORBIDDEN cho API thi của ADMIN trước khi chạy
+nghiệp vụ; ẩn menu không thay kiểm quyền. Dữ liệu thi cũ không bị xóa/chuyển chủ;
+deadline và timer server tiếp tục theo cơ chế hiện có.
 
 ## 4. Các quy tắc bất biến
 
@@ -449,7 +454,7 @@ không đánh dấu là đã đạt. Các quyết định D01–D07 đã có quy
 | AC-24 | Renderer reload lúc save đang chờ hoặc mất ACK | Main giữ pending đã tiếp nhận, UI đọc lại/đồng bộ trước sửa; không báo lưu giả hoặc spawn C/TCP trùng. |
 | AC-25 | Logout có/mất ACK, offline, sau đó user khác login | Dừng auto-resume phiên cũ, xóa token/đóng connection sau kết thúc logout; thông báo mức xác nhận đúng, không tự nộp/rời hoặc lộ pending/callback user cũ. |
 | AC-26 | Save/submit sát hạn, queue/validation/BEGIN chậm, commit qua hạn, retry sau hạn | Một mốc xét hạn theo C07; chỉ write được nhận trước hạn và commit thành công được công nhận; replay receipt không bị từ chối vì hết giờ. |
-| AC-27 | DB mới, tạo admin offline, trùng tên, đăng ký USER và mở bank UI | Không mật khẩu cứng/log/argv, không tự nâng quyền; admin tạo và đăng nhập được để quản lý ngân hàng. |
+| AC-27 | DB mới, tạo admin offline, trùng tên, đăng ký USER và mở bank UI | Không mật khẩu cứng/log/argv, không tự nâng quyền; ADMIN mở thẳng ngân hàng, USER không vào API ngân hàng; ADMIN bị từ chối API phòng/catalog/làm bài/luyện tập/kết quả/lịch sử và receipt thi cũ, vẫn resume/logout và khôi phục thao tác ngân hàng được. |
 | AC-28 | Config thiếu/sai/khóa lạ, chạy từ thư mục khác | Lỗi dừng trước listen, mặc định nhất quán, DB/log resolve theo thư mục config; không tự reset DB. |
 | AC-29 | Ngưỡng gần đầy và lỗi ghi DB thực sự khi có ca đang thi | Chặn đúng thao tác nhận mới; giữ lưu/nộp/chốt/rời-hủy khi DB còn ghi được; không purge/ACK giả hoặc đổi deadline. |
 | AC-30 | Cùng request đi qua main/C/server: thiếu/null/sai kiểu/khóa lạ, danh sách nhiều trang | Cùng tập input hợp lệ theo C09, mặc định tường minh, cursor đúng và không lộ dữ liệu ngoài quyền. |
@@ -529,8 +534,9 @@ các tham số kỹ thuật được đặc tả ở tài liệu sau.
 | D05 | **Đã duyệt.** Bấm nộp khi còn đáp án chờ lưu, và xét hạn theo mốc nào? | UI ngừng nhận sửa mới khi xác nhận nộp, đợi các lựa chọn hiện tại được xác nhận lưu rồi yêu cầu chốt. Nếu chưa xác nhận thì báo đang xử lý/chưa rõ kết quả, đối chiếu server; không tự báo nộp đủ. Server lấy mốc monotonic xét hạn sau kiểm tra yêu cầu/tra receipt và ngay trước mutation mới trong transaction; chỉ nhận khi mốc này nhỏ hơn deadline. Commit hợp lệ có thể hoàn tất sau hạn; từ hạn trở đi không nhận thay đổi mới. Retry thao tác đã commit trả receipt cũ. Không bảo đảm click trước hạn nhưng đến server muộn vẫn được tính. | Mất phản hồi, thứ tự lưu/nộp, test sát giờ. |
 | D06 | **Đã duyệt.** Mọi người nộp sớm có tự kết thúc phòng? | Không; chờ chủ phòng kết thúc hoặc deadline. | Thời điểm công bố kết quả. |
 | D07 | **Đã duyệt.** Dữ liệu câu hỏi, điểm và chi tiết sau thi? | Bốn phương án, một đáp án đúng, ba độ khó; admin duy trì chủ đề; trọng số câu bằng nhau, thang 10, hai chữ số thập phân. Sau công bố chính chủ xem lựa chọn, đúng/sai và phương án đúng của câu sai hoặc bỏ trống. | Form admin, dữ liệu, chấm, kết quả. |
+| D08 | **Minh Quân xác nhận trong yêu cầu cập nhật.** ADMIN có tham gia thi như USER không? | ADMIN chỉ quản lý ngân hàng chủ đề/câu hỏi; USER sở hữu các chức năng thi. Dùng phiên/state chung và receipt đúng vai trò hiện hành; không xóa dữ liệu cũ hoặc đổi logic thi/recovery. | Phân quyền server, điều hướng FE, AC-27. |
 
-Tài liệu v1.8 chốt phạm vi và quy tắc nghiệp vụ. Thiết kế kỹ thuật cụ thể theo
+Tài liệu v1.9 gồm phạm vi đã chốt và cập nhật D08 theo xác nhận của Minh Quân. Thiết kế kỹ thuật cụ thể theo
 tài liệu 02/03/04 và sổ quyết định: V01 đã chốt không thêm CRC32 bản đầu;
 timeout, frame, phiên và schema SQLite đã có đặc tả/baseline. Không coi các lựa
 chọn đó là thầy đã chỉ định chỉ từ ví dụ góp ý; trạng thái kiểm chứng theo từng tài liệu.
@@ -550,3 +556,4 @@ chọn đó là thầy đã chỉ định chỉ từ ví dụ góp ý; trạng t
 | v1.6 | Ngày 03/11/2026 duyệt C08/C09: ưu tiên ca hiện hữu khi gần đầy, hợp đồng input/cursor dùng chung, AC-29/30; nhóm 3 chưa chốt. |
 | v1.7 | C11/C12 duyệt ngày 03/11/2026: chuẩn hóa kiểm thử tải và phần chung, UI cùng làm theo chức năng; không đổi nghiệp vụ/core. |
 | v1.8 | M01 ngày 15/11/2026 chuyển backend nghiệp vụ/SQLite sang TypeScript, TCP C và luồng người dùng theo các quyết định đã chốt. |
+| v1.9 | D08: tách ADMIN chỉ quản lý ngân hàng và USER tham gia thi; cập nhật vai trò, điều hướng, quyền API/receipt và AC-27 theo xác nhận của Minh Quân. |

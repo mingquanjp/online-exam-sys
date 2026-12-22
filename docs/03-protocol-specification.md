@@ -411,6 +411,12 @@ Tất cả lệnh mục này cần AUTHENTICATED. R=đọc, W=ghi bền + operat
 được thêm user_id/role để đổi người gọi. Trừ khi nêu khác, lỗi dùng mục 11; mỗi
 request được Node dispatcher kiểm tra quyền hiện tại ngay cả khi tìm receipt.
 
+Theo D08, ADMIN chỉ được dùng `admin.topic.*`, `admin.question.*`, `state.get`
+và `operation.get` cho receipt ngân hàng của chính mình; auth/logout và
+hello/ping giữ nguyên. Các API phòng, `catalog.list`, bài/luyện tập, kết quả
+và lịch sử chỉ dành cho USER, ADMIN gọi trực tiếp nhận FORBIDDEN trước handler.
+Không đổi envelope, body, cursor hoặc mã lỗi. USER vẫn không được gọi `admin.*`.
+
 ### 7.1. Trạng thái người dùng và phòng — A chủ trì
 
 | Type | R/W | Request body | Reply body | Quyền/điều kiện chính |
@@ -674,7 +680,8 @@ còn ghi được. Đọc/replay vẫn được phục vụ theo quyền/credit;
 Quyền replay được xét theo tài nguyên gốc: thành viên đã leave vẫn được tra receipt
 leave do chính mình tạo; chủ phòng vẫn tra được create/start/end của phòng mình;
 bài cũ vẫn thuộc user sau khi đã được giải phóng reservation. Với admin mutation,
-vẫn yêu cầu ADMIN hiện hành. Không áp điều kiện phải còn reservation/OPEN/WAITING
+vẫn yêu cầu ADMIN hiện hành. Theo D08, receipt thi/phòng yêu cầu USER hiện hành;
+ADMIN không được tra/replay receipt thi cũ kể cả cùng user_id. Không áp điều kiện phải còn reservation/OPEN/WAITING
 để cấm receipt hợp lệ; cũng không dùng receipt để phục hồi quyền đã revoke.
 
 ### 10.3. Lưu đáp án

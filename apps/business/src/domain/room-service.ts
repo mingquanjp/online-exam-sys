@@ -326,10 +326,21 @@ export class RoomService {
   }
 
   /**
-   * @brief Quyền receipt theo tài nguyên gốc, dùng chung cho room và adapter ngân hàng.
+   * @brief Kiểm role hiện hành rồi quyền tài nguyên gốc của receipt, dùng chung giữa các domain.
+   * @param userId Người gọi đã xác thực, không lấy ID từ body để chọn tài khoản.
+   * @param type Loại mutation đã lưu trong ledger.
+   * @param resourceId Tài nguyên gốc của receipt, không phải tài nguyên của yêu cầu mới.
+   * @returns true nếu role và quyền tài nguyên hiện hành cho phép đọc/replay.
    * @note Chỉ gọi trong lookup đã giới hạn user+operation; không theo reservation/state của W mới.
    */
   canReadReceipt(userId: string, type: OperationReceipt['type'], resourceId: string): boolean {
+    const user = this.users.findById(userId);
+    if (type.startsWith('admin.')) {
+      return user?.role === 'ADMIN';
+    }
+    if (user?.role !== 'USER') {
+      return false;
+    }
     if (type.startsWith('room.')) {
       const room = this.rooms.findById(resourceId);
       if (room === null) {
@@ -342,9 +353,6 @@ export class RoomService {
         return this.members.find(resourceId, userId) !== null;
       }
       return room.owner_id === userId;
-    }
-    if (type.startsWith('admin.')) {
-      return this.users.findById(userId)?.role === 'ADMIN';
     }
     return this.db.prepare('SELECT 1 FROM attempts WHERE id = ? AND user_id = ?')
       .get(bindId(resourceId), bindId(userId)) !== undefined;

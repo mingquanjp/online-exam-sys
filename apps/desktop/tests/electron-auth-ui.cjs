@@ -14,6 +14,8 @@ app.on('window-all-closed', () => {});
 const root = resolve(__dirname, '../../..');
 const mode = process.argv[3];
 const recovery = process.env.EXAM_RECOVERY_TEST === '1';
+const bankPagination = process.env.EXAM_BANK_PAGINATION_TEST === '1';
+const bankForm = process.env.EXAM_BANK_FORM_TEST === '1';
 const node = process.argv[2];
 let activityText = 'Chọn phòng bên dưới hoặc bắt đầu luyện tập.';
 let logoutText = 'Máy chủ đã xác nhận thu hồi phiên';
@@ -30,6 +32,9 @@ let removeIpc;
 let relay;
 let host;
 let serverConfigPath;
+let bankWrites = 0;
+let bankListReads = 0;
+let failBankRead = 0;
 
 /** @brief Điều kiện có thời hạn; log chỉ tên checkpoint, không in credentials/exception thô. */
 async function waitFor(predicate, timeout = 10000) {
@@ -119,10 +124,19 @@ async function clickBank(text) {
   await click(text);
 }
 
-/** @brief Chọn giá trị select bằng event DOM thật của form. */
+/** @brief Chọn giá trị select hoặc checkbox bằng event DOM thật của form. */
 async function select(name, value) {
-  await window.webContents.executeJavaScript('(() => { const input = document.querySelector(\'select[name="' +
-    name + '"]\'); input.value = ' + JSON.stringify(value) + '; input.dispatchEvent(new Event("change", { bubbles: true })); })()');
+  await window.webContents.executeJavaScript(`(() => {
+    const input = document.querySelector('[name="' + ${JSON.stringify(name)} + '"]');
+    if (input.type === 'checkbox') {
+      if (input.checked !== (${JSON.stringify(value)} === 'true')) {
+        input.click();
+      }
+    } else {
+      input.value = ${JSON.stringify(value)};
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  })()`);
 }
 
 /** @brief Kiểm luồng Admin qua Electron/C/SQLite thật và không tự ghi đè version mới. */
@@ -167,6 +181,16 @@ async function checkBankForms() {
   step = 'SCRUM-55 thêm và sửa câu hỏi';
   await clickBank('Thêm câu hỏi');
   await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".bank-editor textarea") !== null'));
+  const writesBeforeInvalid = bankWrites;
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=active]").checked'), true);
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=correct_option]:checked")'), null);
+  await clickBank('Lưu câu hỏi');
+  await waitFor(() => has('Chọn 1 đáp án đúng cho câu hỏi.'));
+  assert.equal(bankWrites, writesBeforeInvalid, 'form thiếu dữ liệu không gửi mutation');
+  assert.equal(await window.webContents.executeJavaScript('document.activeElement.name'), 'topic_id');
+  if (bankForm) {
+    await checkResponsive(window, 'question-editor-errors', ['.bank-form-errors', '.bank-editor textarea', '.bank-correct-label', '.bank-usage']);
+  }
   await checkResponsive(window, 'question-editor', ['.bank-editor textarea', '.bank-editor button[type="submit"]']);
   assert.equal(await window.webContents.executeJavaScript('document.documentElement.scrollWidth <= innerWidth'), true);
   await select('topic_id', topic.topic_id);
@@ -190,6 +214,12 @@ async function checkBankForms() {
   await clickBank('Tải bản mới');
   await waitFor(() => window.webContents.executeJavaScript('document.querySelector("textarea[name=prompt]").value === "Câu đã cập nhật"'));
   assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=correct_option]:checked").value'), 'C');
+  assert.equal(await window.webContents.executeJavaScript('document.querySelectorAll(".bank-option[data-correct=true]").length'), 1);
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=active]").checked'), true);
+  await fill({ prompt: 'Câu hỏi dài để kiểm bố cục. '.repeat(30), A: 'Phương án dài. '.repeat(30) });
+  if (bankForm) {
+    await checkResponsive(window, 'question-editor-long', ['.bank-option textarea', '.bank-correct-label', '.bank-usage', '.bank-editor button[type="submit"]']);
+  }
   await select('active', 'false');
   await clickBank('Lưu câu hỏi');
   await waitFor(() => has('Đã lưu thay đổi.'));
@@ -197,6 +227,11 @@ async function checkBankForms() {
     JSON.stringify({ topic_id: topic.topic_id, difficulty: null, active: false, after_id: null }) + ').then(r=>r.body.items[0])');
   assert.equal(retiredQuestion.version, 3);
   assert.equal(retiredQuestion.active, false);
+  await clickBank('Sửa câu hỏi ' + question.question_id);
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector("input[name=active]") !== null'));
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=active]").checked'), false,
+    'mở sửa câu ngừng dùng không tự bật lại');
+  await clickBank('Hủy');
 
   step = 'SCRUM-55 ngừng dùng chủ đề';
   await clickBank('Quản lý chủ đề');
@@ -211,12 +246,225 @@ async function checkBankForms() {
   step = 'breadcrumb goes directly home from a nested admin editor without saving';
   await clickBank('Sửa chủ đề Chủ đề đã sửa');
   await fill({ name: 'Bản nháp không lưu' });
-  await click('Phòng thi', '.breadcrumbs');
-  await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".room-directory-toolbar") !== null'));
-  assert.equal(await window.webContents.executeJavaScript('document.querySelector(".bank")'), null);
+  await click('Ngân hàng câu hỏi', '.breadcrumbs');
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".bank-editor") === null'));
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector(".bank") !== null'), true);
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector(".room-directory-toolbar")'), null);
   const unchanged = await window.webContents.executeJavaScript(
     'window.desktop.listAdminTopics({active:false,after_id:null}).then(r=>r.body.items.find(x=>x.name==="Chủ đề đã sửa"))');
   assert.deepEqual(unchanged, inactive, 'home navigation must not save the admin draft');
+}
+
+/** @brief Kiểm phân trang bằng renderer/C/SQLite thật; chỉ gây lỗi đọc ở fixture, không dùng DB operator. */
+async function checkBankPagination() {
+  step = 'bank pagination creates isolated long-question fixtures';
+  const ids = await window.webContents.executeJavaScript(`(async () => {
+    const topic = await window.desktop.createTopic({ name: 'Pagination fixture' });
+    if (!topic.ok) {
+      throw new Error('Cannot create fixture topic');
+    }
+    const ids = [];
+    for (let index = 1; index <= 41; index++) {
+      const reply = await window.desktop.createQuestion({ topic_id: topic.body.topic_id,
+        difficulty: 'EASY', active: true, prompt: 'Pagination ' + index + ' ' + 'x'.repeat(3900),
+        options: { A: 'a'.repeat(1000), B: 'b'.repeat(1000), C: 'c'.repeat(1000), D: 'd'.repeat(1000) }, correct_option: 'A' });
+      if (!reply.ok) {
+        throw new Error('Cannot create fixture question');
+      }
+      ids.push(reply.body.question_id);
+    }
+    return { topic: topic.body.topic_id, questions: ids };
+  })()`);
+  await clickBank('Làm mới');
+  await waitFor(() => window.webContents.executeJavaScript(`!!document.querySelector('select[name="bank_topic"] option[value="${ids.topic}"]')`));
+  const readsBefore = bankListReads;
+  await select('bank_topic', ids.topic);
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".bank-list")?.getAttribute("aria-busy") === "false"'));
+
+  /**
+   * @brief Đọc độc lập ID, nhãn trang và vị trí cuộn sau mỗi thao tác UI.
+   * @return Snapshot chỉ gồm metadata fixture, không in nội dung/đáp án.
+   */
+  async function snapshot() {
+    return window.webContents.executeJavaScript(`(() => ({
+      ids: [...document.querySelectorAll('.bank-table tbody .bank-id')].map(row => String(BigInt(row.textContent.slice(1)))),
+      page: document.querySelector('.bank-pagination [aria-current="page"]').textContent,
+      scroll: scrollY,
+      listTop: document.querySelector('[aria-labelledby=question-list-title]').getBoundingClientRect().top,
+      scrollPadding: parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0,
+      innerScrollers: [...document.querySelectorAll('.bank div, .bank section')].filter(element =>
+        ['auto', 'scroll'].includes(getComputedStyle(element).overflowY) && element.scrollHeight > element.clientHeight).length,
+      nextDisabled: [...document.querySelectorAll('.bank-pagination button')].find(button => button.textContent === 'Trang tiếp').disabled,
+      previousDisabled: [...document.querySelectorAll('.bank-pagination button')].find(button => button.textContent === 'Trang trước').disabled
+    }))()`);
+  }
+  /**
+   * @brief Đợi trang đích đã công bố đủ, không coi click thành công là đã tải xong.
+   * @param number Số trang cần xác minh qua DOM.
+   */
+  async function pageReady(number) {
+    await waitFor(() => window.webContents.executeJavaScript(`document.querySelector('.bank-list')?.getAttribute('aria-busy') === 'false' &&
+      document.querySelector('.bank-pagination [aria-current="page"]')?.textContent === 'Trang ${number}'`));
+  }
+  let view = await snapshot();
+  assert.deepEqual(view.ids, ids.questions.slice(0, 20));
+  assert.equal(view.previousDisabled, true);
+  assert.equal(view.innerScrollers, 0, 'bảng không có cuộn dọc riêng');
+  assert.ok(bankListReads - readsBefore >= 3, 'câu dài phải ghép nhiều frame thật thành một trang 20 câu');
+  assert.equal(await has('Xem thêm'), false);
+  await checkResponsive(window, 'bank-pagination', ['.bank-filters select', '.bank-pagination button']);
+
+  step = 'bank pagination failure retains complete previous page and retries target';
+  await window.webContents.executeJavaScript('window.scrollTo({ top: 650 })');
+  failBankRead = bankListReads + 2;
+  await clickBank('Trang tiếp');
+  await waitFor(() => has('Chưa tải được ngân hàng câu hỏi.'));
+  view = await snapshot();
+  assert.equal(view.page, 'Trang 1');
+  assert.equal(view.scroll, 650, 'tải lỗi giữ cả vị trí cuộn của trang cũ');
+  assert.deepEqual(view.ids, ids.questions.slice(0, 20), 'không công bố frame đầu khi frame sau bị lỗi');
+  await clickBank('Thử lại');
+  await pageReady(2);
+  view = await snapshot();
+  assert.deepEqual(view.ids, ids.questions.slice(20, 40));
+  assert.ok(Math.abs(view.listTop - view.scrollPadding) <= 1, 'chuyển trang đưa về đầu danh sách, theo khoảng chừa chung của app');
+  assert.equal(await has('Đang xem 21–40'), true);
+
+  step = 'bank edit cancellation and save preserve page filters and scroll';
+  await window.webContents.executeJavaScript('window.scrollTo({ top: 650 })');
+  await clickBank('Sửa câu hỏi ' + ids.questions[20]);
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector("textarea[name=prompt]") !== null'));
+  await clickBank('Hủy');
+  await pageReady(2);
+  assert.equal((await snapshot()).scroll, 650);
+  await clickBank('Sửa câu hỏi ' + ids.questions[20]);
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector("textarea[name=prompt]") !== null'));
+  await fill({ prompt: 'Pagination updated question' });
+  await clickBank('Lưu câu hỏi');
+  await pageReady(2);
+  view = await snapshot();
+  assert.deepEqual(view.ids, ids.questions.slice(20, 40));
+  assert.equal(view.scroll, 650);
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("select[name=bank_topic]").value'), ids.topic);
+  assert.equal(await has('Pagination updated question'), true);
+
+  step = 'bank last page and loading controls';
+  relay.hold('admin.question.list');
+  await clickBank('Trang tiếp');
+  await waitFor(() => relay.hasHeldReply);
+  view = await snapshot();
+  assert.equal(view.page, 'Trang 2');
+  assert.equal(view.nextDisabled, true);
+  assert.equal(view.previousDisabled, true);
+  relay.release();
+  await pageReady(3);
+  view = await snapshot();
+  assert.deepEqual(view.ids, ids.questions.slice(40));
+  assert.equal(view.nextDisabled, true);
+  assert.equal(await has('Đang xem 41–41'), true);
+  await clickBank('Trang trước');
+  await pageReady(2);
+  await select('bank_active', 'true');
+  await pageReady(1);
+  await clickBank('Trang tiếp');
+  await pageReady(2);
+  await clickBank('Trang tiếp');
+  await pageReady(3);
+
+  step = 'bank edited last matching question falls back to previous nonempty page';
+  await clickBank('Sửa câu hỏi ' + ids.questions[40]);
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector("textarea[name=prompt]") !== null'));
+  await select('active', 'false');
+  await clickBank('Lưu câu hỏi');
+  await pageReady(2);
+  view = await snapshot();
+  assert.deepEqual(view.ids, ids.questions.slice(20, 40));
+  assert.equal(view.nextDisabled, true, '40 câu khớp bộ lọc dừng đúng trang 2');
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("select[name=bank_active]").value'), 'true');
+
+  step = 'bank filter change ignores stale response and shows empty state';
+  await clickBank('Trang trước');
+  await pageReady(1);
+  relay.hold('admin.question.list');
+  await clickBank('Trang tiếp');
+  await waitFor(() => relay.hasHeldReply);
+  await select('bank_difficulty', 'HARD');
+  await pageReady(1);
+  assert.equal(await has('Không có câu hỏi khớp bộ lọc.'), true);
+  const readsBeforeRelease = bankListReads;
+  relay.release();
+  await waitFor(() => bankListReads > readsBeforeRelease);
+  view = await snapshot();
+  assert.deepEqual(view.ids, []);
+  assert.equal(view.nextDisabled, true);
+  await clickBank('Xóa bộ lọc');
+  await pageReady(1);
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("select[name=bank_topic]").value'), '');
+  await clickBank('Trang tiếp');
+  await pageReady(2);
+  await clickBank('Làm mới');
+  await pageReady(1);
+  assert.equal((await snapshot()).ids.length, 20);
+  console.log('PASS bank pagination: real byte-limited frames, 20/20/1 rows, previous/next, atomic failure/retry, edit/scroll, filtered last-page fallback, stale filter response, refresh and five responsive widths');
+}
+
+/** @brief Kiểm ADMIN vào thẳng ngân hàng, reload/resume và tra receipt mất ACK mà không gửi ghi lại. */
+async function checkAdminRecovery() {
+  step = 'ADMIN reload opens the bank without exam navigation';
+  await reload();
+  await waitFor(() => showsAccountName('Seed Admin'));
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelectorAll(".bank-table tbody tr").length > 0'));
+  assert.deepEqual(await window.webContents.executeJavaScript(`(() => ({
+    navigation: [...document.querySelectorAll('.account-navigation button')].map(button => button.textContent.trim()),
+    exams: document.querySelectorAll('.room-directory-toolbar, .room-studio, #history-title, .exam-page').length,
+    homeTargets: document.querySelectorAll('#main').length,
+    title: document.querySelector('h1').textContent.trim()
+  }))()`), { navigation: ['Ngân hàng câu hỏi'], exams: 0, homeTargets: 1, title: 'Ngân hàng câu hỏi' });
+  await checkResponsive(window, 'admin-bank-home', ['.account-logout', '.bank-filters select']);
+
+  step = 'ADMIN lost bank ACK survives renderer reload and reconnect';
+  await clickBank('Quản lý chủ đề');
+  await clickBank('Thêm chủ đề');
+  await fill({ name: 'Chủ đề phục hồi ADMIN' });
+  const writesBefore = bankWrites;
+  const pid = bridge.child.pid;
+  relay.hold('admin.topic.create');
+  await clickBank('Lưu chủ đề');
+  await waitFor(() => relay.hasHeldReply);
+  await reload();
+  assert.equal(bridge.getPendingOperations().items.filter(item => item.type === 'admin.topic.create').length, 1);
+  relay.disconnect(true);
+  await waitFor(() => bridge.status.transport === 'RECONNECTING');
+  await waitFor(() => has('Đăng xuất trên máy này'));
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector(".bank")'), null);
+  relay.resume();
+  await waitFor(() => bridge.status.transport === 'CONNECTED' && bridge.status.auth === 'AUTHENTICATED');
+  await waitFor(() => has('Ngân hàng câu hỏi'));
+  await clickBank('Kiểm tra biên nhận');
+  await waitFor(() => has('Máy chủ xác nhận đã lưu thay đổi.'));
+  assert.equal(bridge.child.pid, pid, 'resume vẫn dùng client C hiện có');
+  assert.equal(bankWrites, writesBefore + 1, 'recovery không tự gửi lại bank mutation');
+  assert.equal(bridge.getPendingOperations().items.filter(item => item.operation_id !== null).length, 0);
+  const topics = await window.webContents.executeJavaScript(
+    'window.desktop.listAdminTopics({active:null,after_id:null}).then(reply => reply.body.items)');
+  assert.equal(topics.filter(topic => topic.name === 'Chủ đề phục hồi ADMIN').length, 1);
+  assert.equal(await has('Phòng thi'), false);
+
+  step = 'ADMIN logout and USER login keep their own workspaces';
+  await click('Đăng xuất');
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector("dialog")?.open === true'));
+  assert.equal(await has('Đăng xuất không tự nộp bài hoặc rời phòng.'), false);
+  await click('Xác nhận đăng xuất');
+  await waitFor(() => has(logoutText));
+  await waitFor(() => window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Kết nối lại' && !button.disabled)`));
+  await click('Kết nối lại');
+  await waitFor(() => has('Đã kết nối máy chủ'));
+  await fill({ username: 'ui_other', password: 'ui-fixture-other' });
+  await click('Đăng nhập');
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".room-directory-toolbar") !== null'));
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector(".bank")'), null);
+  assert.equal(await has('Ngân hàng câu hỏi'), false);
+  console.log('PASS ADMIN bank only: direct landing, breadcrumbs, responsive, reload, lost ACK/resume/receipt, logout and USER switch');
 }
 
 /** @brief Kiểm nội dung bằng lần đọc DOM riêng, không suy PASS từ việc click thành công. */
@@ -395,11 +643,9 @@ app.whenReady().then(async () => {
     step = 'seed/start actual server';
     port = await startServer();
     executable = process.env.EXAM_CLIENT_BINARY ?? resolve(root, 'build/dev/bin/exam-client');
-    if (recovery) {
-      const { createTcpRelay } = await import(pathToFileURL(resolve(__dirname, 'fixtures/tcp-relay.mjs')).href);
-      relay = await createTcpRelay(port);
-      port = relay.port;
-    }
+    const { createTcpRelay } = await import(pathToFileURL(resolve(__dirname, 'fixtures/tcp-relay.mjs')).href);
+    relay = await createTcpRelay(port);
+    port = relay.port;
   }
   const config = { server_host: '127.0.0.1', server_port: port, connect_timeout_ms: 5000,
     request_timeout_ms: 5000, max_payload_bytes: 65536, ipc_tx_max_bytes: 262144 };
@@ -426,16 +672,51 @@ app.whenReady().then(async () => {
       }
     } });
   const request = bridge.request.bind(bridge);
-  bridge.request = (type, body, receiptScope) => {
+  bridge.request = async (type, body, receiptScope) => {
+    if (type.startsWith('admin.') && !type.endsWith('.list')) {
+      bankWrites++;
+    }
     if (type === 'auth.login') {
       loginCalls++;
     } else if (type === 'auth.register') {
       registrationCalls++;
     }
-    return request(type, body, receiptScope);
+    // Fixture phân trang gửi nhiều lệnh liên tiếp; giữ nhịp dưới quota TCP 20/s, không retry hoặc nới guard server.
+    if (bankPagination) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    const reply = await request(type, body, receiptScope);
+    if (type === 'admin.question.list') {
+      bankListReads++;
+      if (bankListReads === failBankRead) {
+        // Chỉ fixture: gây lỗi ở frame giữa để kiểm trang cũ không bị thay một phần.
+        return { ...reply, ok: false, body: null, effect: 'NONE', error: { code: 'SERVER_BUSY', details: {} } };
+      }
+    }
+    return reply;
   };
   removeIpc = bindDesktopIpc(ipcMain, bridge, () => ({ contents: window.webContents, url }));
   await window.loadFile(html);
+  if (bankPagination || bankForm) {
+    await waitFor(() => has('Đã kết nối máy chủ'));
+    if (bankForm) {
+      const registered = await bridge.request('auth.register', {
+        username: 'ui_other', password: 'ui-fixture-other', display_name: 'Người dùng thứ hai',
+      });
+      assert.equal(registered.ok, true);
+    }
+    await fill({ username: 'seed_admin', password: 'fixture-admin-pass' });
+    await click('Đăng nhập');
+    await waitFor(() => window.webContents.executeJavaScript('document.querySelectorAll(".bank-table tbody tr").length > 0'));
+    if (bankForm) {
+      await checkBankForms();
+      await checkAdminRecovery();
+    } else {
+      await checkBankPagination();
+    }
+    failure = false;
+    return;
+  }
   step = 'connected login screen';
   await waitFor(() => has('Đã kết nối máy chủ'));
   await waitFor(() => window.webContents.executeJavaScript(`document.querySelector('.auth-art img')?.naturalWidth > 0`));
@@ -574,7 +855,6 @@ app.whenReady().then(async () => {
       await fill({ username: 'seed_admin', password: 'fixture-admin-pass' });
       await click('Đăng nhập');
       await waitFor(() => has('Ngân hàng câu hỏi'));
-      await click('Ngân hàng câu hỏi');
       await waitFor(() => window.webContents.executeJavaScript(
         `document.querySelectorAll('.bank-table tbody tr').length === 12`));
       await checkResponsive(window, 'question-bank', ['.bank-filters select', '.bank-actions button']);
@@ -590,8 +870,7 @@ app.whenReady().then(async () => {
       await window.webContents.executeJavaScript(`new Promise(done => requestAnimationFrame(done))`);
       assert.equal(await window.webContents.executeJavaScript('document.documentElement.scrollWidth <= innerWidth'), true);
       await checkBankForms();
-      await click('Phòng thi');
-      await waitFor(() => showsAccountName('Seed Admin'));
+      await checkAdminRecovery();
     }
     const log = readFileSync(resolve(directory, 'log/exam.log'), 'utf8');
     assert.doesNotMatch(log, /ui-fixture-pass|ui-fixture-other|incorrect-password|fixture-admin-pass/);

@@ -79,6 +79,7 @@ async function checkResponsive(window, name, selectors = []) {
           const summary = document.querySelector('.account-summary');
           accountLayout = {
             connectionButtons: account.querySelectorAll('.account-connection button').length,
+            role: account.dataset.role,
             navigationLabels: [...navigation.querySelectorAll('button')].map(button => button.getAttribute('aria-label')),
             currentLabels: [...navigation.querySelectorAll('[aria-current="page"]')].map(button => button.getAttribute('aria-label')),
             labelled: [...sidebar.querySelectorAll('button')].every(button => button.getAttribute('aria-label')?.length > 0),
@@ -247,7 +248,11 @@ async function checkResponsive(window, name, selectors = []) {
       }
       for (const breadcrumb of layout.breadcrumbs) {
         assert.equal(breadcrumb.label, 'Đường dẫn trang', `${context}: named navigation landmark`);
-        assert.equal(breadcrumb.labels[0], 'Phòng thi', `${context}: direct home shortcut is first`);
+        let homeLabel = 'Phòng thi';
+        if (layout.accountLayout?.role === 'ADMIN') {
+          homeLabel = 'Ngân hàng câu hỏi';
+        }
+        assert.equal(breadcrumb.labels[0], homeLabel, `${context}: direct home shortcut follows the role`);
         assert.equal(breadcrumb.current.length, 1, `${context}: one current page per breadcrumb`);
         assert.ok(breadcrumb.current[0].length > 0, `${context}: current page has a name`);
         assert.ok(breadcrumb.labels.length <= 3, `${context}: no browsing-history chain`);
@@ -260,9 +265,14 @@ async function checkResponsive(window, name, selectors = []) {
       if (layout.accountLayout !== null) {
         const account = layout.accountLayout;
         assert.equal(account.connectionButtons, 0, `${context}: connection status must not duplicate page refresh controls`);
-        assert.deepEqual(account.navigationLabels.slice(0, 3), ['Phòng thi', 'Luyện tập cá nhân', 'Lịch sử cá nhân'],
-          `${context}: primary navigation must stay consistent`);
-        assert.equal(account.currentLabels.length, 1, `${context}: exactly one current section`);
+        if (account.role === 'ADMIN') {
+          assert.deepEqual(account.navigationLabels, ['Ngân hàng câu hỏi'], `${context}: admin sidebar only exposes the bank`);
+          assert.deepEqual(account.currentLabels, ['Ngân hàng câu hỏi'], `${context}: bank is the current admin section`);
+        } else {
+          assert.deepEqual(account.navigationLabels, ['Phòng thi', 'Luyện tập cá nhân', 'Lịch sử cá nhân'],
+            `${context}: primary navigation must stay consistent`);
+          assert.equal(account.currentLabels.length, 1, `${context}: exactly one current section`);
+        }
         if (name === 'practice-setup' || name === 'practice-navigation') {
           assert.deepEqual(account.currentLabels, ['Luyện tập cá nhân'], `${context}: practice section must be current`);
         }

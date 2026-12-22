@@ -453,9 +453,12 @@ trường được phép; server áp quyền trước truy vấn và trước ph
 | Bảng điểm của chủ phòng đã ENDED | Thành viên và kết quả trong phòng mình sở hữu | Toàn bộ bài/đáp án chi tiết người khác nếu chưa có quyền riêng |
 | Form quản trị ngân hàng | Nội dung/key của kho theo quyền ADMIN | Token và bài riêng của thí sinh |
 
-Admin biết key trong kho là hệ quả quyền quản trị; ứng dụng này không cam kết
-chống gian lận nếu chính admin đồng thời dự thi. Màn hình làm bài vẫn dùng phản
-hồi thí sinh; không gọi API ngân hàng làm nguồn đề. Danh sách/lịch sử có phân trang
+Theo D08, ADMIN chỉ dùng ngân hàng; USER dùng các chức năng thi. AuthService
+kiểm role từ authority hiện hành trước khi gọi handler phòng/catalog/bài/kết quả.
+`operation.get` dùng resolver receipt hiện có: ADMIN chỉ đọc receipt `admin.*`,
+USER chỉ đọc receipt thi đúng tài nguyên; không dùng receipt cũ để vượt role.
+Không sửa schema, snapshot, dữ liệu thi cũ hoặc timer/recovery. Màn hình làm bài
+vẫn dùng phản hồi thí sinh; không gọi API ngân hàng làm nguồn đề. Danh sách/lịch sử có phân trang
 và thứ tự ổn định; biểu đồ dùng cùng tập kết quả đã được phép công bố.
 
 ## 9. Các transaction quan trọng
