@@ -339,6 +339,7 @@ app.whenReady().then(async () => {
     await click(member, '← Về danh sách phòng', '.results-page');
     await click(member, 'Lịch sử cá nhân');
     await checkpoint(member, '2 lượt đã tải');
+    await checkResponsive(member.window, 'practice-history', ['.history-list', '.history-list button']);
     await click(member, 'Xem kết quả #' + id, '.history-list');
     // Tên mục giờ luôn có trên header; phải đợi dữ liệu điểm trong vùng kết quả.
     await waitFor(() => member.window.webContents.executeJavaScript(

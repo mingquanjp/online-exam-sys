@@ -38,6 +38,15 @@ async function checkResponsive(window, name, selectors = []) {
             return rect.left < -1 || rect.right > innerWidth + 1;
           }).map(element => element.tagName + '#' + element.id + '.' + element.className);
         const auth = document.querySelector('.auth-art');
+        const historyRows = [...document.querySelectorAll('.history-list > li')].filter(visible).map(row => {
+          const bounds = element => {
+            const rect = element.getBoundingClientRect();
+            return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+          };
+          return { meta: bounds(row.querySelector('.history-meta')),
+            metrics: [...row.querySelectorAll('.history-metric')].map(bounds),
+            button: bounds(row.querySelector('button')) };
+        });
         const backLayout = [...document.querySelectorAll('.page-heading')].filter(visible).flatMap(heading => {
           const button = heading.querySelector('.page-back');
           const title = heading.querySelector('h1');
@@ -101,13 +110,33 @@ async function checkResponsive(window, name, selectors = []) {
           probe.remove();
         }
         return { width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth,
-          overflow, backLayout, roomColumns, examLayout, accountLayout, artVisible: Boolean(auth && visible(auth)) };
+          overflow, historyRows, backLayout, roomColumns, examLayout, accountLayout, artVisible: Boolean(auth && visible(auth)) };
       })()`);
       const context = `${name} ${width}x${height}`;
       assert.equal(layout.width, width, `${context}: actual viewport width`);
       assert.equal(layout.height, height, `${context}: actual viewport height`);
       assert.ok(layout.scrollWidth <= width + 1, `${context}: page overflows horizontally`);
       assert.deepEqual(layout.overflow, [], `${context}: controls/text outside page`);
+      if (name === 'practice-history') {
+        assert.equal(layout.historyRows.length, 2, `${context}: compare rows with different end reasons`);
+      }
+      for (const row of layout.historyRows) {
+        assert.equal(row.metrics.length, 2, `${context}: correct count and score have separate columns`);
+        const first = layout.historyRows[0];
+        for (let index = 0; index < 2; index++) {
+          assert.ok(Math.abs(row.metrics[index].left - first.metrics[index].left) <= 1 &&
+            Math.abs(row.metrics[index].right - first.metrics[index].right) <= 1,
+          `${context}: metric column must align between rows`);
+        }
+        assert.ok(row.metrics[0].right <= row.metrics[1].left, `${context}: metric columns overlap`);
+        assert.ok(Math.abs(row.button.left - first.button.left) <= 1, `${context}: action column must align`);
+        if (width > 900) {
+          assert.ok(row.meta.right <= row.metrics[0].left && row.metrics[1].right <= row.button.left,
+            `${context}: desktop history columns overlap`);
+        } else {
+          assert.ok(row.meta.bottom <= row.metrics[0].top, `${context}: narrow history metadata needs its own row`);
+        }
+      }
       for (const back of layout.backLayout) {
         assert.match(back.label, /^← Về .+/, `${context}: back label must name its destination`);
         assert.ok(Math.abs(back.left - back.titleLeft) <= 1, `${context}: back aligns with title`);
