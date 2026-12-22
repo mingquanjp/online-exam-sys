@@ -12,7 +12,7 @@ async function checkCancellationFeedback({ host, click, fill, waitFor, has, chec
   const cancelName = 'Phòng kiểm thông báo hủy với tên dài';
   await fill(host, { room_name: cancelName, count_0: 1 });
   await click(host, 'Lưu cấu hình');
-  await checkpoint(host, 'Hạn chờ còn');
+  await checkpoint(host, 'Thời gian chờ còn lại');
   const cancelRoomId = (await host.bridge.request('state.get', {})).body.activity.room_id;
   const cancelsBefore = requests.filter((item) => item.type === 'room.cancel').length;
   await click(host, 'Hủy phòng');
@@ -65,14 +65,14 @@ async function checkCancellationFeedback({ host, click, fill, waitFor, has, chec
   await click(host, 'Tạo phòng');
   await fill(host, { room_name: 'Phòng hủy chưa xác nhận', count_0: 1 });
   await click(host, 'Lưu cấu hình');
-  await checkpoint(host, 'Hạn chờ còn');
+  await checkpoint(host, 'Thời gian chờ còn lại');
   host.unknownCancel = true;
   await click(host, 'Hủy phòng');
   const beforeUnknownCancel = requests.filter((item) => item.type === 'room.cancel').length;
   await click(host, 'Hủy phòng', 'dialog');
   await checkpoint(host, 'Chưa xác nhận được việc hủy phòng.');
   assert.equal(await host.window.webContents.executeJavaScript('document.querySelector(".room-feedback.success") !== null'), false);
-  await checkResponsive(host.window, 'room-cancel-unknown', ['.room-feedback.warning', '.room-toolbar-actions button']);
+  await checkResponsive(host.window, 'room-cancel-unknown', ['.room-feedback.warning', '.room-heading > button']);
   await new Promise((done) => setTimeout(done, 6300));
   assert.equal(await has(host, 'Chưa xác nhận được việc hủy phòng.'), true);
   await click(host, 'Làm mới phòng');

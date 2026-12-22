@@ -53,6 +53,8 @@ h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.025em; line-height: 1.2
 .primary.danger:hover:not(:disabled) { background: #832d37; }
 .secondary { border: 1px solid var(--line); background: white; color: #3d3e58; }
 .secondary:hover { background: #f5f4fc; }
+.secondary.danger { border-color: #efd2d8; color: #a13b46; }
+.secondary.danger:hover:not(:disabled) { background: #fae9eb; }
 .submit { width: 100%; display: flex; justify-content: space-between; align-items: center; margin-top: 22px; }
 .link { color: var(--primary); border: 0; padding: 3px; background: transparent; font-weight: 650; font-size: inherit; }
 .breadcrumbs { margin-bottom: 8px; font-size: 13px; line-height: 1.5; color: var(--muted); }
