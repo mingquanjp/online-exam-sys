@@ -60,12 +60,13 @@ export function ResultHistoryList({ onBack, onSelect, backLabel }: { onBack(): v
           </li>)}
         </ol>
       </section>
-      <section className="results-card">
+      <section className="results-card history-results">
         <h2>Các lượt đã công bố</h2>
         <ul className="history-list">{items.map((item) => <li key={item.attempt_id}>
-          <div><strong>{item.kind === 'PRACTICE' ? 'Luyện tập' : 'Thi phòng'}</strong>
+          <div className="history-meta"><strong>{item.kind === 'PRACTICE' ? 'Luyện tập' : 'Thi phòng'}</strong>
             <p>{resultDates.format(item.finalized_at)} · {resultReasons[item.finalize_reason]}</p></div>
-          <p>{item.score.correct_count}/{item.score.total_count} đúng · {resultDecimals.format(Number(item.score.score_text))}/10</p>
+          <p className="history-metric"><span>Số câu đúng</span><strong>{item.score.correct_count}/{item.score.total_count}</strong></p>
+          <p className="history-metric history-score"><span>Điểm / 10</span><strong>{resultDecimals.format(Number(item.score.score_text))}</strong></p>
           <button className="secondary" onClick={() => onSelect(item.attempt_id)}>Xem kết quả #{item.attempt_id}</button>
         </li>)}</ul>
       </section>
