@@ -1,9 +1,10 @@
 .results-page {
-  width: min(100%, 1280px);
+  width: min(100%, var(--page-max));
   margin: 0 auto;
-  padding: clamp(16px, 3vw, 36px);
+  padding: 24px var(--page-gutter);
   color: #25263a;
 }
+.account-page > .results-page { width: 100%; padding-inline: 0; }
 .results-heading, .results-actions {
   display: flex;
   align-items: center;
@@ -11,8 +12,10 @@
   gap: 12px;
 }
 .results-heading { justify-content: space-between; margin-bottom: 18px; }
+.results-heading > div, .results-heading label { min-width: 0; overflow-wrap: anywhere; }
 .results-heading h1 { margin: 4px 0 0; font-size: clamp(1.5rem, 3vw, 2rem); }
-.results-wait, .results-summary, .results-board { display: grid; gap: 16px; }
+.results-wait, .results-summary, .results-board { display: grid; gap: 16px; margin-block: 16px; }
+.results-wait > div { min-width: 0; }
 .results-wait { grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr); align-items: start; }
 .results-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .results-card, .results-hero {
@@ -52,14 +55,14 @@
 .results-card progress { display: block; width: 100%; accent-color: #51876d; }
 .results-table { overflow: auto; }
 .results-table table { border-collapse: collapse; width: 100%; text-align: left; }
-.results-table th, .results-table td { padding: 12px 10px; border-bottom: 1px solid #e1e0ea; }
+.results-table th, .results-table td { padding: 12px 10px; border-bottom: 1px solid #e1e0ea; overflow-wrap: anywhere; }
 .results-table thead { background: #f3f2f8; }
 .results-table tbody th { min-width: 130px; }
 .results-table td { min-width: 75px; }
 .results-table th small { display: block; font-weight: 400; color: #656679; }
 .results-table td strong { color: #4645a8; }
 .results-board input { max-width: 100%; }
-@media (max-width: 740px) {
+@media (max-width: 900px) {
   .results-wait, .results-summary { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -68,6 +71,7 @@
 .result-detail-item p { white-space: pre-wrap; }
 .history-list { list-style: none; margin: 0; padding: 0; }
 .history-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-block: 10px; border-top: 1px solid var(--line); }
+.history-list li > div { min-width: 0; }
 .history-bars { display: flex; gap: 12px; overflow-x: auto; list-style: none; margin: 12px 0 0; padding: 0 0 5px; }
 .history-bars li { display: grid; gap: 4px; justify-items: center; min-width: 50px; font-variant-numeric: tabular-nums; }
 .history-bar-track { display: flex; align-items: flex-end; height: 100px; width: 26px; background: #eeedf9; border-radius: 4px; }

@@ -7,6 +7,7 @@ const { pathToFileURL } = require('node:url');
 const { spawn } = require('node:child_process');
 const { createServer, createConnection } = require('node:net');
 const assert = require('node:assert/strict');
+const { checkResponsive } = require('./fixtures/responsive.cjs');
 const directory = mkdtempSync(resolve(tmpdir(), 'exam-room-ui-'));
 app.setPath('userData', directory);
 app.on('window-all-closed', () => {});
@@ -246,7 +247,7 @@ app.whenReady().then(async () => {
     step = `register/login ${index}`;
     await checkpoint(client, 'Đã kết nối máy chủ');
     await click(client, 'Tạo tài khoản');
-    await fill(client, { display_name: `UI Người ${index}`, username: `room_ui_${index}`, password: 'fixture-room-pass' });
+    await fill(client, { display_name: `UI Người ${index} ${'Q'.repeat(75)}`, username: `room_ui_${index}`, password: 'fixture-room-pass' });
     await click(client, 'Tạo tài khoản');
     await checkpoint(client, 'Tài khoản đã được tạo');
     await fill(client, { password: 'fixture-room-pass' });
@@ -263,6 +264,7 @@ app.whenReady().then(async () => {
 
     await click(member, 'Luyện tập cá nhân');
     await checkpoint(member, 'Cấu hình luyện tập');
+    await checkResponsive(member.window, 'practice-setup', ['.room-studio', 'button[type="submit"]']);
     await fill(member, { count_0: 1, duration_seconds: 60 });
     relay.dropRequest('practice.start');
     await click(member, 'Bắt đầu luyện tập');
@@ -343,9 +345,10 @@ app.whenReady().then(async () => {
   step = 'catalog and room create';
   await click(host, 'Tạo phòng');
   await checkpoint(host, 'Có sẵn:');
+  await checkResponsive(host.window, 'room-setup', ['#room-topic', 'button[type="submit"]']);
   await waitFor(() => host.window.webContents.executeJavaScript(`document.querySelectorAll('#room-topic option').length > 1`));
   const topicId = await host.window.webContents.executeJavaScript(`document.querySelector('#room-topic option:nth-child(2)').value`);
-  await fill(host, { room_name: 'Lớp lập trình mạng', topic_id: topicId, count_0: '', duration_seconds: 60 });
+  await fill(host, { room_name: 'Lớp lập trình mạng ' + 'Q'.repeat(60), topic_id: topicId, count_0: '', duration_seconds: 60 });
   assert.equal(await host.window.webContents.executeJavaScript(`document.querySelector('[type="submit"]').disabled`), true);
   await fill(host, { count_0: 2 });
   // Bấm hai lần trong cùng lượt React vẫn chỉ được gửi một mutation.
@@ -360,9 +363,11 @@ app.whenReady().then(async () => {
   assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.config.topic_id, topicId);
   await click(member, 'Đồng bộ phòng');
   await checkpoint(member, 'Lớp lập trình mạng');
+  await checkResponsive(member.window, 'room-list', ['.room-card-body button', '.room-toolbar']);
   await click(member, 'Tham gia');
   await checkpoint(member, 'Thành viên · 2/50');
   await checkpoint(host, 'Thành viên · 2/50');
+  await checkResponsive(host.window, 'room-lobby', ['.roster', '.room-actions']);
   assert.equal(await member.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].some(x=>x.textContent==='Bắt đầu thi')`), false);
   assert.equal(await host.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].some(x=>x.textContent==='Rời phòng')`), false);
   writeFileSync(resolve(tmpdir(), 'exam-scrum43-lobby.png'), (await host.window.webContents.capturePage()).toPNG());
@@ -423,6 +428,7 @@ app.whenReady().then(async () => {
   await click(host, 'Bắt đầu thi');
   await checkpoint(host, 'Câu 1 / 3');
   await checkpoint(member, 'Câu 1 / 3');
+  await checkResponsive(host.window, 'exam', ['.exam-clock', '.exam-room-name', '#exam-prompt', '.exam-nav .primary', '.exam-choice:last-child input']);
   const a = await host.bridge.request('room.get', { room_id: roomId });
   const b = await member.bridge.request('room.get', { room_id: roomId });
   assert.notEqual(a.body.my_attempt_id, b.body.my_attempt_id);
@@ -437,6 +443,24 @@ app.whenReady().then(async () => {
   host.releaseSave();
   host.holdSave = false;
   await checkpoint(host, 'Đã lưu · A');
+  await checkResponsive(host.window, 'exam-saved', ['.exam-status[data-state="saved"]', '.exam-choice:last-child input', '.exam-nav .primary']);
+  step = 'presentation: switching question resets only content scroll, preserving saved choice';
+  const examSize = host.window.getContentSize();
+  host.window.setContentSize(760, 520);
+  await host.window.webContents.executeJavaScript('new Promise(done => requestAnimationFrame(done))');
+  assert.ok(await host.window.webContents.executeJavaScript(`(() => {
+    const content = document.querySelector('.exam-content');
+    content.scrollTop = content.scrollHeight;
+    return content.scrollTop > 0;
+  })()`), 'short viewport must exercise actual question scrolling');
+  await click(host, 'Câu tiếp theo');
+  await checkpoint(host, 'Câu 2 / 3');
+  await waitFor(() => host.window.webContents.executeJavaScript('document.querySelector(".exam-content").scrollTop === 0'));
+  await click(host, 'Câu trước');
+  await checkpoint(host, 'Câu 1 / 3');
+  await checkpoint(host, 'Đã lưu · A');
+  assert.equal(await host.window.webContents.executeJavaScript('document.querySelector("input[name=exam-choice]:checked").value'), 'A');
+  host.window.setContentSize(...examSize);
   step = 'SCRUM-54 reload lấy snapshot mới, callback cũ không làm lùi lựa chọn';
   host.releaseSave = null;
   host.holdSave = true;
@@ -512,6 +536,7 @@ app.whenReady().then(async () => {
   const submissions = () => requests.filter((request) => request.index === 1 && request.type === 'attempt.submit').length;
   await click(member, 'Nộp bài của tôi');
   await checkpoint(member, 'Nộp bài của tôi?');
+  await checkResponsive(member.window, 'submit-dialog', ['dialog[open]', '.submit-actions .primary']);
   await click(member, 'Làm tiếp', 'dialog');
   assert.equal(submissions(), 0, 'closing submit dialog must not submit');
   await click(member, 'Nộp bài của tôi');
@@ -619,8 +644,10 @@ app.whenReady().then(async () => {
   await click(member, 'Xem lại từng câu', '.results-page');
   await checkpoint(member, 'Đã chọn B');
   await checkpoint(member, 'Chưa trả lời');
+  await checkResponsive(member.window, 'result-detail', ['#result-detail-title', '.results-actions']);
   await click(member, 'Lịch sử cá nhân', '.results-page');
   await checkpoint(member, '1 lượt đã tải');
+  await checkResponsive(member.window, 'history', ['.history-bars', '.history-list button']);
   await click(member, 'Xem kết quả #' + b.body.my_attempt_id, '.history-list');
   await waitFor(() => member.window.webContents.executeJavaScript('document.querySelector("[data-testid=personal-score]") !== null'));
   await click(member, '← Về lịch sử', '.results-page:has([data-testid="personal-score"])');
@@ -631,6 +658,7 @@ app.whenReady().then(async () => {
   await checkpoint(host, 'Chủ phòng kết thúc');
   await checkpoint(host, 'Nộp sớm');
   assert.equal(await host.window.webContents.executeJavaScript(`document.querySelectorAll('.results-table tbody tr').length`), 2);
+  await checkResponsive(host.window, 'results-board', ['.results-table', '.results-heading input']);
   host.window.setContentSize(760, 520);
   await host.window.webContents.executeJavaScript(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`);
   assert.equal(await host.window.webContents.executeJavaScript(`document.documentElement.scrollWidth <= innerWidth`), true);
@@ -721,4 +749,8 @@ app.whenReady().then(async () => {
   rmSync(directory, { recursive: true, force: true });
   app.exit(Number(failed));
 });
-setTimeout(() => app.exit(1), deadlineCase || practiceCase ? 145000 : 100000).unref();
+// Chụp nhiều viewport cần thêm thời gian; timeout từng checkpoint vẫn giữ 12 giây.
+setTimeout(() => {
+  console.error(`FAIL room UI: suite watchdog 145s at ${step}`);
+  app.exit(1);
+}, 145000).unref();
