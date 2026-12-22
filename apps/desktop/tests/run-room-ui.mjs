@@ -6,6 +6,7 @@ const require = createRequire(import.meta.url);
 const child = spawn(require('electron'), [fileURLToPath(new URL('electron-room-ui.cjs', import.meta.url)), process.execPath],
   { shell: false, stdio: 'inherit', env: { ...process.env,
     EXAM_ROOM_PAGINATION: String(Number(process.argv[2] === 'pagination')),
+    EXAM_HISTORY_PAGINATION: String(Number(process.argv[2] === 'history-pagination')),
     EXAM_RECOVERY_DEADLINE: String(Number(process.argv[2] === 'deadline')),
     EXAM_PRACTICE_UI: String(Number(process.argv[2] === 'practice')),
   } });

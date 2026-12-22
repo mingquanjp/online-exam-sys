@@ -1,18 +1,23 @@
-import { useEffect, useState } from 'react';
-import type { PublishedResult } from '../../shared/desktop-api';
+import { useEffect, useRef, useState } from 'react';
+import type { Page, PublishedResult } from '../../shared/desktop-api';
+import { Breadcrumbs } from './breadcrumbs';
 
 export const resultReasons = { EARLY_SUBMIT: 'Nộp sớm', TIME_EXPIRED: 'Hết thời gian', HOST_END: 'Chủ phòng kết thúc' };
 export const resultDates = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'medium' });
 export const resultDecimals = new Intl.NumberFormat('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const HISTORY_PAGE_SIZE = 6;
 
 /**
- * @brief Liệt kê kết quả đã công bố và vẽ điểm từ chính các hàng đã tải.
- * @param props Nhãn và callback về màn gọi, hoặc vào chi tiết của một bài.
+ * @brief Phân trang kết quả đã công bố bằng cursor và vẽ điểm từ đúng trang đang xem.
+ * @param props Callback về danh sách phòng hoặc vào chi tiết của một bài.
+ * @return Danh sách và biểu đồ của trang hiện tại cùng các nút chuyển trang.
  */
-export function ResultHistoryList({ onBack, onSelect, backLabel }: { onBack(): void; onSelect(id: string): void; backLabel: string }) {
-  const [items, setItems] = useState<PublishedResult[]>([]);
-  const [after, setAfter] = useState<string | null>(null);
-  const [next, setNext] = useState<string | null>(null);
+export function ResultHistoryList({ onHome, onSelect }: { onHome(): void; onSelect(id: string): void }) {
+  const [page, setPage] = useState<Page<PublishedResult> | null>(null);
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const after = cursors[cursors.length - 1];
+  const historyStart = useRef<HTMLElement>(null);
+  const scrollAfterPage = useRef(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -21,7 +26,7 @@ export function ResultHistoryList({ onBack, onSelect, backLabel }: { onBack(): v
     let active = true;
     setBusy(true);
     setError('');
-    void window.desktop.listHistory({ after_id: after }).then((reply) => {
+    void window.desktop.listHistory({ after_id: after, limit: HISTORY_PAGE_SIZE }).then((reply) => {
       if (!active) {
         return;
       }
@@ -29,9 +34,7 @@ export function ResultHistoryList({ onBack, onSelect, backLabel }: { onBack(): v
           (after !== null && reply.body.items.some((item) => BigInt(item.attempt_id) >= BigInt(after)))) {
         throw new Error('History unavailable');
       }
-      const page = reply.body;
-      setItems((current) => after === null ? page.items : [...current, ...page.items]);
-      setNext(page.next_after);
+      setPage(reply.body);
     }).catch(() => {
       if (active) {
         setError('Chưa đọc được lịch sử cá nhân.');
@@ -44,16 +47,63 @@ export function ResultHistoryList({ onBack, onSelect, backLabel }: { onBack(): v
     return () => { active = false; };
   }, [after, refresh]);
 
-  return <section className="results-page" aria-labelledby="history-title">
+  useEffect(() => {
+    if (page !== null && scrollAfterPage.current) {
+      historyStart.current?.scrollIntoView({ block: 'start' });
+      scrollAfterPage.current = false;
+    }
+  }, [page]);
+
+  const items = page?.items ?? [];
+  const loading = busy || (page === null && error === '');
+
+  /**
+   * @brief Dùng cursor server như danh sách phòng; quay lại đọc trang cũ, không cộng dồn kết quả.
+   * @param direction Hướng đi trong các cursor đã ghé.
+   */
+  function changePage(direction: 'previous' | 'next'): void {
+    if (loading) {
+      return;
+    }
+    if (direction === 'previous') {
+      if (cursors.length === 1) {
+        return;
+      }
+      setCursors(cursors.slice(0, -1));
+    } else {
+      if (page === null || !page.has_more || page.next_after === null) {
+        return;
+      }
+      setCursors([...cursors, page.next_after]);
+    }
+    setPage(null);
+    setError('');
+    scrollAfterPage.current = true;
+  }
+
+  let pageDetails = 'Chưa tải được';
+  if (loading) {
+    pageDetails = 'Đang tải…';
+  } else if (page !== null) {
+    pageDetails = `${items.length} lượt`;
+  }
+
+  return <section className="results-page" aria-labelledby="history-title" ref={historyStart}>
     <header className="results-heading">
-      <div className="page-heading"><button className="link page-back" onClick={onBack}>{backLabel}</button><h1 id="history-title">Lịch sử cá nhân</h1></div>
-      <button className="secondary" disabled={busy} onClick={() => { setAfter(null); setRefresh(refresh + 1); }}>Làm mới lịch sử</button>
+      <div className="page-heading"><Breadcrumbs onHome={onHome} current="Lịch sử cá nhân" /><h1 id="history-title">Lịch sử cá nhân</h1></div>
+      <button className="secondary" disabled={loading} onClick={() => {
+        setCursors([null]);
+        setPage(null);
+        setError('');
+        scrollAfterPage.current = false;
+        setRefresh(refresh + 1);
+      }}>Làm mới lịch sử</button>
     </header>
     {items.length > 0 && <>
       <section className="results-card" aria-labelledby="history-chart-title">
         <h2 id="history-chart-title">Điểm theo lượt</h2>
-        <p>Thang điểm 0–10 · {items.length} lượt đã tải, từ cũ đến mới.</p>
-        <ol className="history-bars" tabIndex={0} aria-label="Điểm các lượt đã tải, từ cũ đến mới">
+        <p>Thang điểm 0–10 · {items.length} lượt trên trang này, từ cũ đến mới.</p>
+        <ol className="history-bars" tabIndex={0} aria-label="Điểm các lượt trên trang này, từ cũ đến mới">
           {[...items].reverse().map((item) => <li key={item.attempt_id}>
             <span className="history-bar-track" aria-hidden="true"><span style={{ height: Number(item.score.score_text) * 10 + '%' }} /></span>
             <span>{resultDecimals.format(Number(item.score.score_text))}</span>
@@ -71,9 +121,18 @@ export function ResultHistoryList({ onBack, onSelect, backLabel }: { onBack(): v
         </li>)}</ul>
       </section>
     </>}
-    {busy && <p role="status">Đang đọc lịch sử…</p>}
-    {error && <p role="alert">{error} <button className="secondary" onClick={() => setRefresh(refresh + 1)}>Thử lại lịch sử</button></p>}
-    {!busy && !error && items.length === 0 && <p>Chưa có kết quả đã công bố.</p>}
-    {!busy && !error && next !== null && <button className="secondary" onClick={() => setAfter(next)}>Xem thêm lượt</button>}
+    {loading && <p role="status">Đang đọc lịch sử…</p>}
+    {error && <p role="alert">{error} <button className="secondary" onClick={() => {
+      setError('');
+      setRefresh(refresh + 1);
+    }}>Thử lại lịch sử</button></p>}
+    {!loading && !error && items.length === 0 && <p>Chưa có kết quả đã công bố.</p>}
+    <nav className="history-pagination list-pagination" aria-label="Phân trang lịch sử cá nhân">
+      <button className="secondary" disabled={loading || cursors.length === 1}
+        onClick={() => changePage('previous')}>Trang trước</button>
+      <span aria-live="polite"><span aria-current="page">Trang {cursors.length}</span> · {pageDetails}</span>
+      <button className="secondary" disabled={loading || !page?.has_more}
+        onClick={() => changePage('next')}>Trang tiếp</button>
+    </nav>
   </section>;
 }

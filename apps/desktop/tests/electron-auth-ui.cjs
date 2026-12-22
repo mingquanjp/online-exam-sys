@@ -101,9 +101,9 @@ async function fill(values) {
 }
 
 /** @brief Nút được tìm theo text trong đúng cửa sổ ẩn của test. */
-async function click(text) {
+async function click(text, selector = 'body') {
   await window.webContents.executeJavaScript(`(() => {
-    const button = [...document.querySelectorAll('button')].find(x => (x.getAttribute('aria-label') || x.textContent).trim() === ${JSON.stringify(text)});
+    const button = [...document.querySelector(${JSON.stringify(selector)}).querySelectorAll('button')].find(x => (x.getAttribute('aria-label') || x.textContent).trim() === ${JSON.stringify(text)});
     if (!button || button.disabled) {
       throw new Error('Missing enabled button');
     }
@@ -162,7 +162,7 @@ async function checkBankForms() {
   await fill({ name: 'Chủ đề đã sửa' });
   await clickBank('Lưu chủ đề');
   await waitFor(() => has('Chủ đề đã sửa'));
-  await clickBank('Về ngân hàng');
+  await click('Ngân hàng câu hỏi', '.breadcrumbs');
 
   step = 'SCRUM-55 thêm và sửa câu hỏi';
   await clickBank('Thêm câu hỏi');
@@ -208,6 +208,15 @@ async function checkBankForms() {
   const inactive = await window.webContents.executeJavaScript(
     'window.desktop.listAdminTopics({active:false,after_id:null}).then(r=>r.body.items.find(x=>x.name==="Chủ đề đã sửa"))');
   assert.deepEqual(inactive, { topic_id: topic.topic_id, name: 'Chủ đề đã sửa', active: false, version: 4 });
+  step = 'breadcrumb goes directly home from a nested admin editor without saving';
+  await clickBank('Sửa chủ đề Chủ đề đã sửa');
+  await fill({ name: 'Bản nháp không lưu' });
+  await click('Phòng thi', '.breadcrumbs');
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".room-directory-toolbar") !== null'));
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector(".bank")'), null);
+  const unchanged = await window.webContents.executeJavaScript(
+    'window.desktop.listAdminTopics({active:false,after_id:null}).then(r=>r.body.items.find(x=>x.name==="Chủ đề đã sửa"))');
+  assert.deepEqual(unchanged, inactive, 'home navigation must not save the admin draft');
 }
 
 /** @brief Kiểm nội dung bằng lần đọc DOM riêng, không suy PASS từ việc click thành công. */
@@ -581,14 +590,14 @@ app.whenReady().then(async () => {
     await click('Lịch sử cá nhân');
     await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#history-title") !== null'));
     await checkResponsive(window, 'history-empty', ['#history-title', '.results-heading button']);
-    await click('← Về danh sách phòng');
+    await click('Phòng thi', '.breadcrumbs');
     await waitFor(() => has('Chọn phòng bên dưới hoặc bắt đầu luyện tập.'));
     await click('Lịch sử cá nhân');
     await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#history-title") !== null'));
     await click('Luyện tập cá nhân');
     await waitFor(() => has('Cấu hình luyện tập'));
     await checkResponsive(window, 'practice-navigation', ['.account-navigation', '.room-studio', 'button[type="submit"]']);
-    await click('← Về danh sách phòng');
+    await click('Phòng thi', '.breadcrumbs');
     await waitFor(() => has('Chọn phòng bên dưới hoặc bắt đầu luyện tập.'));
     await click('Lịch sử cá nhân');
     await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#history-title") !== null'));

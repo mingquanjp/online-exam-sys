@@ -3,6 +3,7 @@ import type { PublishedResult, RoomResults, RoomView } from '../../shared/deskto
 import './results.css';
 
 import { ResultDetails } from './result-details';
+import { Breadcrumbs, type BreadcrumbLink } from './breadcrumbs';
 import { ResultHistoryList, resultReasons as reasons, resultDates as dates, resultDecimals as decimals } from './result-history';
 
 /**
@@ -14,16 +15,17 @@ import { ResultHistoryList, resultReasons as reasons, resultDates as dates, resu
  * @param remaining Thời gian phòng còn lại hiển thị, không dùng để quyết định công bố.
  * @param finalizedAt Thời điểm nộp theo ACK hoặc snapshot bài đã chốt.
  * @param onBack Quay lại phòng để xem trạng thái hoặc điều khiển.
+ * @param onHome Về thẳng danh sách phòng, không nộp bài hoặc rời hoạt động.
  * @param onRefresh Yêu cầu màn phòng đọc lại snapshot.
  * @param onPersonal Mở điểm cá nhân từ bảng điểm phòng.
  * @param onBoard Mở bảng điểm phòng từ điểm cá nhân; chỉ truyền cho chủ phòng.
  * @param historyEnabled Có lối mở lịch sử; tắt khi người dùng đã vào kết quả từ lịch sử.
- * @param backLabel Nhãn quay lại phù hợp với màn gọi.
+ * @param parents Các cấp cha khi xem kết quả từ lịch sử; mặc định dùng phòng hiện tại.
  */
-export function Results({ room, attemptId, released, connected, remaining, finalizedAt, onBack, onRefresh, onPersonal, onBoard, historyEnabled = true, backLabel = '← Về phòng thi' }: {
-  room: RoomView | null; historyEnabled?: boolean; backLabel?: string; attemptId: string | null; released: boolean; connected: boolean; remaining: number;
+export function Results({ room, attemptId, released, connected, remaining, finalizedAt, onBack, onHome, onRefresh, onPersonal, onBoard, historyEnabled = true, parents }: {
+  room: RoomView | null; historyEnabled?: boolean; parents?: BreadcrumbLink[]; attemptId: string | null; released: boolean; connected: boolean; remaining: number;
   finalizedAt?: number | null;
-  onBack: () => void; onRefresh?: () => void; onPersonal?: () => void; onBoard?: () => void;
+  onBack: () => void; onHome: () => void; onRefresh?: () => void; onPersonal?: () => void; onBoard?: () => void;
 }) {
   const roomId = room?.room.room_id ?? null;
   const [data, setData] = useState<PublishedResult | RoomResults | null>(null);
@@ -116,14 +118,18 @@ export function Results({ room, attemptId, released, connected, remaining, final
   const seconds = Math.max(0, Math.ceil(remaining / 1000));
   const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   const config = room?.room.config;
+  let breadcrumbParents = parents ?? [];
+  if (parents === undefined && room !== null) {
+    breadcrumbParents = [{ label: `Phòng #${room.room.room_id}`, onClick: onBack }];
+  }
 
   if (history) {
-    return <ResultsHistory backLabel="← Về kết quả" onBack={() => setHistory(false)} />;
+    return <ResultsHistory onHome={onHome} />;
   }
 
   return <section className="results-page" aria-labelledby="results-title">
     <header className="results-heading">
-      <div className="page-heading"><button className="link page-back" onClick={onBack}>{backLabel}</button><h1 id="results-title" aria-live="polite">{title}</h1></div>
+      <div className="page-heading"><Breadcrumbs onHome={onHome} parents={breadcrumbParents} current={title} /><h1 id="results-title" aria-live="polite">{title}</h1></div>
       <div className="results-actions">
         <button className="secondary" disabled={!connected} onClick={() => {
           onRefresh?.();
@@ -213,13 +219,14 @@ export function Results({ room, attemptId, released, connected, remaining, final
 
 /**
  * @brief Xem chi tiết bằng màn điểm hiện có và giữ trang lịch sử khi quay lại.
- * @param props Callback và nhãn quay về màn gọi; mặc định là danh sách phòng.
+ * @param props Callback về thẳng danh sách phòng từ danh sách hoặc chi tiết lịch sử.
  */
-export function ResultsHistory({ onBack, backLabel = '← Về danh sách phòng' }: { onBack(): void; backLabel?: string }) {
+export function ResultsHistory({ onHome }: { onHome(): void }) {
   const [selected, setSelected] = useState<string | null>(null);
   return <>
-    <div hidden={selected !== null}><ResultHistoryList onBack={onBack} onSelect={setSelected} backLabel={backLabel} /></div>
+    <div hidden={selected !== null}><ResultHistoryList onHome={onHome} onSelect={setSelected} /></div>
     {selected !== null && <Results key={selected} room={null} attemptId={selected} released connected
-      remaining={0} historyEnabled={false} backLabel="← Về lịch sử" onBack={() => setSelected(null)} />}
+      remaining={0} historyEnabled={false} onHome={onHome} parents={[{ label: 'Lịch sử cá nhân', onClick: () => setSelected(null) }]}
+      onBack={() => setSelected(null)} />}
   </>;
 }

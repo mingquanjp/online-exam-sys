@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AdminTopic, DesktopAPI, Difficulty, Page, PendingOperation, QuestionDraft, QuestionFilter, QuestionListItem, Reply } from '../../shared/desktop-api';
 import { BankEditorForm, difficultyLabels, type BankEditor } from './bank-editor';
 import { useNotice } from './use-notice';
+import { Breadcrumbs, type BreadcrumbLink } from './breadcrumbs';
 import './question-bank.css';
 
 type Filters = Pick<QuestionFilter, 'topic_id' | 'difficulty' | 'active'>;
@@ -13,8 +14,9 @@ const fieldLabels: Record<string, string> = { name: 'Tên chủ đề', topic_id
 /**
  * @brief Hiển thị ngân hàng và form quản trị sau khi App xác nhận phiên ADMIN.
  * @param api Các API theo tên cố định qua preload Electron.
+ * @param onHome Về danh sách phòng bằng điều hướng giao diện hiện có.
  */
-export function QuestionBank({ api }: { api: DesktopAPI }) {
+export function QuestionBank({ api, onHome }: { api: DesktopAPI; onHome(): void }) {
   const [query, setQuery] = useState<QuestionFilter>({ ...allFilters, after_id: null });
   const [page, setPage] = useState<Page<QuestionListItem> | null>(null);
   const [topics, setTopics] = useState<AdminTopic[]>([]);
@@ -243,11 +245,32 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
   const rows = page?.items ?? [];
   const listedTopics = topics.filter((topic) => topicStatus === '' || String(topic.active) === topicStatus);
   const names = new Map(topics.map(({ topic_id, name }) => [topic_id, name]));
+  const breadcrumbParents: BreadcrumbLink[] = [];
+  let breadcrumbCurrent = 'Ngân hàng câu hỏi';
+  if (showTopics || editor !== null) {
+    breadcrumbParents.push({ label: 'Ngân hàng câu hỏi', onClick: () => {
+      openEditor(null);
+      setShowTopics(false);
+    } });
+    breadcrumbCurrent = 'Chủ đề';
+  }
+  if (editor !== null) {
+    let target = 'câu hỏi';
+    let action = 'Thêm';
+    if (editor.kind === 'topic') {
+      target = 'chủ đề';
+      breadcrumbParents.push({ label: 'Chủ đề', onClick: () => openEditor(null) });
+    }
+    if (editor.item !== null) {
+      action = 'Sửa';
+    }
+    breadcrumbCurrent = `${action} ${target}`;
+  }
 
   return (
     <section className="bank" id="main" aria-labelledby="bank-title">
       <header className="bank-heading">
-        <p>Quản trị nội dung</p>
+        <Breadcrumbs onHome={onHome} parents={breadcrumbParents} current={breadcrumbCurrent} disabled={saving} />
         <h1 id="bank-title">Ngân hàng câu hỏi</h1>
         <p>Tra cứu nội dung và nguồn câu hỏi cho các bài thi.</p>
       </header>
@@ -293,7 +316,6 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
       {editor === null && showTopics && <section className="bank-panel bank-editor" aria-labelledby="topics-title">
         <div className="bank-controls-heading"><h2 id="topics-title">Danh sách chủ đề</h2>
           <div className="bank-actions">
-            <button className="bank-button" onClick={() => setShowTopics(false)}>Về ngân hàng</button>
             <button className="bank-button primary" disabled={pending !== null}
               onClick={() => openEditor({ kind: 'topic', item: null })}>Thêm chủ đề</button>
           </div>
