@@ -88,7 +88,7 @@ type ExamProps = {
  * @brief Đóng lượt đọc/sửa cũ khi mất kết nối; mở lại bài từ snapshot sau khi nối lại.
  * @param props Bài hiện hành, trạng thái kết nối và thông tin phòng do màn cha cấp.
  */
-export function Exam({ connected = true, backLabel = 'Về hoạt động', ...props }: ExamProps) {
+export function Exam({ connected = true, backLabel = 'Về danh sách phòng', ...props }: ExamProps) {
   if (!connected) {
     return <main className="account-page"><section className="account-card">
       <p role="status">Mất kết nối. Đang chờ đồng bộ lại bài làm.</p>
@@ -425,7 +425,7 @@ function ExamSession({ attemptId, onBack, backLabel, publication }: ExamProps) {
 
   if (!publication && exam?.attempt.room_id === null && exam.attempt.state === 'FINALIZED' && exam.attempt.result_available) {
     return <Results room={null} attemptId={attemptId} released connected remaining={0}
-      onBack={onBack} onRefresh={refresh} backLabel="← Về hoạt động" />;
+      onBack={onBack} onRefresh={refresh} backLabel="← Về danh sách phòng" />;
   }
   if (publication && showingResults) {
     return <Results room={publication.room} attemptId={attemptId} connected

@@ -15,7 +15,7 @@ const root = resolve(__dirname, '../../..');
 const mode = process.argv[3];
 const recovery = process.env.EXAM_RECOVERY_TEST === '1';
 const node = process.argv[2];
-let activityText = 'Bạn chưa tham gia phòng thi';
+let activityText = 'Chọn phòng bên dưới hoặc bắt đầu luyện tập.';
 let logoutText = 'Máy chủ đã xác nhận thu hồi phiên';
 if (mode === 'fixture') {
   activityText = 'Bạn đang tham gia phòng thi #9223372036854775807';
@@ -495,7 +495,7 @@ app.whenReady().then(async () => {
   await reload();
   await waitFor(() => has(activityText));
   assert.equal(bridge.child.pid, pid);
-  await checkResponsive(window, 'account', ['.account-identity', '.account-activity', '.account-summary-actions']);
+  await checkResponsive(window, 'account', ['.account-identity', '.account-navigation', '.account-connection button']);
   window.setContentSize(1120, 760);
   writeFileSync(resolve(tmpdir(), `exam-scrum21-${mode}-account.png`), (await window.webContents.capturePage()).toPNG());
   step = 'logout';
@@ -532,7 +532,7 @@ app.whenReady().then(async () => {
     await fill({ password: 'ui-fixture-other' });
     await click('Đăng nhập');
     await waitFor(() => has('Xin chào, Người dùng thứ hai'));
-    await waitFor(() => has('Bạn chưa tham gia phòng thi'));
+    await waitFor(() => has('Chọn phòng bên dưới hoặc bắt đầu luyện tập.'));
     assert.equal(await has('Thí sinh UI'), false);
     if (!recovery) {
       step = 'S-013 quyền USER và ADMIN qua TCP thật';
@@ -570,13 +570,36 @@ app.whenReady().then(async () => {
       await window.webContents.executeJavaScript(`new Promise(done => requestAnimationFrame(done))`);
       assert.equal(await window.webContents.executeJavaScript('document.documentElement.scrollWidth <= innerWidth'), true);
       await checkBankForms();
-      await click('Về hoạt động');
+      await click('Phòng thi');
       await waitFor(() => has('Xin chào, Seed Admin'));
     }
     const log = readFileSync(resolve(directory, 'log/exam.log'), 'utf8');
     assert.doesNotMatch(log, /ui-fixture-pass|ui-fixture-other|incorrect-password|fixture-admin-pass/);
   }
   if (recovery) {
+    step = 'header history entry and reconnect';
+    await click('Lịch sử cá nhân');
+    await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#history-title") !== null'));
+    await checkResponsive(window, 'history-empty', ['#history-title', '.results-heading button']);
+    await click('← Về danh sách phòng');
+    await waitFor(() => has('Chọn phòng bên dưới hoặc bắt đầu luyện tập.'));
+    await click('Lịch sử cá nhân');
+    await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#history-title") !== null'));
+    await click('Luyện tập cá nhân');
+    await waitFor(() => has('Cấu hình luyện tập'));
+    await checkResponsive(window, 'practice-navigation', ['.account-navigation', '.room-studio', 'button[type="submit"]']);
+    await click('← Về danh sách phòng');
+    await waitFor(() => has('Chọn phòng bên dưới hoặc bắt đầu luyện tập.'));
+    await click('Lịch sử cá nhân');
+    await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#history-title") !== null'));
+    relay.disconnect(true);
+    await waitFor(() => bridge.status.transport === 'RECONNECTING');
+    await waitFor(() => has('Đăng xuất trên máy này'));
+    await checkResponsive(window, 'auth-reconnecting-history', ['.server-status', '.auth-panel button.secondary']);
+    assert.equal(await window.webContents.executeJavaScript('document.querySelector("#history-title")'), null);
+    relay.resume();
+    await waitFor(() => bridge.status.transport === 'CONNECTED' && bridge.status.auth === 'AUTHENTICATED');
+    await waitFor(() => has('Chọn phòng bên dưới hoặc bắt đầu luyện tập.'));
     await checkRecovery({ ClientBridge, executable, config });
   }
   let coverage = 'loading/double-submit/state retry/ROOM/logout UNKNOWN fixture';
