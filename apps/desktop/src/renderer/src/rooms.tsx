@@ -5,6 +5,8 @@ import { Results } from './results';
 import { useNotice } from './use-notice';
 import './rooms.css';
 
+const ROOM_PAGE_SIZE = 6;
+
 const labels: Record<RoomState, string> = { WAITING: 'Chờ bắt đầu', RUNNING: 'Đang thi', ENDED: 'Đã kết thúc', CANCELLED: 'Đã hủy' };
 
 /** @brief Thông báo theo mã cố định; không hiển thị message hoặc dữ liệu thô của peer. */
@@ -322,7 +324,11 @@ export function Rooms({ userId, connected, activity, onState }: {
   const [roomId, setRoomId] = useState(activity.room_id);
   const [page, setPage] = useState<Page<RoomSummary> | null>(null);
   const [filter, setFilter] = useState<RoomState | ''>('');
-  const [after, setAfter] = useState<string | null>(null);
+  // Chỉ lưu cursor đã đi qua; mỗi trang vẫn đọc lại từ API, không giữ bản sao danh sách.
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const after = cursors[cursors.length - 1];
+  const directoryStart = useRef<HTMLElement>(null);
+  const scrollAfterPage = useRef(false);
   const [version, setVersion] = useState(0);
   const [message, setMessage] = useNotice();
   const [listError, setListError] = useState('');
@@ -378,7 +384,7 @@ export function Rooms({ userId, connected, activity, onState }: {
     if (filter !== '') {
       state = filter;
     }
-    void window.desktop.listRooms({ state, after_id: after }).then((reply) => {
+    void window.desktop.listRooms({ state, after_id: after, limit: ROOM_PAGE_SIZE }).then((reply) => {
       if (!disposed) {
         if (reply.ok && reply.body !== null) {
           setPage(reply.body);
@@ -391,8 +397,18 @@ export function Rooms({ userId, connected, activity, onState }: {
         setListError('Chưa tải được danh sách phòng. Hãy đồng bộ lại.');
       }
     });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+    };
   }, [screen, connected, filter, after, version]);
+
+  useEffect(() => {
+    if (page !== null && scrollAfterPage.current) {
+      // Đợi React dựng thẻ phòng mới để cuộn không bị giới hạn bởi trang đang tải rỗng.
+      directoryStart.current?.scrollIntoView({ block: 'start' });
+      scrollAfterPage.current = false;
+    }
+  }, [page]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(performance.now()), 250);
@@ -495,6 +511,12 @@ export function Rooms({ userId, connected, activity, onState }: {
 
   /** @brief Đồng bộ chỉ đọc; không tự gửi lại thao tác chưa rõ kết quả. */
   function refresh(): void {
+    if (screen === 'directory') {
+      setCursors([null]);
+      setPage(null);
+      setListError('');
+      scrollAfterPage.current = false;
+    }
     setVersion((value) => value + 1);
     void syncActivity().catch(() => {
       if (alive.current) {
@@ -510,6 +532,45 @@ export function Rooms({ userId, connected, activity, onState }: {
   }
 
   const blocked = !connected || busy || unresolved;
+  const listLoading = connected && page === null && listError === '';
+
+  /**
+   * @brief Đổi trang bằng cursor server; hai lần bấm cùng lượt chỉ chọn cùng một trang đích.
+   * @param direction Hướng đi trong các cursor đã ghé, không tính offset từ ID phòng.
+   */
+  function changePage(direction: 'previous' | 'next'): void {
+    if (blocked || listLoading) {
+      return;
+    }
+    if (direction === 'previous') {
+      if (cursors.length === 1) {
+        return;
+      }
+      setCursors(cursors.slice(0, -1));
+    } else {
+      if (page === null || !page.has_more || page.next_after === null) {
+        return;
+      }
+      setCursors([...cursors, page.next_after]);
+    }
+    setPage(null);
+    setListError('');
+    scrollAfterPage.current = true;
+  }
+
+  let pageDetails = 'Chưa tải được';
+  if (listLoading) {
+    pageDetails = 'Đang tải…';
+  } else if (page !== null) {
+    pageDetails = `${page.items.length} phòng`;
+  }
+  const pagination = <nav className="room-pagination" aria-label="Phân trang phòng thi">
+    <button className="secondary" disabled={blocked || listLoading || cursors.length === 1}
+      onClick={() => changePage('previous')}>Trang trước</button>
+    <span><span aria-current="page">Trang {cursors.length}</span> · {pageDetails}</span>
+    <button className="secondary" disabled={blocked || listLoading || !page?.has_more}
+      onClick={() => changePage('next')}>Trang tiếp</button>
+  </nav>;
   const host = current && view?.room.owner.user_id === userId;
   let remaining = 0;
   if (snapshot !== null) {
@@ -561,7 +622,7 @@ export function Rooms({ userId, connected, activity, onState }: {
       }} />;
   }
 
-  return <section className="rooms-workspace" aria-label="Phòng thi">
+  return <section className="rooms-workspace" aria-label="Phòng thi" ref={directoryStart}>
     <div className="room-heading"><div><span className="eyebrow">CÙNG HỌC · CÙNG THI</span><h1>Phòng thi</h1></div>
       <button className="secondary" disabled={!connected || busy} onClick={refresh}>Đồng bộ phòng</button></div>
     {!connected && <p className="notice" role="status">Mất kết nối. Không thể thao tác; mất mạng không làm bạn rời phòng.</p>}
@@ -570,7 +631,10 @@ export function Rooms({ userId, connected, activity, onState }: {
     {screen === 'directory' && <>
       <div className="room-toolbar"><label>Trạng thái <select name="room_state" aria-label="Trạng thái phòng" value={filter} onChange={(event) => {
         setFilter(event.target.value as RoomState | '');
-        setAfter(null);
+        setCursors([null]);
+        setPage(null);
+        setListError('');
+        scrollAfterPage.current = false;
       }}><option value="">Tất cả</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         <button className="primary" disabled={blocked || activity.kind !== 'NONE'} onClick={() => {
           setMessage(null);
@@ -581,7 +645,12 @@ export function Rooms({ userId, connected, activity, onState }: {
           openRoom(activity.room_id!);
         }}>Về phòng hiện tại</button>}
       </div>
-      {listError && <p role="alert">{listError}</p>}
+      {listError && <div className="room-toolbar"><p role="alert">{listError}</p>
+        <button className="secondary" disabled={!connected || busy} onClick={() => {
+          setPage(null);
+          setListError('');
+          setVersion((value) => value + 1);
+        }}>Thử lại</button></div>}
       {page === null && !listError && connected && <p role="status">Đang tải danh sách phòng…</p>}
       {page?.items.length === 0 && <p>Chưa có phòng phù hợp.</p>}
       <div className="room-grid">{page?.items.map((room) => <article className="room-card" key={room.room_id}>
@@ -598,8 +667,7 @@ export function Rooms({ userId, connected, activity, onState }: {
             onClick={() => void mutate(() => window.desktop.joinRoom({ room_id: room.room_id }), () => openRoom(room.room_id))}>Tham gia</button>}
         </div>
       </article>)}</div>
-      <div className="room-toolbar"><button className="secondary" disabled={after === null} onClick={() => setAfter(null)}>Về trang đầu</button>
-        {page?.has_more && <button className="secondary" disabled={blocked} onClick={() => setAfter(page.next_after)}>Trang tiếp</button>}</div>
+      {pagination}
     </>}
     {screen !== 'directory' && <>
       <button className="link" disabled={busy} onClick={() => setScreen('directory')}>← Danh sách phòng</button>

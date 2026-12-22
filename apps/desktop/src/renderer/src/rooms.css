@@ -5,6 +5,8 @@
 .room-heading h1 { margin: 0; }
 .room-toolbar { margin: 20px 0; }
 .room-toolbar label { color: var(--muted); font-size: 14px; }
+.room-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin-block: 20px; }
+.room-pagination > span { color: var(--muted); font-size: 14px; text-align: center; }
 .room-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 20px; }
 .room-card, .room-panel, .room-studio { background: white; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
 .room-card { min-width: 0; display: flex; flex-direction: column; }

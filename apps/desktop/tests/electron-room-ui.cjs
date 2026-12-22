@@ -254,6 +254,13 @@ app.whenReady().then(async () => {
     await click(client, 'Đăng nhập');
     await checkpoint(client, 'Chưa có phòng phù hợp.');
   }
+  if (process.env.EXAM_ROOM_PAGINATION === '1') {
+    step = 'room pagination';
+    const { checkRoomPagination } = require('./fixtures/room-pagination.cjs');
+    await checkRoomPagination({ host, member, click, fill, waitFor, checkResponsive });
+    failed = false;
+    return;
+  }
   if (practiceCase) {
     step = 'SCRUM-56 mất ACK start và lấy lại bài luyện qua reconnect';
     const config = { topic_id: null, easy_count: 1, medium_count: 0, hard_count: 0, duration_seconds: 60 };
