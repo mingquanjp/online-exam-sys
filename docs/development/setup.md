@@ -1,51 +1,58 @@
-# Thiết lập môi trường và chạy khung project
+# Hướng dẫn triển khai từ mã nguồn
 
-Repo có desktop shell, các module C transport/config/BP và các module nghiệp vụ
-TypeScript/SQLite. `exam-client --config <client.json>` đã có pipe/TCP, hello/ping
-và chuyển IPC–NET; Electron main đã khởi chạy một client C qua pipe riêng (SCRUM-41).
-`exam-server --config <file>` lấy khóa DB, spawn Node và listen sau ready.
-Node entry hỗ trợ `--version` và `--serve --config` qua launcher; BP input/dispatcher
-và DB readiness đã nối thật (SCRUM-39). Auth/session và `state.get` đã nối thật
-(SCRUM-20); room core/roster/operation.get đã nối tiếp ở SCRUM-26, cancel/expiry ở SCRUM-44. Start/end,
-màn hình nghiệp vụ và luồng thi hoàn chỉnh
-tiếp tục tích hợp theo tài liệu 05.
-Không lấy TCP peer fixture trong test desktop làm bằng chứng đăng nhập server/DB thật.
+Các lệnh dưới đây chạy trong terminal tại thư mục gốc mã nguồn, nơi có
+`package.json` và `CMakeLists.txt`. Có thể dùng bản giải nén; quá trình build và
+chạy không cần thư mục `.git/` hoặc truy cập Jira.
 
-## 1. Công cụ
+Lượt kiểm từ thư mục mã nguồn sạch đã chạy trên macOS 26.7.1 (Apple Silicon),
+Node 24.15.0. Phần Linux dưới đây dùng tên gói của Ubuntu 22.04; chưa được chạy
+lại trên máy Linux mới trong lượt cập nhật này. Nếu dùng Windows, bản hiện tại
+chưa có hướng dẫn desktop native Windows.
 
-| Công cụ | Baseline |
+## 1. Chuẩn bị môi trường
+
+| Công cụ | Phiên bản hoặc yêu cầu |
 | --- | --- |
-| Node.js | 24.15.0 theo .nvmrc, npm 11.x. Workspace yêu cầu Node 24, không dùng runtime Node bên trong Electron để chạy npm. |
-| C compiler | GCC trên Linux, Apple Clang trên macOS; C11/POSIX. |
-| CMake | ≥3.24, Unix Makefiles generator; cần make. |
-| libsodium | Development headers/library ≥1.0.18 từ package manager, bản đã vá của OS; ghi version thực khi đo. |
-| SQLite | node:sqlite trong Node 24.15.0, runtime hiện tại SQLite 3.51.3. Kiểm tra version trên máy Linux qua business --version. |
-| cJSON | Source 1.7.19 pin URL/SHA-256 trong cmake/Dependencies.cmake. |
+| Node.js | 24.15.0 theo `.nvmrc`; npm 11.x |
+| C compiler và make | GCC trên Linux hoặc Apple Clang trên macOS; hỗ trợ C11/POSIX |
+| CMake | Từ 3.24, dùng generator Unix Makefiles |
+| libsodium | Headers và library từ package manager, từ 1.0.18 |
+| Python 3 | Dùng cho kiểm thử tích hợp; kiểm seed/admin cần bản có `hashlib.scrypt` |
+| Môi trường GUI | Cần cho desktop Electron, kể cả các bài kiểm UI chạy cửa sổ ẩn |
 
-Root workspace có apps/desktop và apps/business, dùng một package-lock.json.
-TypeScript và @types/node ở business pin cùng phiên bản desktop. Chạy npm ci từ
-repo root để cài đầy đủ. cJSON dùng ở C, libsodium cho C random, Node nghiệp vụ
-sử dụng node:sqlite và node:crypto scrypt async theo tài liệu 02 §10. Module SQLite
-trong runtime đã pin có trạng thái release candidate, cần kiểm thử M2/LT đầy đủ.
+SQLite dùng module `node:sqlite` đi kèm Node. CMake tải source cJSON 1.7.19 và
+kiểm SHA-256 theo `cmake/Dependencies.cmake`. `npm ci` cài đúng phiên bản trong
+`package-lock.json`; `npm run setup:desktop` tải runtime Electron. Lần cài đầu
+cần Internet tới npm registry, nơi phát hành Electron và `codeload.github.com`.
 
-cJSON được CMake tải vào build/dev/_deps khi configure lần đầu qua HTTPS tới
-codeload.github.com, archive được kiểm tra checksum. Npm cần
-registry; `npm run setup:desktop` tải binary Electron, có thể mất vài phút.
-Phiên bản Electron hiện tại cũng có thể tải runtime khi mở lần đầu nếu chưa có. Không dùng tag latest trong
-CMake hoặc tự bỏ checksum khi mạng lỗi. Dependency licenses nằm cùng source đã
-tải; bản phân phối sau này phải kèm notices phù hợp, setup chưa đóng gói installer.
+### Linux: Ubuntu 22.04
 
-## 2. Linux (môi trường kiểm chứng chính)
-
-Ví dụ Ubuntu 22.04, chạy trong terminal của người phát triển:
+Cài công cụ build và tải dependency:
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential cmake libsodium-dev
+sudo apt-get install build-essential cmake libsodium-dev python3 curl ca-certificates git
 ```
 
-CMake mặc định của Ubuntu 22.04 có thể thấp hơn 3.24. Nếu `cmake --version` chưa
-đạt, dùng môi trường Python riêng để cài tool build có phiên bản xác định:
+Trên máy chạy desktop, cài thêm các thư viện GUI sau. Máy chỉ chạy server có thể
+bỏ qua lệnh này:
+
+```sh
+sudo apt-get install libgtk-3-0 libnss3 libxss1 libxtst6 libgbm1 libasound2 libcups2 libxkbcommon0
+```
+
+Danh sách tham khảo từ [dependency Linux của Electron apps](https://www.electron.build/v26/docs/linux/#debian-package-deb)
+và [gói GTK của Ubuntu 22.04](https://packages.ubuntu.com/jammy/libgtk-3-0).
+Tên gói có thể khác trên bản Ubuntu khác. Sau khi cài runtime ở bước 2, nếu
+Electron báo thiếu thư viện, chạy `ldd node_modules/electron/dist/electron` để
+xem thư viện nào có trạng thái `not found`.
+
+Electron cần phiên desktop có màn hình X11/Wayland, kể cả khi test dùng cửa sổ
+ẩn. Terminal SSH thuần trên server không đủ để mở GUI. Dùng tài khoản thường và
+giữ sandbox của Electron.
+
+Kiểm tra `cmake --version`. Nếu bản từ kho hệ điều hành thấp hơn 3.24, cài
+CMake 3.31.6 vào môi trường Python riêng:
 
 ```sh
 sudo apt-get install python3-venv
@@ -55,267 +62,330 @@ export PATH="$PWD/.local/build-tools/bin:$PATH"
 cmake --version
 ```
 
-Node cài qua công cụ quản lý Node của nhóm, ví dụ nếu đã có nvm:
+Nếu dùng WSL cho server, cần cấu hình thêm đường mạng từ client tới WSL. Hướng
+dẫn một máy ở bước 4 giả định server và desktop chạy cùng môi trường hệ điều hành.
+
+### macOS
+
+Nếu chưa có Xcode Command Line Tools, chạy rồi hoàn tất cửa sổ cài đặt:
 
 ```sh
+xcode-select --install
+```
+
+Nếu chưa có Homebrew, làm theo [hướng dẫn cài Homebrew](https://docs.brew.sh/Installation).
+Sau khi cài, thực hiện phần hướng dẫn thêm `brew shellenv` vào shell do installer
+in ra, rồi mở terminal mới. Vị trí Homebrew phụ thuộc kiến trúc máy; không sao
+chép đường dẫn từ máy khác. Kiểm tra trước khi cài công cụ:
+
+```sh
+brew --version
+brew install cmake libsodium
+```
+
+Tiếp tục cài Node theo mục dưới. Python đi kèm macOS có thể thiếu
+`hashlib.scrypt`; nếu chạy kiểm seed/admin, xem bước 7.
+
+### Cài Node.js cho Linux và macOS
+
+Nếu `command -v nvm` chưa in ra `nvm`, cài theo
+[hướng dẫn nvm](https://github.com/nvm-sh/nvm#install--update-script).
+Lệnh cài của nvm v0.42.0:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash
+```
+
+Mở terminal mới để nạp cấu hình shell. Quay lại thư mục gốc mã nguồn rồi chạy:
+
+```sh
+command -v nvm
 nvm install
 nvm use
 node --version
 npm --version
 ```
 
-Electron cần desktop session và các system library GUI của Linux. Không chạy
-bằng root, không thêm `--no-sandbox` để né lỗi. Môi trường server không có màn
-hình vẫn build/typecheck desktop được; chạy UI cần phiên desktop thật hoặc môi
-trường kiểm thử GUI được cấu hình riêng. Linux/POSIX là baseline phần C, chưa
-cam kết native Windows.
+`nvm install` đọc `.nvmrc` trong thư mục hiện tại. Kết quả cần là `v24.15.0` cho
+Node và `11.x` cho npm. Nếu vẫn không tìm thấy nvm, xem phần xử lý lỗi shell trong
+hướng dẫn nvm trước khi tiếp tục. Mỗi terminal dùng chạy server hoặc npm cần
+chạy `nvm use` tại thư mục mã nguồn.
 
-## 3. macOS (phát triển)
+Có thể cài trực tiếp từ [bản phát hành Node 24.15.0](https://nodejs.org/download/release/v24.15.0/)
+nếu không dùng nvm; chọn đúng hệ điều hành và kiến trúc máy, rồi kiểm lại hai
+phiên bản trên. Giữ phiên bản theo `.nvmrc` khi chạy project.
 
-Cần Xcode Command Line Tools và Homebrew đã cài sẵn. Nếu thiếu công cụ, người
-phát triển cài theo quy trình máy mình; không có script cài global trong repo.
-
-```sh
-xcode-select --install
-brew install cmake libsodium
-nvm install
-nvm use
-```
-
-Nếu CMake không tìm ra prefix Homebrew, truyền prefix rõ lúc configure:
-
-```sh
-cmake --preset dev -DCMAKE_PREFIX_PATH="$(brew --prefix libsodium)"
-```
-
-Prefix riêng khác cũng dùng CMAKE_PREFIX_PATH. Không đưa đường dẫn tuyệt đối máy
-mình vào CMakeLists. Không dùng kết quả macOS để thay báo cáo Linux/LAN.
-
-## 4. Native C
-
-Từ repo root:
-
-```sh
-cmake --preset dev
-cmake --build --preset dev --parallel
-ctest --preset dev
-./build/dev/bin/exam-client --version
-./build/dev/bin/exam-server --version
-```
-
-`--version` chỉ kiểm build/dependency, không mở socket hoặc DB. Server báo phiên
-bản libsodium vào stderr, SQLite runtime do business --version báo. CTest đã có
-RX/TX/validator/config/reactor/BP/log/client ngoài hai version smoke; không thay
-nghiệm thu nghiệp vụ/LAN/50 người. Chạy không tham số trả lỗi usage.
-
-Client chạy dưới tiến trình cha có pipe stdin/stdout riêng:
-
-```sh
-./build/dev/bin/exam-client --config config/client.example.json
-```
-
-Lệnh này dành cho parent biết framed IPC, không nhập JSON thuần từ terminal.
-Child phát local.ready rồi đợi local.connect; endpoint phải khớp file cấu hình.
-Chạy test có parent/peer điều khiển bằng `npm run test:client`; mọi config test
-nằm trong thư mục tạm. Xem [contract client](../../src/client/README.md).
-
-Test launcher cần Python 3, Node 24.15.0 và native binary vừa build:
-
-```sh
-npm run test:launcher
-```
-
-Lệnh build business rồi chạy launcher + Node child fixture trên DB tạm. Không
-sửa config/DB thật; fixture dùng migration, config loader và BP encoder thật,
-nhưng response domain là dữ liệu kiểm thử. Hợp đồng argv/fd3, timeout và giới
-hạn tích hợp ở [bridge README](../../src/server/bridge/README.md#launcher--scrum-17).
-
-Kiểm reader/dispatcher/output và entry sản phẩm SCRUM-39:
-
-```sh
-npm run test:bridge --workspace @exam/business
-npm run test:business
-```
-
-`test:business` dùng entry sản phẩm với pipe/khóa/SQLite tạm, auth TCP và client C
-thật với scrypt, gồm resume/thay phiên/logout/restart. Handler domain chưa nối
-trả lỗi; không dùng fixture thành công giả. Kiểm auth riêng bằng
-`npm run test:auth --workspace @exam/business`.
-SCRUM-44 xử lý WAITING quá hạn trước ready và tự hủy khi idle. Test startup dùng
-hạn UTC đã lưu trong DB tạm, không thay lượt chờ đủ 30 phút của LT-15 hoặc tải 50 người.
-Build business trước khi chạy `exam-server --config <file>`; operator chuẩn bị
-thư mục cha DB/log theo contract, không chạy thử trên dataset thật chưa được phép.
-
-Release build dùng `cmake --preset release` rồi `cmake --build --preset release`.
-Các thư viện tải source nằm trong từng build tree. Reconfigure/build cùng preset
-không cần tải lại nếu cache đầy đủ; xóa build tree thì lần configure cần mạng.
-Warning -Wall/-Wextra/-Wpedantic/-Werror áp cho code nhóm, không áp lên vendor.
-
-Các npm alias `configure:native`, `build:native`, `check:native` tương đương các
-lệnh CMake/CTest trên; cần cmake/ctest trong PATH. Không tự gọi apt/brew từ npm.
-
-## 5. Frontend và Electron
-
-Build native trước để có `build/dev/bin/exam-client`. Electron main chọn binary
-từ repo root (không từ cwd), đọc `config/client.example.json` bằng parser V03,
-truyền absolute config path cho C, đợi ready rồi connect. Không có server thì
-shell báo chưa kết nối, không giả trạng thái đăng nhập.
+## 2. Build và chuẩn bị config
 
 ```sh
 npm ci
 npm run setup:desktop
-npm run typecheck
-npm run build:desktop
-npm run start:desktop
+cmake --preset dev
+cmake --build --preset dev --parallel
+npm run check
 ```
 
-`start:desktop` mở build đã tạo. Màn tài khoản đã nối đăng ký/đăng nhập/đăng xuất
-và đọc hoạt động hiện tại từ server; màn phòng/thi tiếp tục ở ticket sau.
-Để phát triển có HMR:
+`npm run check` kiểm TypeScript rồi build desktop và business. Sau bước này cần có:
+
+- `build/dev/bin/exam-server` và `build/dev/bin/exam-client`.
+- `apps/business/dist/main.js`.
+- `apps/desktop/out/` chứa main, preload và renderer.
+
+Nếu CMake trên macOS không tìm thấy libsodium, configure lại rồi build tiếp:
 
 ```sh
-npm run dev
+cmake --preset dev -DCMAKE_PREFIX_PATH="$(brew --prefix libsodium)"
+cmake --build --preset dev --parallel
 ```
 
-electron-vite quản lý main/preload/renderer và dev server tại 127.0.0.1:5173,
-không bind Vite ra LAN. Nếu cổng đang dùng, dừng tiến trình cũ hoặc điều chỉnh
-cùng lúc Vite/main/CSP; không auto đổi origin một cách âm thầm. `Ctrl+C` dừng dev.
-Trên macOS sau khi đóng hết cửa sổ, Quit/Command+Q thoát app hoàn toàn.
-
-Build output ở apps/desktop/out/{main,preload,renderer}; main/preload dùng .cjs,
-renderer là React bundle. Build không tạo DMG/EXE/AppImage; packaging là mốc sau.
-Preload xuất API có tên chức năng, snapshot pending và subscription; không xuất
-Node/ipcRenderer/send tùy ý. Chi tiết ở [desktop bridge](../../apps/desktop/src/main/README.md).
-Sandbox/contextIsolation bật, nodeIntegration tắt; chặn navigation/window mới và
-permissions. CSP dev cho script/style inline phục vụ HMR; production hạn chế hơn,
-không cho renderer tự mở TCP/HTTP. IPC kiểm source main frame/URL và schema.
-
-Chọn config khác bằng tùy chọn Electron `--client-config /absolute/client.json`
-(chỉ main đọc, không truyền endpoint/password qua argv child). Ví dụ từ repo root,
-sau build desktop/native:
+Chuẩn bị thư mục dữ liệu và sao chép config mẫu. Chỉ chạy hai lệnh `cp` khi chưa
+có config local cần giữ; các lệnh này ghi đè file đích nếu file đã tồn tại.
 
 ```sh
-node_modules/.bin/electron apps/desktop --client-config /absolute/client.json
+mkdir -p var/data var/log/server
+cp config/server.example.json config/server.local.json
+cp config/client.example.json config/client.local.json
 ```
 
-Không thay endpoint trong child đang chạy. Bản này lỗi child thì báo lỗi và yêu
-cầu mở lại app, không có vòng auto-respawn. Đóng app không tự rời phòng/nộp bài.
-Khi đóng app mất pending RAM, lần mở sau phải xác thực/sync theo C03.
+Với mẫu này, server dùng cổng TCP `5550`, DB `var/data/exam.sqlite3` và log trong
+`var/log/server/`. `bind_host` là `0.0.0.0`, nên server nhận kết nối trên các
+interface IPv4; khi chỉ thử nội bộ một máy có thể đổi thành `127.0.0.1`.
+Client nối tới `127.0.0.1:5550`.
 
-Kiểm bridge không cần mở cửa sổ; smoke Electron thật dùng `show:false`, profile
-tạm và preload sản phẩm. Cần runtime Electron đã cài và desktop session phù hợp:
+Đường dẫn DB, log và business entry trong JSON tính từ thư mục chứa config.
+Ví dụ `../apps/business/dist/main.js` trong `config/server.local.json` trỏ tới
+output vừa build. Giá trị `node_executable: "node"` yêu cầu terminal chạy server
+có Node 24.15.0 trong `PATH`. Không cần file `.env`.
+
+Giữ các timeout và giới hạn mẫu để dùng cùng profile đã kiểm thử. Danh sách
+trường và giới hạn nằm ở [config/README.md](../../config/README.md).
+
+## 3. Khởi tạo dữ liệu
+
+Chọn một trong hai cách dưới đây. Server phải dừng khi chạy seed hoặc tạo admin.
+Ứng dụng tự chạy migration khi mở DB; không cần cài SQLite CLI hay chạy SQL tay.
+
+### Cách A: tạo dữ liệu mẫu để chạy thử
+
+Bộ seed F có một chủ đề, 12 câu hỏi (4 dễ, 5 trung bình, 3 khó), một ADMIN
+`seed_admin` và hai USER `seed_user_01`, `seed_user_02`. Tên tài khoản cố định;
+người chạy tự đặt mật khẩu trong bước seed. Không có mật khẩu mặc định.
+
+`database_path` phải trỏ tới file chưa tồn tại. Với lần chạy đầu, dùng nguyên
+`config/server.local.json` vừa sao chép nếu `var/data/exam.sqlite3` chưa có.
+Chạy khối lệnh sau trong Bash (`bash` để chuyển shell nếu đang dùng zsh):
+
+```bash
+(
+  set -o pipefail
+  read -rsp 'Mật khẩu ADMIN test (8-128 byte): ' seed_admin_password || exit 1
+  printf '\n'
+  read -rsp 'Mật khẩu USER test (8-128 byte): ' seed_user_password || exit 1
+  printf '\n'
+  printf '%s\n' "$seed_admin_password" "$seed_user_password" |
+    build/dev/bin/exam-server --seed F --config config/server.local.json
+  seed_status=$?
+  unset seed_admin_password seed_user_password
+  exit "$seed_status"
+)
+```
+
+Đặt hai mật khẩu khác nhau và ghi nhớ để đăng nhập. Mật khẩu không hiển thị khi
+nhập và không nằm trong đối số lệnh. Khi thành công, seed in:
+
+```text
+Seed F v1: 3 accounts, 12 questions
+```
+
+Có thể chạy `echo $?` ngay sau khối lệnh để kiểm mã thoát: `0` là thành công,
+giá trị khác `0` là lỗi. Dấu ngoặc tròn tạo subshell, nên `exit` trả kết quả của
+seed về terminal hiện tại và dọn biến mật khẩu khi khối kết thúc. Chỉ tiếp tục
+chạy server sau khi seed thành công.
+
+Nếu DB đã có, seed từ chối; giữ dữ liệu đó và chọn tên DB mới trong config nếu
+muốn một lượt thử khác. Các bộ S/M/E được mô tả trong
+[README seed](../../db/seeds/README.md).
+
+### Cách B: bắt đầu với ngân hàng trống
 
 ```sh
-npm run test:desktop
-npm run test:validation --workspace @exam/desktop
-npm run test:desktop:electron
-npm run test:auth-ui --workspace @exam/desktop
-npm run test:room-ui --workspace @exam/desktop
-npm run test:practice-ui --workspace @exam/desktop
+build/dev/bin/exam-server --create-admin --config config/server.local.json
 ```
 
-`test:desktop` gồm binary C + TCP loopback với peer fixture. `test:desktop:electron`
-kiểm preload/invoke/source/reload trong hai lượt: child fixture và binary C thật
-với một TCP loopback. Peer vẫn là fixture, không chứng minh auth server/DB thật.
-Packaging/bộ cài, LAN hai máy và tải 50 người chưa nghiệm thu.
+Nhập username theo dấu nhắc, sau đó nhập mật khẩu ẩn. Username dài từ 3 tới 32
+ký tự, gồm chữ ASCII, chữ số hoặc `_`; mật khẩu dài từ 8 tới 128 byte UTF-8.
+Lệnh báo `Created admin: <username>` sau khi lưu thành công. Tên đã tồn tại sẽ
+bị từ chối, tài khoản cũ giữ nguyên.
 
-`test:auth-ui` cần build native/business trước. Test dùng Electron ẩn, profile/DB
-tạm và seed F qua CLI thật; kiểm form, lỗi, state/reload, logout ACK/UNKNOWN và
-đổi tài khoản. Lượt `real` nối C client/server + Node/SQLite loopback; lượt fixture
-kiểm loading, gửi lặp và lỗi đọc state. Không chạy seed/migration vào DB operator.
-Chi tiết phạm vi ở [màn tài khoản](../../apps/desktop/src/main/README.md#màn-tài-khoản--scrum-21).
+Sau khi chạy server, đăng nhập ADMIN để tạo chủ đề và câu hỏi. Mỗi câu có bốn
+phương án và một đáp án đúng. USER có thể đăng ký từ desktop. Cần đủ câu đang
+dùng theo từng độ khó để tạo và bắt đầu bài thi. Chi tiết CLI tại
+[README admin](../../apps/business/src/admin/README.md).
 
-`test:auth-ui`, `test:room-ui` và `test:practice-ui` kiểm thêm bố cục ở kích thước nội dung cửa sổ 760×520,
-1024×768, 1366×768, 1440×900 và 1920×1080 (CSS pixel). Test kiểm tràn ngang,
-khả năng cuộn tới nút/vùng chính và lưu ảnh `exam-responsive-*.png` trong thư
-mục tạm của hệ điều hành. Dữ liệu trong ảnh là fixture; kiểm hình học không thay
-việc xem ảnh để đánh giá khoảng cách, độ cân đối hoặc kiểm trên OS khác.
-Số cột danh sách phòng được kiểm thêm bằng sáu bản sao DOM của thẻ đang render,
-chỉ đo CSS rồi xóa ngay, không tạo thêm phòng hoặc gọi API.
-Màn bài làm dùng trọn cửa sổ, giữ header/đồng hồ và thanh nút ở hai hàng riêng;
-chỉ phần câu hỏi cuộn. Test kiểm khối tài khoản không đẩy bài xuống, trạng thái
-lưu nằm cạnh câu hỏi và đáp án cuối không bị header/thanh nút che.
-Chuyển câu đưa vùng nội dung về đầu để đọc đề; test quay lại câu trước và kiểm
-lựa chọn đã lưu vẫn giữ nguyên.
+## 4. Chạy trên một máy
 
-## 6. Business TypeScript trên máy chủ
+Mở terminal thứ nhất tại thư mục mã nguồn, bảo đảm Node đúng phiên bản rồi chạy:
 
 ```sh
-npm ci
-npm run typecheck:business
-npm run build:business
-npm run check:business
+build/dev/bin/exam-server --config config/server.local.json
 ```
 
-check:business build rồi chạy node apps/business/dist/main.js --version. Kết quả
-Node 24.15.0 / SQLite 3.51.3 trên máy phát triển hiện tại được in vào stderr.
-Chạy entry không tham số báo usage khác 0. Serve kiểm pipe/fd3, argv/init và
-DB/migration/K07 trước ready. Auth/admin/domain tiếp tục theo ticket riêng.
-npm run check kiểm tra desktop và business cùng lúc.
-Server C runtime spawn Node executable và compiled business entry bằng argv
-trực tiếp, giữ khóa DB và pipe theo config/README. Build business trước serve.
+Giữ terminal này mở. Server C lấy khóa DB, khởi chạy Node, mở/migrate DB rồi
+mới lắng nghe TCP. Nếu khởi động lỗi, tiến trình thoát khác 0; đọc thông báo tại
+terminal và log trong `var/log/server/`.
 
-### Sao lưu và khôi phục DB thử nghiệm (SCRUM-71)
+Mở terminal thứ hai tại cùng thư mục mã nguồn:
 
-1. Kết thúc các phòng đang chạy và kiểm tra mọi bài đã đóng. Dừng server bằng
-   `SIGTERM` và đợi tiến trình thoát với mã 0.
-2. Chuẩn bị thư mục đích và một config khôi phục có `database_path` trỏ tới
-   file mới. Các thư mục chứa DB và archive cần quyền ghi để launcher lấy khóa.
-3. Từ thư mục repo, chạy sau khi build native và business:
+```sh
+node_modules/.bin/electron apps/desktop --client-config "$PWD/config/client.local.json"
+```
 
-   ```sh
-   build/dev/bin/exam-server --backup /tmp/exam-backups/sprint.sqlite3 --config /tmp/exam-fixture/server.json
-   build/dev/bin/exam-server --restore /tmp/exam-backups/sprint.sqlite3 --config /tmp/exam-fixture/restore.json
-   sha256sum /tmp/exam-backups/sprint.sqlite3 /tmp/exam-fixture/restored.sqlite3
-   ```
+Desktop phải hiển thị trạng thái kết nối được máy chủ trước khi đăng nhập.
+Electron tự khởi chạy client C, không cần mở `exam-client` riêng hoặc truy cập
+trang web trong trình duyệt.
 
-   Ví dụ trên giả định `restore.json` dùng `/tmp/exam-fixture/restored.sqlite3`.
-   Hai lệnh in SHA-256 khi thành công. Hai giá trị phải khớp với kết quả
-   `sha256sum` trước khi chạy server bằng `--config /tmp/exam-fixture/restore.json`
-   để đọc lại điểm và receipt.
+Tùy chọn `--client-config` chọn file rõ ràng. Nếu chạy `npm run start:desktop`
+không truyền config, app dùng `config/client.example.json`; nó không tự tìm
+`client.local.json`. Khi đổi config, thoát hẳn desktop rồi mở lại. Trên macOS,
+dùng Quit hoặc Command+Q để thoát toàn bộ tiến trình.
 
-Launcher dùng cùng khóa DB với server và lấy thêm khóa cho archive. Cả hai
-lệnh từ chối khi nguồn còn `-wal`, `-shm` hoặc `-journal`, hoặc khi đích đã
-tồn tại. Giữ nguyên file `.lock` giữa các lần chạy. Nếu còn file phụ SQLite,
-giữ chúng cùng DB để xử lý bằng quy trình dừng hoặc phục hồi của SQLite.
-[SQLite WAL](https://sqlite.org/wal.html#the_wal_file)
+Để dừng server, nhấn Ctrl+C tại terminal thứ nhất và đợi tiến trình thoát.
+Đóng desktop không tự rời phòng hoặc nộp bài. Để chạy lại với dữ liệu cũ, dùng
+lại hai lệnh khởi chạy trên; bỏ qua bước seed và tạo admin.
 
-Lệnh sao lưu dùng API backup của SQLite và từ chối dữ liệu có phòng RUNNING
-hoặc bài OPEN. Bản sao và bản khôi phục đều được kiểm schema, toàn vẹn và khóa
-ngoại trước khi công bố. Nếu khôi phục một bản hợp lệ vẫn chứa bài OPEN, bước
-startup tiếp tục áp dụng K07. Chạy lại ca đối soát TCP và DB thử nghiệm bằng
-`npm run test:cold-backup`.
-[Node SQLite API](https://nodejs.org/download/release/v24.15.0/docs/api/sqlite.html)
+## 5. Chạy trên hai máy
 
-## 7. Thư mục và cấu hình
+Máy server cần build native C và business; máy client cần build native C và
+desktop. Có thể thực hiện toàn bộ bước 1 và 2 trên cả hai máy cho thống nhất.
+Chỉ máy server thực hiện bước 3 và giữ DB. Máy client không cần bản sao DB.
 
-| Vị trí | Trách nhiệm |
+1. Cho hai máy vào cùng mạng LAN. Xác định IPv4 của interface LAN máy server.
+2. Trong `server.local.json` trên server, giữ `bind_host: "0.0.0.0"` và cổng
+   `5550`, hoặc bind đúng IPv4 LAN của server.
+3. Trong `client.local.json` trên client, đổi `server_host` thành IPv4 đó,
+   ví dụ `192.168.1.10`; `server_port` phải bằng `port` của server.
+4. Cho phép kết nối TCP vào cổng `5550` trên firewall máy server theo cấu hình
+   mạng đang dùng. Không cần mở cổng Vite `5173` để chạy bản desktop đã build.
+5. Chạy server và desktop bằng các lệnh ở bước 4 trên từng máy tương ứng.
+
+Client chỉ nhận IPv4 dạng số, không nhận URL, hostname hoặc địa chỉ
+`0.0.0.0`. `127.0.0.1` trên máy client luôn trỏ về chính máy đó.
+
+Nếu thử qua Tailscale đã cấu hình sẵn trên hai máy, dùng IPv4 Tailscale của
+server trong `server_host` và kiểm quyền kết nối TCP `5550` của mạng Tailscale.
+Kết quả này cần ghi riêng với thử LAN thực tế. Repo không yêu cầu Tailscale để
+chạy cùng máy hoặc trong LAN.
+
+## 6. Kịch bản chạy thử
+
+Với bộ seed F, có thể kiểm tra bằng một desktop, lần lượt đổi tài khoản:
+
+1. Đăng nhập `seed_admin` bằng mật khẩu ADMIN vừa đặt. App mở ngân hàng; kiểm
+   danh sách, lọc và form thêm/sửa. Nếu thêm câu, dùng chủ đề đang có, điền đủ
+   bốn phương án và chọn một đáp án đúng. Đăng xuất sau khi thao tác hoàn tất.
+2. Đăng nhập `seed_user_01` bằng mật khẩu USER vừa đặt. Tạo phòng, chọn chủ đề
+   mẫu, cấu hình 4 câu dễ, 5 trung bình, 3 khó và thời lượng 15 phút. Chủ phòng
+   cũng tham gia thi.
+3. Bắt đầu thi, chọn đáp án và đợi trạng thái lưu được xác nhận. Nộp sớm rồi
+   xác nhận thao tác. App hiện màn đã nộp bài, đang chờ phòng kết thúc; lúc này
+   chưa có điểm dù phòng chỉ có một người.
+4. Để xem điểm ngay, bấm **Về phòng thi**, chọn **Kết thúc phòng cho mọi người**
+   rồi xác nhận. Thao tác này thuộc quyền chủ phòng và kết thúc bài của mọi
+   thành viên; khi thử nhiều người, chỉ thực hiện khi đã sẵn sàng kết thúc.
+5. Sau khi server xác nhận phòng đã kết thúc, bấm **Kết quả của tôi** để mở màn
+   kết quả cá nhân. Kiểm điểm, chi tiết câu trả lời rồi mở **Lịch sử cá nhân**
+   để xem lại lượt vừa thi.
+   Không cần chờ hết 15 phút nếu đã chủ động kết thúc phòng. Có thể thử thêm
+   một lượt từ mục **Luyện tập cá nhân**.
+
+Để kiểm tham gia phòng giữa hai người, mở desktop trên máy thứ hai và đăng nhập
+`seed_user_02`, tham gia phòng khi còn chờ rồi chủ phòng mới bắt đầu. Kết quả
+cá nhân chỉ công bố khi phòng kết thúc; chủ phòng có thể kết thúc phòng hoặc
+đợi hết giờ. ADMIN chỉ quản lý ngân hàng, không tạo/tham gia phòng thi.
+
+## 7. Kiểm tra tự động
+
+Sau bước build, chạy các lệnh cần kiểm tra từ thư mục gốc. Các bài kiểm dùng
+DB/profile riêng trong thư mục tạm, không dùng `server.local.json` của người chạy.
+
+| Lệnh | Phạm vi |
 | --- | --- |
-| apps/desktop/src/main, preload, renderer, shared | Tách ba process boundary và type API desktop. |
-| src/common, client, server | Code C chung và entry points; README từng module ghi ownership A/B. |
-| src/server/transport, bridge | C TCP reactor/TX và Node child/pipe/routing. |
-| apps/business/src/bridge, domain, auth, storage, config, admin | TypeScript nghiệp vụ, DB và công cụ offline. |
-| db/migrations, db/seeds | Chuẩn bị migration/seed test, chưa tạo schema/admin. |
-| config/*.example.json | Mẫu không có bí mật; parser runtime chưa có. |
-| tests, tools/load | Nơi kiểm chứng chức năng/bot tương lai; tools/probe cũ giữ nguyên. |
-| build/, node_modules/, apps/desktop/out/, apps/business/dist/, var/, .local/ | Dữ liệu generated/local đã ignore. |
+| `ctest --preset dev` | C codec, validation, config, transport, bridge, log, client và version smoke |
+| `npm run check` | TypeScript và build desktop/business; không chạy UI |
+| `npm run test:seed` | Tạo seed qua launcher, DB mới và khóa dữ liệu |
+| `npm run test:admin-cli` | Tạo admin offline, nhập mật khẩu ẩn và khóa DB |
+| `npm run test:business` | Tích hợp launcher C, Node, TCP và SQLite trên dữ liệu tạm |
+| `npm run test:auth-ui --workspace @exam/desktop` | Đăng nhập/đăng ký, ngân hàng, reload/logout và đổi tài khoản; gồm lượt fixture và lượt TCP/DB thật |
+| `npm run test:room-ui --workspace @exam/desktop` | Phòng, bài làm và kết quả theo kịch bản test |
+| `npm run test:recovery-ui --workspace @exam/desktop` | Reconnect, pending và các tình huống logout/reload |
 
-Không copy DB, token, password hoặc đường dẫn máy mình vào Git. Khi bắt đầu dùng
-config parser, tạo config/*.local.json từ mẫu; hiện không có --config. Endpoint
-client trên LAN phải là IP server; bind 0.0.0.0 không phải địa chỉ để client nối.
+Trước khi kiểm seed/admin, kiểm Python có hàm đối chiếu mật khẩu:
 
-## 8. Khi gặp lỗi
+```sh
+python3 -c 'import hashlib; assert hasattr(hashlib, "scrypt"), "Python needs hashlib.scrypt"'
+```
 
-- Thiếu libsodium: cài development package hoặc truyền prefix; không làm dependency
-  optional để build giả qua rồi lỗi lúc auth.
-- Tải CMake archive lỗi: kiểm tra mạng/proxy/chứng chỉ, giữ checksum/TLS validation.
-  Có thể dùng cache source chính thức qua FetchContent source override khi offline.
-- Electron binary chưa tải: chạy `npm run setup:desktop` khi có mạng; không coi typecheck pass
-  là Electron GUI đã được kiểm chứng.
-- `npm ci` yêu cầu manifest/lock khớp. Sau thay dependency có chủ đích, chạy npm
-  install tại root và review package-lock, không bỏ lockfile hoặc dùng force.
-- Không dùng `--version` làm bằng chứng vòng I/O hoặc ứng dụng nghiệp vụ đã chạy.
+Nếu Python hệ thống trên macOS thiếu hàm này, dùng bản Python có OpenSSL, chẳng
+hạn Python cài qua Homebrew, và đặt bản đó trong PATH dưới tên `python3`.
+Ứng dụng dùng Node để xử lý mật khẩu; yêu cầu Python này chỉ dành cho test.
 
-Nguồn build/security: [electron-vite](https://electron-vite.org/guide/),
-[Electron security](https://www.electronjs.org/docs/latest/tutorial/security/),
-[SQLite source](https://www.sqlite.org/download.html).
+Kiểm UI chạy cửa sổ Electron ẩn, cần môi trường GUI phù hợp. Một số bài kiểm có
+thời gian chờ deadline hoặc mất mạng. Đọc README từng module khi cần phạm vi
+chi tiết. Kết quả chỉ xác nhận ca đã chạy trên môi trường đó; thử một máy không thay cho thử LAN hoặc tải 50 người.
+
+## 8. Sao lưu và khôi phục
+
+Dừng server sau khi các phòng/bài đang chạy đã kết thúc. Dùng CLI offline thay
+vì chép một file SQLite trong lúc server đang ghi. Chuẩn bị thư mục archive có
+quyền ghi, rồi chạy, thay đường dẫn ví dụ bằng nơi lưu của mình:
+
+```sh
+build/dev/bin/exam-server --backup /tmp/exam-backups/sprint.sqlite3 --config config/server.local.json
+```
+
+Để khôi phục, sao chép config server sang một file khác trong cùng thư mục config,
+đổi `database_path` sang file chưa tồn tại rồi chạy:
+
+```sh
+build/dev/bin/exam-server --restore /tmp/exam-backups/sprint.sqlite3 --config config/restore.local.json
+```
+
+Lệnh in SHA-256 khi thành công. Launcher kiểm khóa, schema, toàn vẹn và khóa
+ngoại; từ chối nếu đích đã có hoặc bộ dữ liệu nguồn còn file phụ SQLite
+`-wal`, `-shm`, `-journal`. Giữ các file phụ cùng DB để phục hồi đúng; không tự
+xóa file `.lock` để né khóa. Khởi chạy bằng config khôi phục để dùng DB mới.
+Kiểm tự động bằng `npm run test:cold-backup` trên DB thử.
+
+## 9. Khi gặp lỗi
+
+| Hiện tượng | Kiểm tra và xử lý |
+| --- | --- |
+| Không tìm thấy `node`, npm hoặc phiên bản không đúng | Chạy `nvm use` trong terminal đó, kiểm `node --version` và `npm --version` |
+| CMake không tìm thấy libsodium | Cài gói development; trên macOS dùng `CMAKE_PREFIX_PATH` ở bước 2 |
+| Tải dependency thất bại | Kiểm mạng/proxy/chứng chỉ; giữ lockfile và checksum, không bỏ xác minh để build tiếp |
+| Electron chưa có runtime | Chạy `npm run setup:desktop`; build TypeScript thành công chưa đủ để mở GUI |
+| Desktop không mở hoặc báo lỗi startup | Kiểm native client, output desktop, đường config và phiên GUI; chạy từ terminal để đọc stderr |
+| Desktop chưa kết nối | Kiểm server còn chạy, đúng IPv4/cổng, config đã chọn và firewall; thoát hẳn app sau khi đổi config |
+| Server báo lỗi DB/log/entry | Kiểm thư mục cha, quyền ghi và đường dẫn tính từ config; build business trước khi chạy |
+| DB đang bị khóa | Kiểm server/tiện ích khác đang dùng cùng DB; dừng đúng tiến trình trước, giữ file khóa |
+| Cổng đã được dùng | Dừng server thử cũ do mình chạy hoặc chọn cổng khác ở cả hai config |
+| Seed báo DB đã tồn tại | Dùng lại dữ liệu cũ hoặc chọn tên DB mới; không seed đè DB đang dùng |
+| Kho thiếu câu | Kiểm chủ đề/câu đang dùng và đủ số lượng từng độ khó; seed F chỉ có 4/5/3 câu |
+| ADMIN không thấy phòng/luyện tập | Đúng phân quyền hiện tại; đăng xuất và dùng USER |
+
+## 10. Phát triển và cấu trúc output
+
+`npm run dev` chạy Electron với HMR. Vite chỉ nghe `127.0.0.1:5173`; đây là
+server phát triển renderer, không phải server thi TCP. Bản build chạy trực tiếp
+bằng Electron ở bước 4 không cần Vite. Không đổi origin dev mà bỏ qua CSP/main.
+
+`apps/desktop/out/{main,preload,renderer}` là output desktop, main/preload dùng
+`.cjs`. `apps/business/dist/` chứa Node business entry. Build này chưa tạo
+DMG/EXE/AppImage. Nếu cần build C Release, dùng `cmake --preset release` rồi
+`cmake --build --preset release`; desktop chạy từ source hiện tìm client ở
+`build/dev/bin/`, nên vẫn cần bản client Dev cho lệnh mở app trong hướng dẫn.
+
+Node business phục vụ qua launcher C có khóa DB và pipe/fd3; không chạy trực tiếp
+`main.js --serve` để bỏ launcher. Client C đợi framed IPC từ Electron, không nhận
+JSON gõ tay ở terminal. Chi tiết tại [client README](../../src/client/README.md)
+và [desktop bridge](../../apps/desktop/src/main/README.md).
