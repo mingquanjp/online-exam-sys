@@ -1,21 +1,34 @@
-# Cấu hình phát triển và hợp đồng loader — C10
+# Cấu hình server và client
 
-C10 được nhóm duyệt ngày 03/11/2026, bổ sung M01 ngày 15/11/2026.
-Máy chủ gồm server C launcher/transport và Node business process. Các file `*.example.json` là mẫu cho parser ở
-mốc sau, **chưa được binary foundation đọc**. Không chạy `exam-server --config ...`
-hoặc lệnh tạo admin khi CLI tương ứng chưa được triển khai.
+Hai file `server.example.json` và `client.example.json` dùng được với loader
+hiện tại. Để chạy lần đầu, xem [hướng dẫn triển khai](../docs/development/setup.md).
+Sao chép mẫu sang `server.local.json` và `client.local.json` trong thư mục này;
+các file `*.local.json` đã được Git bỏ qua. Mẫu không chứa mật khẩu hoặc token.
 
-- `server.example.json`: địa chỉ bind, dữ liệu local server và giới hạn theo tài liệu 03–04.
-- `client.example.json`: endpoint TCP trên LAN. `127.0.0.1` dành cho cùng máy;
-  khi hai máy đổi thành IP LAN server, không dùng bind address `0.0.0.0` làm đích.
-- Khi có parser, sao chép thành `server.local.json`/`client.local.json` (đã ignore).
-  Không chứa mật khẩu, token hoặc key đề trong config.
-- Đường dẫn DB/log tương đối được resolve từ **thư mục chứa file cấu hình**,
-  không từ cwd hoặc một repo root suy đoán. Với file trong `config/`,
-  `../var/data/exam.sqlite3` trỏ tới `var/data/exam.sqlite3` của repo. Đường dẫn
-  tuyệt đối không ghép thêm thư mục config; cả relative/absolute normalize
-  lexical `.`/`..` theo V03 đã duyệt bên dưới. Không tự nội suy shell, biến môi
-  trường hoặc `~`; lexical normalization không thay kiểm alias/lock ở startup.
+| Trường cần chọn khi triển khai | Ý nghĩa |
+| --- | --- |
+| Server `bind_host` | Địa chỉ lắng nghe; mẫu `0.0.0.0` nhận kết nối trên các interface IPv4. Dùng `127.0.0.1` nếu chỉ thử cùng máy. |
+| Server `port`, client `server_port` | Cổng TCP, mẫu `5550`; hai giá trị phải khớp. |
+| Client `server_host` | Mẫu `127.0.0.1` cho cùng máy. Hai máy dùng IPv4 LAN của server, hoặc IPv4 Tailscale khi thử qua mạng đó. |
+| Server `database_path` | File SQLite cục bộ trên server; chuẩn bị thư mục cha có quyền ghi. Seed yêu cầu file DB chưa tồn tại. |
+| Server `log_directory` | Thư mục log server, chuẩn bị trước theo hướng dẫn. |
+| Server `node_executable` | `node` tìm qua PATH hoặc đường tuyệt đối tới Node đúng phiên bản. |
+| Server `business_entry_path` | File JavaScript sau build business; mẫu trỏ tới `apps/business/dist/main.js`. |
+
+Giữ các trường giới hạn/timeout theo mẫu và bảng V03 bên dưới để dùng cùng
+profile đã được nhóm duyệt.
+
+Chạy server bằng `exam-server --config <server.json>`. Chọn config desktop bằng
+`--client-config <client.json>` khi mở Electron; app không tự tìm file `.local.json`.
+Mặc định desktop từ source đọc `client.example.json`. Thoát hẳn desktop rồi mở
+lại sau khi đổi endpoint. Client chỉ nhận IPv4 dạng số, không dùng `0.0.0.0`,
+hostname hoặc URL làm đích.
+
+Đường dẫn DB/log/business entry tương đối tính từ thư mục chứa config. Với file
+trong `config/`, `../var/data/exam.sqlite3` trỏ tới `var/data/exam.sqlite3` của
+repo. Đường tuyệt đối dùng nguyên vị trí đó. Loader chuẩn hóa `.`/`..`, không
+nội suy `~`, biến môi trường hoặc biểu thức shell. Đường dẫn config trên dòng
+lệnh được chọn từ thư mục terminal hiện tại.
 
 ## Hợp đồng nạp cấu hình
 
@@ -25,8 +38,8 @@ hoặc lệnh tạo admin khi CLI tương ứng chưa được triển khai.
 2. Server bắt buộc khai báo `bind_host`, `port`, `database_path`, `log_directory`;
    client bắt buộc `server_host`, `server_port`. Chuỗi không rỗng; port integer
    1..65535. Path DB/log không nhận từ request của người dùng.
-3. Các trường còn lại có mặc định đúng giá trị trong mẫu hiện tại. Khi viết loader,
-   định nghĩa schema/default trong hợp đồng này với vectors C/TS đối chiếu. C
+3. Các trường còn lại có mặc định đúng giá trị trong mẫu hiện tại. Schema/default
+   được đối chiếu bằng vectors C/TS. C
    validate transport/launcher limits, Node validate domain/DB limits, cả hai biết
    tập khóa đầy đủ và từ chối khóa lạ. Mỗi runtime có một loader ở boundary, các
    handler nhận effective config đã validate. C dùng absolute config path khi spawn.
@@ -37,8 +50,8 @@ hoặc lệnh tạo admin khi CLI tương ứng chưa được triển khai.
    heartbeat interval; TX queue phải chứa được frame tối đa (payload + 4 byte).
    Frame v1 cố định payload 65536; quy mô bản đầu max_active_users=50 và thời hạn
    phòng chờ=1800 giây. Nếu cung cấp các trường này thì phải khớp baseline v1.
-   Những limit còn lại phải phù hợp trần/credit/budget tài liệu 03–04; trước triển
-   khai validator cần bảng bound từng trường, không tự coi mọi số dương là hợp lệ.
+   Những limit còn lại phải phù hợp trần/credit/budget tài liệu 03/04 và bảng bound
+   bên dưới; không tự coi mọi số dương là hợp lệ.
 5. Hằng số nội bộ chưa có trong mẫu (queue slots/control reserve, hash/ledger…)
    giữ trong module mã tương ứng; không cần biến toàn bộ thành tùy chọn JSON.
    C08/C09 đã duyệt ngày 03/11/2026: admission theo tài liệu 04 §5.3 và helper
@@ -53,7 +66,7 @@ hoặc lệnh tạo admin khi CLI tương ứng chưa được triển khai.
    các trường khác đúng.
 
 Giới hạn tài nguyên vẫn cần kiểm chứng tải; hợp đồng loader không phải bằng chứng
-đạt 50 người. Hợp đồng trên chưa phải parser đã chạy hoặc API CLI đã có.
+đạt 50 người. Phạm vi kiểm từng loader và startup xem các test tương ứng.
 
 ## V03 — Bảng cấu hình đề xuất SCRUM-9
 
@@ -180,7 +193,9 @@ trên. Gate quyết định V03 cho T47 đã được đáp ứng; không đồn
 consumer đã Done. Nếu đổi profile/bound/quy tắc, nhóm review lại và đồng bộ
 contract + fixtures. Loader file C/TS đã qua kiểm thành phần tại
 [bằng chứng SCRUM-38](../docs/planning/scrum-38-config-evidence.md), dùng guard
-SCRUM-35/SCRUM-12 và cùng 46 vectors. Startup/BP/runtime tích hợp vẫn NOT_RUN.
+SCRUM-35/SCRUM-12 và cùng 46 vectors. Tích hợp hiện có các lệnh
+`npm run test:launcher`, `npm run test:business` và `npm run test:admin-cli`;
+kết quả kiểm loader thành phần không thay cho kết quả các bài kiểm này.
 
 ### API loader SCRUM-38
 
@@ -207,8 +222,8 @@ SCRUM-35/SCRUM-12 và cùng 46 vectors. Startup/BP/runtime tích hợp vẫn NOT
   Minh Quân xác nhận hướng này trong SCRUM-38; không suy Hoàng Quân đã review
   hoặc đồng ý thay đổi từ xác nhận đó. Xem [sổ quyết định](../docs/research/review-decisions.md#diagnostic-raw-json--scrum-38).
   Dùng nguyên guard SCRUM-35/SCRUM-12, không parse lại JSON lỗi chỉ để tìm field.
-- Đây là API thư viện. Binary foundation vẫn chưa có CLI `--config`; nối lỗi
-  config vào startup trước ready/listen thuộc launcher/dispatcher T09/T48.
+- Launcher hiện nhận `--config`; C và Node kiểm config trước ready/listen.
+  Desktop kiểm config client trước khi khởi chạy client C.
 
 ## Khởi tạo admin offline
 
@@ -243,8 +258,7 @@ C lấy flock(LOCK_EX | LOCK_NB) trên lock file cố định cạnh DB local tr
 lock qua fd 3 với lifetime gắn Node. fd 3 giúp khóa còn hiệu lực nếu C crash trong
 lúc Node dọn DB. Node xác nhận startup fd và launcher pipe theo BP. Launcher chờ
 child exit trước nhả lock khi shutdown bình thường. Offline admin dùng cùng cơ
-chế khóa, stdin là terminal và stderr phục vụ prompt ẩn mật khẩu. C parser và
-Node loader/lock lifecycle được triển khai M1/M2.
+chế khóa, stdin là terminal và stderr phục vụ prompt ẩn mật khẩu.
 
 Không dùng fcntl record lock truyền thống thay flock cho yêu cầu kế thừa này;
 không unlink/recreate lock file, không LOCK_UN khi child còn dùng DB. fd 3 của
