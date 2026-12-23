@@ -1,3 +1,5 @@
+/** @file Xác nhận nguồn gửi IPC và kiểm hình dạng dữ liệu trước khi chuyển cho bridge. */
+
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import { checkDepth, decodeObject } from '../../../business/src/validation/strict-json.js';
 import { ValidationError } from '../../../business/src/validation/schema.js';

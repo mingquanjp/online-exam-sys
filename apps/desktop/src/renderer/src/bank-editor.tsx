@@ -1,3 +1,5 @@
+/** @file Giữ bản nháp chỉnh sửa chủ đề hoặc câu hỏi cho tới khi người dùng gửi form. */
+
 import { useState, type FormEvent } from 'react';
 import type { AdminTopic, Choice, QuestionDraft, QuestionListItem } from '../../shared/desktop-api';
 

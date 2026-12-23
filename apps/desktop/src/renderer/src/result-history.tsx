@@ -1,3 +1,5 @@
+/** @file Điều phối trang lịch sử và chọn bài để xem chi tiết. */
+
 import { useEffect, useRef, useState } from 'react';
 import type { Page, PublishedResult } from '../../shared/desktop-api';
 import { Breadcrumbs } from './breadcrumbs';

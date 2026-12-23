@@ -1,3 +1,5 @@
+/** @file Gọi API chuẩn của Node để tạo và xác minh dữ liệu mật khẩu lưu trong SQLite. */
+
 import { randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto';
 import { promisify } from 'node:util';
 import { decodeJsonObject } from '../validation/strict-json.js';

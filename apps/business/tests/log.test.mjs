@@ -1,3 +1,5 @@
+/** @file Thử JSONL và sink chậm để kiểm giới hạn bộ nhớ và luồng log khi đầu ra lỗi. */
+
 import assert from 'node:assert/strict';
 import { Writable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';

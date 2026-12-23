@@ -1,3 +1,5 @@
+/** @file Cho dữ liệu vào pipe giả lập từng đoạn để kiểm ghép frame, thứ tự và EOF. */
+
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { setTimeout } from 'node:timers/promises';

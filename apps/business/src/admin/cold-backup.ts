@@ -1,3 +1,5 @@
+/** @file Sao lưu và phục hồi SQLite khi server dừng, dùng khóa DB từ launcher để thao tác offline. */
+
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, createReadStream, linkSync, lstatSync, mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';

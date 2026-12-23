@@ -1,3 +1,5 @@
+/** @file Đọc và ghi bản ghi tài khoản để auth và nghiệp vụ dùng chung nguồn danh tính. */
+
 import { bindId, prepareWrite, requireTransaction, type DbId, type DbReadContext } from './storage-types.js';
 
 /** Hàng nội bộ cho auth; không serialize password_hash/auth_version thành User DTO. */

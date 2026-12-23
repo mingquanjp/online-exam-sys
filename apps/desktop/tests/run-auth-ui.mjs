@@ -1,3 +1,5 @@
+/** @file Điểm chạy Electron test cho auth, ngân hàng và các ca phục hồi. */
+
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';

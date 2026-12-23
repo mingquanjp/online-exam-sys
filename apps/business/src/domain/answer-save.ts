@@ -1,3 +1,5 @@
+/** @file Lưu lựa chọn theo revision và ghi receipt trong cùng transaction SQLite. */
+
 import { withTransaction, type TransactionResult } from '../storage/database.js';
 import { OperationsRepository, type OperationReceipt } from '../storage/operations-repository.js';
 import { bindId, prepareWrite, type ActivityRef, type DbId, type DbReadContext } from '../storage/storage-types.js';
@@ -68,6 +70,7 @@ export class AnswerSave {
    * @returns ACK an toàn sau commit, receipt phát lại hoặc lỗi nghiệp vụ/transaction.
    */
   save(userId: DbId | null, operationId: string, body: unknown): TransactionResult<AnswerReceipt> {
+    // Bước 1: Kiểm danh tính, body và quyền trên bài trước khi tra biên nhận.
     if (userId === null) {
       return { ok: false, error: { code: 'AUTH_REQUIRED', effect: 'NONE' } };
     }
@@ -87,7 +90,8 @@ export class AnswerSave {
       return { ok: false, error: { code: 'NOT_FOUND', effect: 'NONE' } };
     }
 
-    // Replay còn hiệu lực sau khi bài chốt hoặc deadline không còn trong lịch.
+    // Bước 2: Tra receipt trước khi xét lượt ghi mới. ACK cũ vẫn dùng để đối soát
+    // khi bài đã chốt hoặc deadline đã được gỡ khỏi lịch.
     const { sha256_hex: fingerprint } = canonicalOperation(TYPE, request);
     const replay = this.operations.lookup(userId, operationId, (type, resourceId) => {
       if (type === TYPE) {
@@ -102,6 +106,7 @@ export class AnswerSave {
       return { ok: true, value: { body: replay.value.body as SavedAnswer, replayed: true } };
     }
 
+    // Bước 3: Với lượt ghi mới, đọc lại trạng thái và xét deadline trong transaction.
     return withTransaction(this.db, (tx) => {
       const attempt = this.ownAttempt.get(attemptKey, userKey);
       if (attempt === undefined || this.attemptItem.get(attemptKey, position) === undefined) {
@@ -125,6 +130,7 @@ export class AnswerSave {
       if (admitted === null) {
         return { ok: false, error: { code: 'FINALIZATION_PENDING', effect: 'NONE' } };
       }
+      // Bước 4: Chỉ ghi trên revision mà client đã đọc. Câu chưa từng lưu có revision 0.
       const current = this.answerRevision.get(attemptKey, position);
       const currentRevision = Number(current?.revision ?? 0);
       if (currentRevision !== expected_revision) {
@@ -139,6 +145,7 @@ export class AnswerSave {
       if (write.changes !== 1n) {
         throw new Error('Answer revision changed inside the write transaction');
       }
+      // Receipt và lựa chọn cùng commit để có thể tra lại nếu ACK thất lạc.
       this.operations.record(userId, operationId, attempt_id, fingerprint, { type: TYPE, body: saved }, admitted.utc_ms);
       return { ok: true, value: { body: saved, replayed: false } };
     });

@@ -1,3 +1,5 @@
+/** @file Luồng admin đọc, lọc, phân trang và chỉnh sửa dữ liệu ngân hàng. */
+
 import { useEffect, useRef, useState } from 'react';
 import type { AdminTopic, DesktopAPI, Difficulty, Page, PendingOperation, QuestionDraft, QuestionFilter, QuestionListItem, Reply } from '../../shared/desktop-api';
 import { BankEditorForm, difficultyLabels, type BankEditor } from './bank-editor';

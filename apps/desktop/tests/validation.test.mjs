@@ -1,3 +1,5 @@
+/** @file Kiểm dữ liệu và nguồn gọi IPC ở main, gồm URL và WebContents. */
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assertIpcSource, validateIpcCall } from '../.test-output/apps/desktop/src/main/ipc-validation.js';

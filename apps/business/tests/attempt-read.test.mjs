@@ -1,3 +1,5 @@
+/** @file Kiểm quyền chính chủ và cursor theo số byte của trang đề snapshot. */
+
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

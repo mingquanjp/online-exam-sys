@@ -1,3 +1,5 @@
+/** @file Quản lý phiên trong RAM và binding với từng kết nối đang được cấp quyền. */
+
 import { hash, randomBytes } from 'node:crypto';
 import type { ConnectionContext } from '../bridge/dispatcher.js';
 import type { ClockNow } from '../domain/clock.js';
@@ -27,6 +29,7 @@ export function publicUser(user: UserRow): PublicUser {
   return { user_id: user.id, username: user.username_key, display_name: user.display_name, role: user.role };
 }
 
+/** Giữ phiên và binding theo người dùng; một kết nối đóng chỉ gỡ binding mà nó còn sở hữu. */
 export class Sessions {
   private readonly users;
   private readonly activities;

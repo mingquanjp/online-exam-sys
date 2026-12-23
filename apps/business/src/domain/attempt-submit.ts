@@ -1,3 +1,5 @@
+/** @file Nộp sớm một bài, phối hợp finalizer với deadline và receipt để xử lý nộp lặp. */
+
 import { withTransaction, type TransactionResult } from '../storage/database.js';
 import { OperationsRepository, type OperationReceipt } from '../storage/operations-repository.js';
 import type { ActivityRef, DbId, DbReadContext } from '../storage/storage-types.js';
@@ -37,6 +39,7 @@ export class AttemptSubmit {
    * @note finalizedActivity chỉ có khi vừa chốt bài, để caller xử lý timer/sự kiện sau commit. ACK không chứa điểm.
    */
   submit(userId: DbId | null, operationId: string, body: unknown): TransactionResult<SubmitReceipt> {
+    // Bước 1: Xác định chính chủ trước khi đọc receipt hay thay đổi bài.
     if (userId === null) {
       return { ok: false, error: { code: 'AUTH_REQUIRED', effect: 'NONE' } };
     }
@@ -53,6 +56,7 @@ export class AttemptSubmit {
       return { ok: false, error: { code: 'NOT_FOUND', effect: 'NONE' } };
     }
 
+    // Bước 2: Phát lại đúng ACK đã lưu khi client gửi cùng operation_id và nội dung.
     const { sha256_hex: fingerprint } = canonicalOperation(TYPE, { attempt_id: attemptId });
     const replay = this.operations.lookup(userId, operationId, (type, resourceId) => {
       if (type === TYPE || type === 'answer.save') {
@@ -67,6 +71,7 @@ export class AttemptSubmit {
       return { ok: true, value: { body: replay.value.body as FinalizedAttempt, replayed: true, finalizedActivity: null } };
     }
 
+    // Bước 3: Xét hạn cho bài còn mở hoặc lấy trạng thái nộp sớm đã chốt.
     return withTransaction(this.db, (tx) => {
       const attempt = this.finalizer.findAttempt(attemptId);
       if (attempt?.user_id !== userId) {
@@ -107,6 +112,8 @@ export class AttemptSubmit {
         ack = { attempt_id, state, finalized_at, finalize_reason };
         finalizedActivity = ref;
       }
+      // Bước 4: Ghi receipt cùng transaction. ACK xác nhận chốt bài,
+      // còn điểm được đọc qua API kết quả theo điều kiện công bố.
       this.operations.record(userId, operationId, attemptId, fingerprint, { type: TYPE, body: ack }, committedAt);
       return { ok: true, value: { body: ack, replayed: false, finalizedActivity } };
     });

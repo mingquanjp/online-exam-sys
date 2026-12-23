@@ -1,3 +1,5 @@
+/** @file Điều phối đăng ký, đăng nhập, resume và đăng xuất qua dispatcher và kho tài khoản. */
+
 import { performance } from 'node:perf_hooks';
 import { BusinessDispatcher, requestError, type ConnectionContext, type PendingRequest,
   type RequestReply } from '../bridge/dispatcher.js';
@@ -35,6 +37,7 @@ function username(value: unknown): string {
   return name.toLowerCase();
 }
 
+/** Giữ tác vụ xác thực đang chờ theo từng ConnectionContext và cấp phiên qua Sessions. */
 export class AuthService {
   readonly sessions: Sessions;
   readonly passwords: PasswordQueue;
@@ -182,6 +185,7 @@ export class AuthService {
 
   /** @brief Schema/hash admission; không giữ transaction hoặc closure chứa password qua thời gian chờ. */
   private authenticate(pending: PendingRequest): void {
+    // Bước 1: Kiểm body và rate limit trước khi đưa công việc vào queue mật khẩu.
     const register = pending.request.type === 'auth.register';
     let keys = ['username', 'password'];
     if (register) {
@@ -197,6 +201,7 @@ export class AuthService {
     if (!this.allowed(pending, name)) {
       return;
     }
+    // Bước 2: Chọn hash khi đăng ký hoặc verify bản ghi hiện tại khi đăng nhập.
     const user = this.users.findByUsername(name);
     if (register) {
       if (user !== null) {
@@ -213,6 +218,8 @@ export class AuthService {
       const userId = user.id;
       const authVersion = user.auth_version;
       this.submit(pending, { kind: 'verify', password, encoded: user.password_hash }, (result, deadline) => {
+        // Bước 3: Đọc lại tài khoản khi verify xong. Phiên chỉ được cấp nếu
+        // tài khoản còn active, cùng auth_version và công việc vẫn trong hạn.
         const current = this.users.findById(userId);
         if (result.status !== 'verified') {
           this.dispatcher.complete(pending, requestError('INTERNAL_ERROR'));
@@ -236,6 +243,8 @@ export class AuthService {
     apply: (result: PasswordCompletion, deadline: number) => void): void {
     const context = pending.context;
     const result = this.passwords.submit(`${context.connection_id}:${context.generation}`, task, (completion) => {
+      // Callback báo kết quả vào FIFO. Dispatcher kiểm lại target trước khi
+      // gọi closure này, tránh để công việc cũ áp quyền lên phiên đã thay.
       const queued = this.dispatcher.postCompletion(pending, () => {
         this.jobs.delete(context);
         if (result.status !== 'accepted' || this.jobNow() >= result.deadline ||

@@ -1,3 +1,7 @@
+/** @file reactor.c
+ * @brief Điều phối socket TCP bằng poll trên một luồng; chuyển lệnh nghiệp vụ cho launcher qua callback.
+ */
+
 #include "reactor.h"
 #include "exam/rx.h"
 #include "exam/tx.h"
@@ -227,10 +231,15 @@ static bool take_command(Peer *p, uint64_t now) {
     return true;
 }
 
-/** @brief Xử lý một NET request; RX frame và tree đều được giải phóng trong lời gọi.
- * @note C kiểm transport/schema hello/ping; Node kiểm lại schema/quyền nghiệp vụ.
+/** @brief Xử lý một NET request đã ghép đủ frame và giải phóng tree JSON nội bộ.
+ * @param[in,out] r Reactor chứa callback chuyển lệnh sang BP.
+ * @param[in,out] p Peer nhận phản hồi hoặc được cập nhật trạng thái.
+ * @param[in] frame Payload mượn từ read_peer; read_peer chịu trách nhiệm giải phóng.
+ * @param[in] now Mốc monotonic của lượt I/O, tính bằng mili giây.
+ * @note C xử lý hello/ping; Node kiểm schema và quyền của lệnh nghiệp vụ.
  */
 static void dispatch(Reactor *r, Peer *p, const RxFrame *frame, uint64_t now) {
+    /* Bước 1: Chỉ dùng request để trả lỗi nếu đã nhận diện được envelope và ID. */
     cJSON *root = NULL;
     if (json_decode_channel(frame->data, frame->len, VALID_NET, &root) != VALID_OK) {
         close_peer(r, p, "INVALID_JSON");
@@ -253,6 +262,7 @@ static void dispatch(Reactor *r, Peer *p, const RxFrame *frame, uint64_t now) {
     cJSON *body = NULL;
     const cJSON *input = cJSON_GetObjectItemCaseSensitive(root, "body");
     ValidationError body_error;
+    /* Bước 2: Kiểm trạng thái giao thức và trả lời hello/ping ngay tại transport. */
     p->last_valid = now;
     if (find_pending(p, id)) {
         failure = "INVALID_ARGUMENT";
@@ -303,6 +313,8 @@ static void dispatch(Reactor *r, Peer *p, const RxFrame *frame, uint64_t now) {
     } else if (!take_command(p, now)) {
         failure = "RATE_LIMITED";
     } else {
+        /* Bước 3: Chuyển lệnh nghiệp vụ khi còn budget. Slot chỉ được ghi sau
+         * khi launcher nhận lệnh, để response BP có metadata đối chiếu. */
         bool auth = strcmp(type, "auth.login") == 0 || strcmp(type, "auth.register") == 0 || strcmp(type, "auth.resume") == 0;
         Pending *slot = NULL;
         for (size_t i = 0; i < INFLIGHT_LIMIT; i++) {
@@ -589,6 +601,8 @@ int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int
         errno = EINVAL;
         return -1;
     }
+    /* Bước 1: Chuẩn bị lượt poll từ các peer còn sống. Bắt đầu ở cursor để đổi
+     * thứ tự phục vụ giữa các lượt; byte đang giữ trong RAM cần một lượt ngay. */
     struct pollfd fds[CONNECTION_LIMIT + 4] = {{.fd = r->listener, .events = POLLIN}};
     ReactorTarget targets[CONNECTION_LIMIT + 1];
     size_t indices[CONNECTION_LIMIT + 1];
@@ -627,6 +641,7 @@ int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int
         bridge_fds[i].revents = 0;
         fds[count + i] = bridge_fds[i];
     }
+    /* Bước 2: Chờ đến khi socket/pipe sẵn sàng hoặc tới hạn gần nhất của peer. */
     int result = poll(fds, count + (nfds_t)bridge_count, wait);
     if (result < 0) {
         return errno == EINTR ? 0 : -1;
@@ -644,6 +659,7 @@ int reactor_step(Reactor *r, struct pollfd *bridge_fds, size_t bridge_count, int
         errno = EOVERFLOW;
         return -1;
     }
+    /* Bước 3: Dùng target đã chụp trước poll để sự kiện cũ không áp vào slot mới. */
     for (nfds_t n = 1; n < count; n++) {
         Peer *p = &r->peers[indices[n]];
         if (!find_peer(r, targets[n])) {

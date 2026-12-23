@@ -1,3 +1,4 @@
+-- Schema tài khoản, phòng, thành viên và activity; runner TypeScript sở hữu transaction migration.
 -- SCRUM-10 / EXAM-T02: phần schema của Minh Quân, ghép vào runner T06.
 -- Không tự BEGIN/COMMIT hoặc đánh số version riêng. Xem README về thứ tự ghép.
 -- Version tối đa INT32_MAX; thời gian tối đa Number.MAX_SAFE_INTEGER.
@@ -50,6 +51,7 @@ CREATE TABLE rooms (
     )
 ) STRICT;
 
+-- Khóa ghép được bài thi tham chiếu để bài chỉ thuộc về thành viên của đúng phòng.
 CREATE TABLE room_members (
     room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE RESTRICT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
@@ -57,6 +59,7 @@ CREATE TABLE room_members (
     PRIMARY KEY (room_id, user_id)
 ) STRICT;
 
+-- Mỗi người giữ tối đa một chỗ hoạt động, phục vụ điều phối giữa phòng và luyện tập.
 CREATE TABLE user_activity (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE RESTRICT,
     room_id INTEGER REFERENCES rooms(id) ON DELETE RESTRICT,

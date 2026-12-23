@@ -1,3 +1,7 @@
+/** @file log.c
+ * @brief Ghi log JSONL có giới hạn; worker ghi file tách khỏi vòng poll của transport.
+ */
+
 #include "log.h"
 #include "exam/validation.h"
 

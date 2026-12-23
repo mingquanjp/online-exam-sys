@@ -1,3 +1,5 @@
+/** @file Đọc danh mục chủ đề và số câu khả dụng cho cấu hình phòng, luyện tập và ngân hàng. */
+
 import { bindId, type DbId, type DbReadContext } from './storage-types.js';
 
 interface QuestionCounts {

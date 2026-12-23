@@ -1,3 +1,5 @@
+/** @file Kiểm byte UTF-8 và hình dạng JSON trước khi chuyển thành object JavaScript. */
+
 import { TextDecoder } from 'node:util';
 import { ValidationError, type JsonObject } from './schema.js';
 

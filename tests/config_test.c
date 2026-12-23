@@ -1,3 +1,7 @@
+/** @file config_test.c
+ * @brief Kiểm loader C bằng bộ vector dùng chung với TypeScript và cấu hình tạm trên đĩa.
+ */
+
 #if defined(__APPLE__)
 /* SDK macOS khai báo mkdtemp trong nhóm Darwin; chỉ test cần tạo thư mục tạm. */
 #define _DARWIN_C_SOURCE

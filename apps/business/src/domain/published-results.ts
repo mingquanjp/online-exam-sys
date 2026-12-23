@@ -1,3 +1,5 @@
+/** @file Đọc kết quả đã công bố, lịch sử, chi tiết và bảng điểm theo quyền của người yêu cầu. */
+
 import type { TransactionResult } from '../storage/database.js';
 import { RoomsRepository } from '../storage/rooms-repository.js';
 import { bindId, type DbId, type DbReadContext } from '../storage/storage-types.js';
@@ -45,6 +47,7 @@ function toPublishedResult(row: FinalizedRow): PublishedResult {
     score: makeScore(row.correct_count, row.total_count) };
 }
 
+/** Chỉ chiếu dữ liệu đã qua điều kiện công bố và quyền của chính chủ hoặc người chủ trì phòng. */
 export class PublishedResults {
   private readonly rooms: RoomsRepository;
   private readonly ownResult;

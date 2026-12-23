@@ -1,3 +1,5 @@
+/** @file Đưa tập API cố định lên window.desktop qua contextBridge; subscription trả hàm hủy đăng ký. */
+
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DesktopAPI } from '../shared/desktop-api';
 import { CHANNELS } from '../shared/desktop-api';

@@ -1,3 +1,5 @@
+/** @file Lắp ghép nghiệp vụ Node: khởi tạo BP và SQLite, đăng ký handler, phát ready rồi nhận lệnh. */
+
 import { enableLoadMetrics, disableLoadMetrics, loadMetric, loadPeak } from './load-metrics.js';
 import { PasswordQueue } from '../auth/password-queue.js';
 import { randomBytes } from 'node:crypto';
@@ -154,6 +156,7 @@ export function serveBusiness(configPath: string): void {
         if (message.kind !== 'init' || message.server_config_path !== configPath) {
           throw new Error('Expected matching init');
         }
+        // Bước 1: Chỉ mở DB khi nhận đúng init từ launcher giữ khóa.
         db = openDatabase(config.database_path);
         const peak = enableLoadMetrics(db, log!, process.env.EXAM_LOAD_RUN_ID);
         if (/^[0-9a-f]{32}$/.test(process.env.EXAM_LOAD_RUN_ID ?? '')) {
@@ -166,6 +169,8 @@ export function serveBusiness(configPath: string): void {
           }, 1000);
           metricTimer.unref();
         }
+        // Bước 2: Dùng chung một kết nối DB cho dispatcher và các service.
+        // Thứ tự xử lý lệnh và deadline được điều phối tại dispatcher.
         const results = new PublishedResults(db);
         const operations = new OperationsRepository(db);
         let sampledAt = -Infinity;
@@ -320,6 +325,7 @@ export function serveBusiness(configPath: string): void {
         if (performance.now() >= startupDeadline) {
           throw new Error('Startup deadline');
         }
+        // Bước 3: Công bố instance sau khi hoàn tất khởi tạo và kiểm hạn startup.
         output!.enqueue(encodeBpOutput({ bridge_v: 1, kind: 'ready',
           server_instance_id: randomBytes(16).toString('hex'), protocol_version: 1,
           bridge_max_payload_bytes: config.bridge_max_payload_bytes }));

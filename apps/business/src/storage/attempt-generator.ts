@@ -1,3 +1,5 @@
+/** @file Chọn ngẫu nhiên theo độ khó và chép snapshot đề trong transaction của phòng hoặc bài luyện tập. */
+
 import { randomInt } from 'node:crypto';
 import type { TransactionResult } from './database.js';
 import { bindId, prepareWrite, requireTransaction, type DbId, type RoomConfig, type Tx } from './storage-types.js';
@@ -76,6 +78,7 @@ export class AttemptGenerator {
     if (config.topic_id !== null) {
       topic = bindId(config.topic_id);
     }
+    // Bước 1: Gom ID theo độ khó và báo thiếu trước khi chèn bài đầu tiên.
     const candidates: Record<Difficulty, bigint[]> = { EASY: [], MEDIUM: [], HARD: [] };
     for (const row of this.selectCandidates.iterate(topic, topic)) {
       candidates[row.difficulty as Difficulty].push(row.id as bigint);
@@ -93,6 +96,8 @@ export class AttemptGenerator {
     ];
     const total = easy_count + medium_count + hard_count;
     const prepared: PreparedAttempt[] = [];
+    // Bước 2: Mỗi người có một attempt và thứ tự câu riêng. Câu được chép vào
+    // snapshot để việc sửa kho về sau không đổi đề hoặc đáp án dùng để chấm.
     for (const userId of roster) {
       const { lastInsertRowid: attemptId } = this.insertAttempt.run(
         room, bindId(userId), kind, topic, easy_count, medium_count, hard_count, duration_seconds, total, duration_seconds,

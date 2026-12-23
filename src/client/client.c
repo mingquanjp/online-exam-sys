@@ -312,6 +312,7 @@ static void disconnect(Client *c, const char *code, const char *reason) {
         reply(c, &p->ipc, NULL, code, effect);
         release_pending(c, p);
     }
+    /* Snapshot trước khi reset để chỉ báo thay đổi nếu phiên TCP đã có trạng thái. */
     bool was_connected = c->transport != DISCONNECTED;
     if (c->socket_fd >= 0) {
         close(c->socket_fd);
@@ -480,6 +481,8 @@ static bool send_pending(Client *c, Pending *p, const cJSON *input) {
 
 /** @brief Nhận nghiệp vụ trong 8 slot; auth là mirror, quyền thật luôn do server quyết định. */
 static void command(Client *c, const Request *ref, const cJSON *root) {
+    /* Bước 1: Xét trạng thái TCP và auth local. Ý định logout chặn reconnect
+     * ngay để lần nối lại không khôi phục phiên mà người dùng muốn thoát. */
     bool logout = strcmp(ref->type, "auth.logout") == 0;
     bool auth = strcmp(ref->type, "auth.login") == 0 || strcmp(ref->type, "auth.register") == 0;
     if (logout) {
@@ -516,6 +519,7 @@ static void command(Client *c, const Request *ref, const cJSON *root) {
         }
         return;
     }
+    /* Bước 2: Giữ một slot tương quan IPC↔NET, với giới hạn cả số lệnh lẫn byte. */
     Pending *slot = NULL;
     for (size_t i = 0; i < ACTIVE_LIMIT; i++) {
         if (!c->pending[i].active) {
@@ -542,6 +546,7 @@ static void command(Client *c, const Request *ref, const cJSON *root) {
         slot->deadline = now_ms(c) + AUTH_MS;
     }
     c->pending_bytes += bytes;
+    /* Bước 3: Giữ bản lệnh ghi cho retry đủ điều kiện rồi đẩy yêu cầu sang TCP. */
     if (ref->operation[0]) {
         slot->retry_request = cJSON_Duplicate(root, true);
         if (!slot->retry_request) {
@@ -859,6 +864,7 @@ static bool net_event(Client *c, const cJSON *root) {
 
 /** @brief Tương quan response theo ID/type/op; retry chỉ W, BUSY/RATE_LIMITED+NONE trong budget. */
 static bool net_response(Client *c, cJSON *root) {
+    /* Bước 1: Xử lý phản hồi điều khiển do client C tự tạo trước. */
     const char *id = text(root, "request_id");
     if (c->transport == HANDSHAKING) {
         return strcmp(id, c->hello_id) == 0 && hello_response(c, root);
@@ -880,6 +886,7 @@ static bool net_response(Client *c, cJSON *root) {
         c->ping_pending = false;
         return true;
     }
+    /* Bước 2: Với lệnh từ Electron, tra slot NET rồi đối chiếu type và operation_id. */
     Pending *p = NULL;
     for (size_t i = 0; i < ACTIVE_LIMIT; i++) {
         if (c->pending[i].active && c->pending[i].awaiting && strcmp(c->pending[i].net_id, id) == 0) {
@@ -900,6 +907,7 @@ static bool net_response(Client *c, cJSON *root) {
         return false;
     }
     const cJSON *failure = cJSON_GetObjectItemCaseSensitive(root, "error");
+    /* Bước 3: Chỉ hẹn gửi lại khi server xác nhận chưa áp dụng lượt hiện tại. */
     const cJSON *retry = cJSON_GetObjectItemCaseSensitive(failure, "retry_after_ms");
     if (p->retry_request && p->retries < 2 && is_text(root, "effect", "NONE") &&
         (is_text(failure, "code", "BUSY") || is_text(failure, "code", "RATE_LIMITED")) &&
@@ -943,6 +951,7 @@ static bool net_response(Client *c, cJSON *root) {
             return false;
         }
     }
+    /* Bước 4: Trả ID IPC gốc cho Electron và giải phóng slot sau khi xếp phản hồi. */
     if (!cJSON_ReplaceItemInObjectCaseSensitive(root, "request_id", cJSON_CreateString(p->ipc.id)) ||
         !enqueue(c, &c->to_main, root, TX_NORMAL)) {
         c->failed = true;
@@ -1216,6 +1225,8 @@ ClientResult client_step(Client *c, int max_wait_ms) {
     if (c->closing && (!tx_pending(&c->to_main) || now_ms(c) >= c->close_until)) {
         return CLIENT_DONE;
     }
+    /* Bước 1: Chọn descriptor cần theo dõi theo trạng thái hiện tại. Khi đang
+     * connect, POLLOUT giúp kiểm kết quả dù queue gửi TCP còn rỗng. */
     int input = c->input_fd;
     if (c->closing) {
         input = -1;
@@ -1250,6 +1261,8 @@ ClientResult client_step(Client *c, int max_wait_ms) {
     if (c->failed) {
         return CLIENT_ERROR;
     }
+    /* Bước 2: Đối chiếu generation vì timer/IPC có thể đã thay socket.
+     * SO_ERROR mới cho biết connect nonblocking đã thành công hay thất bại. */
     int socket_fd = fds[2].fd;
     if (socket_fd >= 0 && c->socket_fd == socket_fd && c->socket_generation == socket_generation &&
         c->transport == CONNECTING &&
@@ -1272,6 +1285,8 @@ ClientResult client_step(Client *c, int max_wait_ms) {
         ((fds[2].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) || c->net.used < c->net.length)) {
         read_stream(c, &c->net, socket_fd, false);
     }
+    /* Bước 3: Đẩy dữ liệu đang chờ trên cả hai kênh trong budget của lượt.
+     * Số byte đã ghi vào TCP còn dùng để phân loại NONE/UNKNOWN khi mất mạng. */
     if (!c->failed && c->socket_fd >= 0 && c->transport != CONNECTING && tx_pending(&c->to_server)) {
         TxDrainResult sent = tx_drain(&c->to_server, c->socket_fd, IO_BYTES);
         c->net_written += sent.sent;

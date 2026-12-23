@@ -782,6 +782,7 @@ static bool shutdown_complete(const Launcher *l) {
  * @return EXIT_SUCCESS chỉ khi shutdown hợp lệ, DB stopped và child exit 0 đã reap.
  */
 int launcher_run(const char *config_path) {
+    /* Bước 1: Đọc cấu hình, giữ khóa DB và chuẩn bị kênh BP trước khi chạy Node. */
     Launcher l = {.lock_fd = -1, .input_fd = -1, .output_fd = -1, .error_fd = -1};
     l.tx = tx_queue_init(BP_FRAMES, BP_BYTES, CONTROL_BYTES);
     l.tx.max_control_frames = CONTROL_FRAMES;
@@ -848,6 +849,7 @@ int launcher_run(const char *config_path) {
         l.failed = true;
     }
     tx_frame_free(&init_frame);
+    /* Bước 2: Chờ BP ready. Chưa listen để client không gửi lệnh khi DB chưa sẵn sàng. */
     uint64_t startup_until = monotonic_ms() + l.config.business_startup_timeout_ms;
     l.write_progress = monotonic_ms();
     while (!l.failed && !l.ready && !stop_requested && monotonic_ms() < startup_until) {
@@ -866,12 +868,14 @@ int launcher_run(const char *config_path) {
         LogRecord started = {.severity = LOG_INFO, .event = LOG_PROCESS_STARTED};
         log_emit(l.log, &started);
     }
+    /* Bước 3: Phục vụ bình thường sau khi cấp credit ban đầu và mở cổng TCP. */
     while (!l.failed && !stop_requested) {
         if (!io_step(&l)) {
             l.failed = true;
         }
     }
     if (!l.failed) {
+        /* Bước 4: Ngừng nhận lệnh mới, cho Node và các hàng gửi cơ hội kết thúc. */
         l.stopping = true;
         reactor_quiesce(l.reactor);
         cJSON *shutdown = message("shutdown", NULL);

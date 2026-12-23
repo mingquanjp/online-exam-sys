@@ -1,3 +1,5 @@
+/** @file Chứa câu SQL đọc và cập nhật câu hỏi, gồm version và trạng thái sử dụng. */
+
 import { bindId, prepareWrite, requireTransaction, type DbId, type DbReadContext } from './storage-types.js';
 import { DIFFICULTIES, type adminQuestionListBody } from '../validation/question-reads.js';
 import { OPTIONS } from '../validation/admin-bank.js';

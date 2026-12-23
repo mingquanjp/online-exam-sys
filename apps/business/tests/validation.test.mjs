@@ -1,3 +1,5 @@
+/** @file Đối chiếu bộ kiểm Node với raw vector và body fixture của giao thức. */
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

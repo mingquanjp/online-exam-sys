@@ -1,3 +1,5 @@
+/** @file Tạo và chốt bài luyện tập qua chung bộ sinh đề và finalizer, với deadline riêng cho từng bài. */
+
 import { withTransaction, type TransactionResult } from '../storage/database.js';
 import { AttemptGenerator } from '../storage/attempt-generator.js';
 import { OperationsRepository, type OperationReceipt } from '../storage/operations-repository.js';

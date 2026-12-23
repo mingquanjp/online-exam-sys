@@ -1,3 +1,5 @@
+/** @file Đối chiếu chính tả JSON canonical với vector; kiểm default, key lồng nhau và thứ tự mảng. */
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';

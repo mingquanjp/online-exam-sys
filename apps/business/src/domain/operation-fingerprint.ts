@@ -1,3 +1,5 @@
+/** @file Tạo biểu diễn JSON ổn định để ledger nhận ra thao tác phát lại có cùng nội dung. */
+
 import { hash } from 'node:crypto';
 
 type CanonicalValue = string | number | boolean | null | CanonicalValue[] | CanonicalBody;

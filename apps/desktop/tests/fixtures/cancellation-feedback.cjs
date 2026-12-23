@@ -1,3 +1,5 @@
+/** @file Kiểm biểu hiện của renderer sau hủy phòng và việc quay lại danh sách. */
+
 const assert = require('node:assert/strict');
 
 /**

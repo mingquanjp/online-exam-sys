@@ -1,3 +1,5 @@
+/** @file Kiểm body lệnh phòng và lọc phòng, roster, kết quả thành dữ liệu giao cho renderer. */
+
 import { boolean, enumeration, exactKeys, id, integer, invalid, nullableId, optionalInteger, text } from '../../../business/src/validation/schema.js';
 import { parseRoomConfig } from '../../../business/src/validation/room-config.js';
 import { catalogListBody } from '../../../business/src/validation/question-reads.js';

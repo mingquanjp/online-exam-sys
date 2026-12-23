@@ -1,3 +1,5 @@
+/** @file Cung cấp metadata, đáp án đã lưu và trang đề cho đúng chủ bài. */
+
 import type { TransactionResult } from '../storage/database.js';
 import { bindId, type ActivityRef, type DbId, type DbReadContext, type RoomConfig, type RoomState } from '../storage/storage-types.js';
 import { exactKeys, id } from '../validation/schema.js';

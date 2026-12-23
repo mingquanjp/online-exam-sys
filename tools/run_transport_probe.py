@@ -30,7 +30,7 @@ async def clients(port, count, rounds, payload_bytes):
                 payload = prefix + b"x" * (payload_bytes - len(prefix))
                 frame = struct.pack("!I", len(payload)) + payload
                 start = time.perf_counter()
-                # Deliberately split the header for one peer, then validate bytes.
+                # Cố ý chia header của một kết nối qua nhiều lần gửi rồi đối chiếu byte trả về.
                 if user == 0:
                     writer.write(frame[:2])
                     await writer.drain()
@@ -43,7 +43,7 @@ async def clients(port, count, rounds, payload_bytes):
                 assert n == len(payload)
                 assert await reader.readexactly(n) == payload
                 latencies.append((time.perf_counter() - start) * 1000)
-            # Keep all 50 connected until every client has completed its exchanges.
+            # Giữ đủ 50 kết nối tới khi mọi client gửi và nhận xong để probe thực sự chạy đồng thời.
             await done_barrier(user)
         finally:
             writer.close()

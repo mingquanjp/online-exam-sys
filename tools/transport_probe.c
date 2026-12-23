@@ -1,5 +1,6 @@
-/* Loopback transport probe only: no auth, SQLite, domain logic or production JSON.
- * One nonblocking poll loop echoes length-prefixed frames to concurrent clients.
+/** @file transport_probe.c
+ * @brief Probe loopback dùng một vòng poll nonblocking để echo frame có length prefix.
+ * Chỉ chạy đường truyền thử; client và dữ liệu do script kiểm thử tạo.
  */
 #include <arpa/inet.h>
 #include <errno.h>

@@ -1,3 +1,5 @@
+/** @file Kiểm và chiếu request/response thành DTO công khai ở ranh giới main. */
+
 import { attemptPageBody, idPageBody } from '../../../business/src/validation/paging.js';
 import { parseRoomConfig } from '../../../business/src/validation/room-config.js';
 import { ROOM_READS, ROOM_WRITES, roomCommand, roomReply, publicAvailable, pageRows } from './room-dto.js';

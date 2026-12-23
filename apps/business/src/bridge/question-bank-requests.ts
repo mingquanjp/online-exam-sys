@@ -1,3 +1,5 @@
+/** @file Nối lệnh ngân hàng đã định tuyến với QuestionBank và chuyển kết quả sang kiểu response BP. */
+
 import type { Authority } from '../auth/sessions.js';
 import { clockNow } from '../domain/clock.js';
 import { QuestionBank } from '../domain/question-bank.js';

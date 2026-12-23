@@ -1,3 +1,5 @@
+/** @file Đọc và kiểm cấu hình Node theo cùng contract với loader C, dùng vị trí file config làm gốc đường dẫn. */
+
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { posix as path } from 'node:path';

@@ -339,6 +339,7 @@ def has_link(issue, target_key, link_id, end='outwardIssue'):
 
 
 def save_state(path, state):
+    # Thay file sau khi flush/fsync file tạm để file trạng thái không bị ghi dở.
     temp = path.with_suffix('.tmp')
     with temp.open('w', encoding='utf-8') as output:
         json.dump(state, output, ensure_ascii=False, indent=2)
@@ -348,6 +349,7 @@ def save_state(path, state):
 
 
 def write(jira, endpoint, body, path, state, pending):
+    # Ghi dấu trước POST. Nếu không nhận được phản hồi, lượt sau có đầu mối đối soát Jira.
     state['pending'] = pending
     save_state(path, state)
     try:
@@ -398,6 +400,7 @@ def run(jira, records, mode, state_path, state, references=None):
                 f'Blocks đảo chiều: {provider}, {consumer}.')
         return has_link(issue, key, link_id)
 
+    # So lại ticket/link thực tế trước khi quyết định xử lý tiếp mục đang dở.
     pending = state['pending']
     if pending:
         if pending['kind'] == 'create':

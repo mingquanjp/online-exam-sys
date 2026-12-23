@@ -1,3 +1,5 @@
+/** @file Giới hạn tần suất thử xác thực theo IP, tách khỏi hàng đợi công việc mật khẩu. */
+
 interface IpBucket {
   tokens: number;
   at: number;

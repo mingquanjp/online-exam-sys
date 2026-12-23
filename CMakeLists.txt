@@ -1,3 +1,4 @@
+# Khai báo target C và CTest. Việc build Node và Electron do npm workspace đảm nhiệm.
 cmake_minimum_required(VERSION 3.24)
 project(online_exam_sys VERSION 0.1.0 LANGUAGES C)
 

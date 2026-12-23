@@ -1,3 +1,5 @@
+/** @file Kiểm phần tử chính có còn sử dụng được ở các kích thước viewport trong bộ UI test. */
+
 const assert = require('node:assert/strict');
 const { writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');

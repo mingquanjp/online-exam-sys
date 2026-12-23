@@ -1,3 +1,7 @@
+/** @file envelope.c
+ * @brief Kiểm tra schema của envelope theo kênh và chiều truyền trước khi chuyển cho bên xử lý.
+ */
+
 #include "exam/validation.h"
 
 #include <arpa/inet.h>

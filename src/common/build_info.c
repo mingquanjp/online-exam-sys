@@ -1,3 +1,7 @@
+/** @file build_info.c
+ * @brief Thông tin phiên bản cho client và server, gồm thông tin thư viện được liên kết vào binary.
+ */
+
 #include "exam/build_info.h"
 
 #include <cJSON.h>

@@ -1,3 +1,5 @@
+/** @file Dùng ID lớn và nhiều trang để bắt lỗi sắp ID theo chữ hoặc chỉ đếm câu trên một trang. */
+
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

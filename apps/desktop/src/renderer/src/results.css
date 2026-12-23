@@ -1,3 +1,4 @@
+/* Bố cục trạng thái đã nộp, bảng điểm, lịch sử và chi tiết kết quả. */
 .results-page {
   width: min(100%, var(--page-max));
   margin: 0 auto;

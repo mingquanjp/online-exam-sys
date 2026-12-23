@@ -1,3 +1,5 @@
+/** @file Lưu receipt theo người dùng và operation_id để đối soát ghi khi mất phản hồi. */
+
 import type { WRITE_TYPES } from '../validation/envelope.js';
 import type { JsonObject } from '../validation/schema.js';
 import { bindId, prepareWrite, requireTransaction, type DbId, type DbReadContext } from './storage-types.js';
@@ -11,6 +13,7 @@ type OperationLookup =
   | { ok: true; value: OperationReceipt | null }
   | { ok: false; error: { code: 'FORBIDDEN' | 'OPERATION_CONFLICT'; effect: 'NONE'; retry_after_ms: null } };
 
+/** Đọc biên nhận theo scope người dùng và kiểm quyền trên tài nguyên trước khi trả nội dung. */
 export class OperationsRepository {
   private readonly byOperation;
   private readonly countAll;

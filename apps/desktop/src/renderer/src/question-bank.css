@@ -1,3 +1,4 @@
+/* Bố cục bộ lọc, bảng ngân hàng và form biên tập trên cùng workspace. */
 .bank { --ink: #25263a; --soft: #eeedf9; }
 .bank p, .bank h2 { margin: 0; }
 .bank { display: flex; flex-direction: column; gap: 13px; width: 100%; min-width: 0; padding-block: 24px; overflow-wrap: anywhere; }

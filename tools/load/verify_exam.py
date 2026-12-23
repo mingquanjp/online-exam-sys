@@ -187,6 +187,7 @@ def verify_group(db, exams, config, kind, acks_by_bot, require_complete):
 
 def verify(db, trace):
     """Đọc profile rồi đối soát từng nhóm ngay trong cùng snapshot SQLite."""
+    # Bước 1: Xác nhận profile hoàn chỉnh và ánh xạ một bot với một người/bài.
     bots = trace['bots']
     count = len(bots)
     if (trace['status'] != 'PASS' or trace['acceptance']['full_exam'] != 'PASS'
@@ -213,12 +214,14 @@ def verify(db, trace):
         failures.append({'code': 'INTEGRITY'})
     if db.execute('PRAGMA foreign_key_check').fetchone() is not None:
         failures.append({'code': 'FOREIGN_KEYS'})
+    # Bước 2: Lập tập ACK từ trace để đối chiếu đúng nhóm với dữ liệu bền.
     acks_by_bot = defaultdict(set)
     for row in trace['trace']:
         if row['status'] == 'ACK':
             acks_by_bot[row['bot_id']].add((row['type'], row['request_id'], row['operation_id']))
     results = []
     start = 1
+    # Bước 3: Đối soát từng nhóm theo cấu hình đề và dải bot đã đăng ký.
     for group_id, group in enumerate(groups, start=1):
         end = start + group['bots']
         members = {bot: exams[bot] for bot in range(start, end)}

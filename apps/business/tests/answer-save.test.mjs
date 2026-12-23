@@ -1,3 +1,5 @@
+/** @file Dùng DB và clock thử để kiểm revision, replay sau chốt và rollback khi ghi receipt lỗi. */
+
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

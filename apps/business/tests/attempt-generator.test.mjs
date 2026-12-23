@@ -1,3 +1,5 @@
+/** @file Kiểm cả roster được cấp đề riêng, snapshot giữ nội dung cũ và rollback nếu sinh dở. */
+
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

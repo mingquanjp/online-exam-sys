@@ -1,3 +1,5 @@
+/** @file Giữ deadline theo phòng hoặc bài luyện tập, đánh thức dispatcher tại mốc gần nhất. */
+
 import type { DbReadContext, ActivityRef } from '../storage/storage-types.js';
 import { clockNow, type ClockNow } from './clock.js';
 
@@ -7,6 +9,7 @@ interface DeadlineEntry {
   onDue: (() => void) | null;
 }
 
+/** Lịch RAM của instance server. Callback đánh thức chỉ yêu cầu dispatcher chạy. */
 export class DeadlineTimers {
   private readonly entries = new Map<string, DeadlineEntry>();
   private wakeup: ReturnType<typeof setTimeout> | undefined;

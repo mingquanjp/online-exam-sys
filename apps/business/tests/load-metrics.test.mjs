@@ -1,3 +1,5 @@
+/** @file Kiểm correlation theo request và chỉ tính mốc COMMIT cho transaction đã ghi thành công. */
+
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Writable } from 'node:stream';

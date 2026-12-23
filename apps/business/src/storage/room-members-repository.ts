@@ -1,3 +1,5 @@
+/** @file Đọc và cập nhật quan hệ giữa phòng và người tham gia. */
+
 import { bindId, prepareWrite, requireTransaction, type DbId, type DbReadContext } from './storage-types.js';
 
 export interface MemberRow {

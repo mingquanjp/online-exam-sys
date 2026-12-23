@@ -1,3 +1,5 @@
+/** @file Mở SQLite, kiểm schema và quản lý ranh giới transaction đồng bộ cho nghiệp vụ. */
+
 import { loadMetric } from '../bridge/load-metrics.js';
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -104,6 +106,7 @@ export function withTransaction<T>(
   db: DatabaseSync,
   work: (tx: Tx) => TransactionResult<T>,
 ): TransactionResult<T> {
+  // Bước 1: Chỉ bắt đầu từ kết nối dùng được và đang ngoài transaction.
   if (failedConnections.has(db) || !db.isOpen || db.isTransaction) {
     return databaseError();
   }
@@ -115,6 +118,7 @@ export function withTransaction<T>(
     return databaseError(diagnostic('BEGIN', error));
   }
 
+  // Bước 2: Chạy nghiệp vụ đồng bộ. Lỗi hoặc kết quả từ chối sẽ rollback.
   let result: TransactionResult<T>;
   try {
     result = work(db);
@@ -135,6 +139,7 @@ export function withTransaction<T>(
   }
 
   try {
+    // Bước 3: Chỉ trả kết quả thành công sau COMMIT, vì caller có thể phát ACK/event.
     db.exec('COMMIT');
     loadMetric(db, 'commit_done');
     return result;

@@ -1,3 +1,5 @@
+/** @file Peer NET thử nhận client C qua loopback và trả phản hồi theo kịch bản test. */
+
 import { createServer } from 'node:net';
 
 /** @brief Peer TCP loopback dùng chung cho Node/Electron test; không mô phỏng DB/quyền server thật. */

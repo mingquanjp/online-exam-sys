@@ -1,3 +1,5 @@
+/** @file Đọc vector chung với loader C và kiểm đường dẫn độc lập với thư mục làm việc. */
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
