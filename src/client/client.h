@@ -5,6 +5,7 @@
 #define EXAM_CLIENT_H
 
 #include "exam/config.h"
+#include <cJSON.h>
 
 typedef struct Client Client;
 typedef enum { CLIENT_RUNNING, CLIENT_DONE, CLIENT_ERROR } ClientResult;
@@ -12,6 +13,10 @@ typedef struct {
     void *context;
     /* NULL dùng CLOCK_MONOTONIC; hook giúp test deadline không phải chờ thật. */
     uint64_t (*monotonic_ms)(void *context);
+    /* Diagnostic đồng bộ, chỉ quan sát; root borrowed, không giữ hoặc sửa payload.
+     * NULL ở lifecycle; reason chỉ là literal nội bộ. Không đổi luồng nếu logger lỗi. */
+    void (*observe)(void *context, const char *event, const cJSON *root,
+                    uint64_t socket_generation, const char *reason);
 } ClientHooks;
 
 /* Config đã validate. Borrow hai fd pipe suốt vòng đời, đặt chúng nonblocking;

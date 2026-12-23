@@ -123,7 +123,10 @@ class BusinessTests(unittest.TestCase):
         # Diagnostic chỉ metadata JSONL, không raw Error/SQL/config hoặc secret test.
         for line in err.splitlines():
             row = json.loads(line)
-            self.assertEqual(row['source'], 'Node')
+            expected_source = 'Node'
+            if Path(child.args[0]).name == 'exam-client':
+                expected_source = 'ClientC'
+            self.assertEqual(row['source'], expected_source)
         return out
 
     def test_ready_shutdown_real_entry_and_new_instance(self):
@@ -1224,6 +1227,8 @@ class BusinessTests(unittest.TestCase):
         registered = call('auth.register', {'username': 'ipc_user', 'display_name': 'Thí sinh',
                                             'password': 'private-fixture-value'})
         self.assertTrue(registered['ok'])
+        self.assertEqual(call('auth.login', {'username': 'ipc_user', 'password': 'wrong-fixture-value'})['error']['code'],
+                         'INVALID_CREDENTIALS')
         self.assertTrue(call('auth.login', {'username': 'ipc_user', 'password': 'private-fixture-value'})['ok'])
         self.assertEqual(call('state.get', {})['body']['user']['username'], 'ipc_user')
         self.assertEqual(call('room.list', {'state': None, 'after_id': None})['body'],
@@ -1236,6 +1241,34 @@ class BusinessTests(unittest.TestCase):
         self.assertEqual(out, b'')
         server.send_signal(signal.SIGTERM)
         self.assert_exit(server, 0)
+
+        client_rows = [json.loads(line) for line in err.decode().splitlines()]
+        server_text = (self.directory / 'log' / 'exam.log').read_text()
+        server_rows = [json.loads(line) for line in server_text.splitlines()]
+        for secret in ['private-fixture-value', 'wrong-fixture-value', 'resume_token', 'password_hash']:
+            self.assertNotIn(secret, err.decode())
+            self.assertNotIn(secret, server_text)
+        queued = [row for row in client_rows if row['event'] == 'request_queued']
+        self.assertTrue(queued)
+        for row in queued:
+            request_id = row['request_id']
+            received = [item for item in server_rows if item.get('request_id') == request_id
+                        and item['event'] == 'request_received']
+            responses = [item for item in server_rows if item.get('request_id') == request_id
+                         and item['event'] == 'response_queued']
+            client_received = [item for item in client_rows if item.get('request_id') == request_id
+                               and item['event'] == 'response_received']
+            self.assertEqual(len(received), 1, row)
+            self.assertEqual(len(responses), 1, row)
+            self.assertEqual(len(client_received), 1, row)
+            self.assertEqual(responses[0]['ok'], client_received[0]['ok'])
+            self.assertEqual(received[0]['type'], row['type'])
+        failed = [row for row in server_rows if row.get('error_code') == 'INVALID_CREDENTIALS']
+        self.assertTrue(failed)
+        self.assertTrue(all(row['severity'] == 'WARN' and row['ok'] is False for row in failed))
+        self.assertTrue(any(row['event'] == 'request_finished' and row.get('ok') is True for row in server_rows))
+        self.assertTrue(any(row['event'] == 'transport_opened' for row in server_rows))
+        self.assertTrue(any(row['event'] == 'transport_closed' for row in server_rows))
 
     def test_real_c_client_reconnect_preserves_exam_and_fences_sessions(self):
         """C tự reconnect qua relay TCP thử nghiệm; auth/room/bài/deadline dùng server và DB thật."""

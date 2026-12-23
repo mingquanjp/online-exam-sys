@@ -46,5 +46,8 @@ bool json_hex_id(const cJSON *value);
  * INVALID_ARGUMENT; VERSION: phản hồi UNSUPPORTED_VERSION nếu có thể rồi đóng;
  * lỗi còn lại đóng kênh. Caller luôn giữ ownership root.
  */
+/** @brief Tra whitelist type hiện có; dùng lọc tên lệnh diagnostic, không cấp quyền nghiệp vụ. */
+bool json_known_type(const char *type, ValidationChannel channel);
+
 ValidationError validate_envelope(const cJSON *root, ValidationChannel channel);
 #endif

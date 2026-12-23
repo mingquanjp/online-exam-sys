@@ -143,7 +143,7 @@ static bool enqueue(Peer *p, const cJSON *root, TxClass frame_class, uint64_t no
 /** @brief Dựng response control; nhận ownership body kể cả khi cấp phát/enqueue lỗi.
  * @note request borrowed còn sống tới khi serialize xong. Không giữ password/token.
  */
-static bool reply(Peer *p, const cJSON *request, cJSON *body, const char *code, uint64_t now) {
+static bool reply(Reactor *r, Peer *p, const cJSON *request, cJSON *body, const char *code, uint64_t now) {
     cJSON *out = cJSON_CreateObject();
     cJSON *error = code ? cJSON_CreateObject() : cJSON_CreateNull();
     bool built = out && error && (code || body) &&
@@ -179,6 +179,9 @@ static bool reply(Peer *p, const cJSON *request, cJSON *body, const char *code, 
         }
     }
     bool ok = built && enqueue(p, out, TX_CONTROL, now);
+    if (ok && r->hooks.observe) {
+        r->hooks.observe(r->hooks.context, p->target, out, "tcp_enqueue", p->tx.peak_bytes);
+    }
     cJSON_Delete(body);
     cJSON_Delete(error);
     cJSON_Delete(out);
@@ -346,7 +349,7 @@ static void dispatch(Reactor *r, Peer *p, const RxFrame *frame, uint64_t now) {
             return;
         }
     }
-    if (!reply(p, root, body, failure, now)) {
+    if (!reply(r, p, root, body, failure, now)) {
         close_peer(r, p, "TX_FULL");
     } else if (terminal) {
         close_after_reply(p, now, failure);

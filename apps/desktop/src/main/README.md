@@ -21,8 +21,9 @@ renderer reload hoặc đóng/mở lại cửa sổ macOS không tạo child m�
 5. `IpcInput` giữ một frame dở, kiểm length 2..65536 trước cấp phát, giải mã bằng
    guard JSON/envelope dùng chung. `publicReply` kiểm body/details/semantics và
    bridge ghép đúng ID/type/op trước trả public DTO. Lỗi sai stream làm dừng
-   bridge, không bỏ dòng log rồi tiếp tục. Raw stderr chỉ được drain/bỏ, không
-   giữ hoặc chuyển nguyên ra UI. Diagnostic công khai chỉ dùng mã cố định.
+   bridge, không bỏ dòng log rồi tiếp tục. Raw stderr bị drain/bỏ; chỉ JSONL metadata ClientC đúng schema, tối đa 512 byte,
+   được chuyển ra terminal main với giới hạn output buffer. Không relay body,
+   password/token hoặc diagnostic ra UI. Dòng dở/oversize/key lạ bị bỏ.
 
 API `saveAnswer` chỉ nối schema/frame/metadata ACK của chức năng save, không chứa
 handler/chấm bài hoặc UI thi. Auth server thật đã có ở SCRUM-20; fixture bridge

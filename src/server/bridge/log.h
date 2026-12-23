@@ -18,7 +18,8 @@ typedef struct LogWriter LogWriter;
 typedef enum { LOG_INFO, LOG_WARN, LOG_ERROR } LogSeverity;
 typedef enum {
     LOG_TRANSPORT_OPENED, LOG_TRANSPORT_CLOSED, LOG_REQUEST_FINISHED,
-    LOG_QUEUE_PRESSURE, LOG_BUSINESS_ERROR, LOG_PROCESS_STARTED, LOG_PROCESS_STOPPED, LOG_LOAD_METRIC
+    LOG_QUEUE_PRESSURE, LOG_BUSINESS_ERROR, LOG_PROCESS_STARTED, LOG_PROCESS_STOPPED, LOG_LOAD_METRIC,
+    LOG_REQUEST_RECEIVED, LOG_RESPONSE_QUEUED
 } LogEvent;
 
 /* Caller chỉ cấp metadata, không truyền body, Error.message hoặc chuỗi tự do.
@@ -31,6 +32,8 @@ typedef struct {
     uint32_t generation;
     const char *request_id;
     const char *operation_id;
+    const char *type, *error_code;
+    bool has_ok, ok;
     /* Chỉ EXAM_LOAD_RUN_ID hợp lệ mới bật metric; metadata không mang body. */
     const char *run_id, *stage;
     uint64_t mono_us, value;

@@ -280,7 +280,9 @@ test('tích hợp binary C thật: hello/auth/save/đọc ngân hàng/logout/d�
   if (process.env.EXAM_CLIENT_BINARY) {
     binary = process.env.EXAM_CLIENT_BINARY;
   }
-  const bridge = new ClientBridge({ executable: binary, args: ['--config', configPath], config: effective, onChanged: () => {} });
+  const diagnostics = [];
+  const bridge = new ClientBridge({ executable: binary, args: ['--config', configPath], config: effective,
+    onChanged: () => {}, onDiagnostic: (line) => diagnostics.push(JSON.parse(line)) });
   t.after(() => bridge.shutdown());
   await login(bridge);
   assert.equal(bridge.status.server_instance_id, 'b'.repeat(32));
@@ -305,6 +307,10 @@ test('tích hợp binary C thật: hello/auth/save/đọc ngân hàng/logout/d�
   assert.equal((await bridge.request('auth.logout', {})).body.logged_out, true);
   await waitFor(() => bridge.status.user === null);
   assert.equal((await bridge.request('admin.question.list', filter)).error.code, 'LOCAL_AUTH_REQUIRED');
+  await waitFor(() => diagnostics.some((row) => row.event === 'response_received' && row.type === 'auth.logout'));
+  assert.ok(diagnostics.some((row) => row.event === 'request_queued' && row.type === 'auth.login'));
+  assert.ok(diagnostics.some((row) => row.event === 'response_received' && row.type === 'auth.login' && row.ok));
+  assert.doesNotMatch(JSON.stringify(diagnostics), /resume_token|cccccccc|correct_option|Câu hỏi thử/);
   assert.equal(await bridge.shutdown(), true);
 });
 

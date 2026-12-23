@@ -80,7 +80,7 @@ static void setup(Fixture *f) {
     ConfigError error;
     CHECK(config_client_load("config/client.example.json", &config, &error));
     config.server_port = f->port;
-    f->client = client_create(&config, f->input[0], f->output[1], (ClientHooks){f, clock_hook});
+    f->client = client_create(&config, f->input[0], f->output[1], (ClientHooks){.context = f, .monotonic_ms = clock_hook});
     CHECK(f->client);
 }
 

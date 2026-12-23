@@ -62,12 +62,13 @@ class ClientCliTest(unittest.TestCase):
                 self.process.kill()
             self.process.wait(timeout=3)
             for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
-                stream.close()
+                if stream is not None:
+                    stream.close()
 
-    def start(self):
+    def start(self, stderr=subprocess.PIPE):
         self.process = subprocess.Popen([str(BINARY), '--config', str(self.config)],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, bufsize=0)
+                                        stderr=stderr, bufsize=0)
         ready = receive(self.process.stdout.fileno())
         self.assertEqual(ready['type'], 'local.ready')
         self.assertEqual(ready['body']['protocol_version'], 1)
@@ -92,7 +93,27 @@ class ClientCliTest(unittest.TestCase):
         self.request(2, 'local.shutdown', {})
         self.assertEqual(self.response(2)['body'], {'stopping': True})
         self.assertEqual(self.process.wait(timeout=3), 0)
-        self.assertEqual(self.process.stderr.read(), b'')
+        rows = [json.loads(line) for line in self.process.stderr.read().splitlines()]
+        self.assertTrue(rows)
+        self.assertTrue(all(row['source'] == 'ClientC' for row in rows))
+
+    def test_full_diagnostic_pipe_does_not_block_ipc(self):
+        """stderr đầy trước startup: vòng poll và IPC vẫn hoạt động, diagnostic được bỏ."""
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, read_fd)
+        self.addCleanup(os.close, write_fd)
+        os.set_blocking(write_fd, False)
+        while True:
+            try:
+                os.write(write_fd, b'x' * 512)
+            except BlockingIOError:
+                break
+        self.start(stderr=write_fd)
+        self.request(1, 'local.status', {})
+        self.assertTrue(self.response(1)['ok'])
+        self.request(2, 'local.shutdown', {})
+        self.assertTrue(self.response(2)['ok'])
+        self.assertEqual(self.process.wait(timeout=3), 0)
 
     def test_invalid_config_before_ready(self):
         self.config.write_text('{"server_host":"127.0.0.1","server_port":null}')
@@ -152,7 +173,8 @@ class ClientCliTest(unittest.TestCase):
             self.request(4, 'local.shutdown', {})
             self.response(4)
             self.assertEqual(self.process.wait(timeout=3), 0)
-            self.assertEqual(self.process.stderr.read(), b'')
+            rows = [json.loads(line) for line in self.process.stderr.read().splitlines()]
+            self.assertTrue(all(row['source'] == 'ClientC' for row in rows))
 
 
 if __name__ == '__main__':
