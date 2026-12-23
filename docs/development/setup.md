@@ -253,6 +253,45 @@ dùng Quit hoặc Command+Q để thoát toàn bộ tiến trình.
 Đóng desktop không tự rời phòng hoặc nộp bài. Để chạy lại với dữ liệu cũ, dùng
 lại hai lệnh khởi chạy trên; bỏ qua bước seed và tạo admin.
 
+### 4.1. Xem log khi demo
+
+Sau khi build lại native và desktop, khởi động lại server/desktop để dùng binary
+mới. Không cần reset hoặc seed lại DB cho thay đổi logging.
+
+Với config mẫu, mở terminal riêng tại folder chính:
+
+```sh
+tail -n 0 -F var/log/server/exam.log
+```
+
+Log client C được Electron kiểm schema rồi in vào terminal chạy desktop. Có thể
+lưu bản demo bằng lệnh sau thay cho lệnh mở desktop ở trên:
+
+```sh
+mkdir -p var/log
+node_modules/.bin/electron apps/desktop --client-config "$PWD/config/client.local.json" 2>&1 | tee var/log/client-demo.log
+```
+
+Thử đăng nhập sai rồi đúng. Đối chiếu cùng `request_id` NET:
+`ClientC/request_queued` → `C/request_received` → `C/request_finished`
+→ `C/response_queued` → `ClientC/response_received`. `request_finished` là
+kết quả nghiệp vụ Node đã về C; hello/ping được C xử lý nên không có mốc này.
+`ok:true` là phản hồi thành công; `ok:false` kèm `error_code` là bị từ chối/lỗi.
+Lỗi nghiệp vụ thông thường như `INVALID_CREDENTIALS` dùng WARN; `INTERNAL_ERROR`
+dùng ERROR. `response_queued` chỉ xác nhận vào queue TCP, không chứng minh client
+đã nhận; log nhận tại client mới cho biết frame đã tới phía client.
+
+`connection_id` + `generation` là identity phía server. `socket_generation` là
+thế hệ socket riêng của client, không so bằng với generation server. ID IPC của
+Electron cũng khác ID NET do client C ánh xạ. Khi mất mạng, xem thêm
+`connection_changed`/`auth_changed` phía client và mở/đóng transport phía server.
+
+Chỉ log metadata, không body, password, token, đề hoặc đáp án. Dòng raw/không đúng
+schema bị bỏ. Client diagnostic dùng pipe nonblocking, tối đa 512 byte/dòng; khi
+pipe hoặc output terminal đầy có thể bỏ log, không phải audit bảo đảm đủ mọi dòng.
+Server tiếp tục dùng queue/rotation có giới hạn. Không suy log xử lý thành công
+là bằng chứng UI đã hiển thị hoặc mọi ca tải/LAN đã đạt.
+
 ## 5. Chạy trên hai máy
 
 Máy server cần build native C và business; máy client cần build native C và

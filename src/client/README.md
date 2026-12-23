@@ -2,7 +2,12 @@
 
 `exam-client --config <client.json>` nạp V03 và chạy một vòng `poll` cho stdin,
 stdout và TCP. stdout chỉ có framed IPC; diagnostic cố định, không payload bí mật,
-đi stderr. `--version` vẫn hoạt động. Không chạy bằng cách gõ JSON thuần ở terminal.
+đi stderr. Executable phát JSONL metadata cho request NET đã enqueue, response
+nhận được và lifecycle kết nối/phiên; ID là ID NET để đối chiếu log server.
+Stderr đặt nonblocking; mỗi dòng tối đa 512 byte, pipe đầy/lỗi thì bỏ diagnostic.
+Electron chỉ relay dòng ClientC đã kiểm schema vào terminal, không đưa lên UI.
+Xem [hướng dẫn demo log](../../docs/development/setup.md#41-xem-log-khi-demo).
+`--version` vẫn hoạt động. Không chạy bằng cách gõ JSON thuần ở terminal.
 
 Parent nhận `local.ready` đầu tiên rồi gửi `local.connect {host,port}`. Host/port
 phải khớp endpoint trong config của child; đổi server cần dừng và tạo child mới.

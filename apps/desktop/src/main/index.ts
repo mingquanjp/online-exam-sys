@@ -13,6 +13,7 @@ let bridge: ClientBridge;
 let current: { contents: Electron.WebContents; url: string } | null = null;
 let quitting = false;
 let shutdownDone = false;
+const DIAGNOSTIC_OUTPUT_BYTES = 64 * 1024;
 const notifications = new Set<string>();
 let notifyScheduled: NodeJS.Immediate | undefined;
 
@@ -108,6 +109,12 @@ function startClient(): void {
   const config = parseClientConfig(readFileSync(configPath));
   bridge = new ClientBridge({ executable: binary, args: ['--config', configPath], config,
     onChanged: notify,
+    // Chỉ metadata ClientC đã được drainDiagnostics kiểm; không relay raw stderr.
+    onDiagnostic: (line) => {
+      if (process.stdout.writableLength < DIAGNOSTIC_OUTPUT_BYTES) {
+        console.info(line);
+      }
+    },
     onDomainEvent: (type, body) => {
       if (current && !current.contents.isDestroyed()) {
         current.contents.send(CHANNELS.domainChanged, { type, body });

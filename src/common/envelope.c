@@ -41,8 +41,13 @@ static ValidationError invalid(const char *field) {
     return (ValidationError){VALID_ENVELOPE, field};
 }
 
-/** @brief Tập type dùng xác định operation_id; không coi type NET chưa biết là envelope hỏng. */
-static bool known_type(const char *type, ValidationChannel channel) {
+/**
+ * @brief Tra whitelist dùng cho validation và lọc tên lệnh log, không cấp quyền nghiệp vụ.
+ * @param[in] type Chuỗi NUL-terminated đã kiểm, không NULL; caller sở hữu.
+ * @param[in] channel Kênh NET hoặc IPC để chọn nhóm lệnh control/local.
+ * @return true nếu type đã biết; NET chưa biết vẫn có thể nhận INVALID_ARGUMENT.
+ */
+bool json_known_type(const char *type, ValidationChannel channel) {
     if (contains(type, write_types, sizeof(write_types) / sizeof(write_types[0])) ||
         contains(type, read_types, sizeof(read_types) / sizeof(read_types[0]))) {
         return true;
@@ -91,14 +96,14 @@ static ValidationError request(const cJSON *root, ValidationChannel channel) {
     }
     bool write = contains(type->valuestring, write_types, sizeof(write_types) / sizeof(write_types[0]));
     bool has_operation = !cJSON_IsNull(operation);
-    if ((known_type(type->valuestring, VALID_NET) || known_type(type->valuestring, VALID_IPC)) &&
+    if ((json_known_type(type->valuestring, VALID_NET) || json_known_type(type->valuestring, VALID_IPC)) &&
         write != has_operation) {
         return invalid("operation_id");
     }
     if (version->valuedouble != 1) {
         return (ValidationError){VALID_UNSUPPORTED_VERSION, "v"};
     }
-    if (channel == VALID_IPC && !known_type(type->valuestring, channel)) {
+    if (channel == VALID_IPC && !json_known_type(type->valuestring, channel)) {
         return (ValidationError){VALID_BODY, "type"};
     }
     if (!finite_numbers(cJSON_GetObjectItemCaseSensitive(root, "body"))) {
@@ -177,7 +182,7 @@ static ValidationError response(const cJSON *root, ValidationChannel channel) {
         }
         unsupported_type_error = literal(code, "INVALID_ARGUMENT");
     }
-    if (!unsupported_type_error && !known_type(type->valuestring, channel)) {
+    if (!unsupported_type_error && !json_known_type(type->valuestring, channel)) {
         return invalid("type");
     }
     if (!finite_numbers(root)) {

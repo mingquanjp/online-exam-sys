@@ -41,7 +41,7 @@ struct LogWriter {
 static const char *const severities[] = {"INFO", "WARN", "ERROR"};
 static const char *const events[] = {
     "transport_opened", "transport_closed", "request_finished", "queue_pressure",
-    "business_error", "process_started", "process_stopped", "load_metric"
+    "business_error", "process_started", "process_stopped", "load_metric", "request_received", "response_queued"
 };
 
 /** @brief Kiểm enum cố định; không nhận message hoặc tên sự kiện từ payload. */
@@ -88,7 +88,7 @@ static bool timestamp(const cJSON *value) {
 static bool safe_record(const cJSON *root, const char *source) {
     static const char *const required[] = {"timestamp", "severity", "source", "event"};
     static const char *const optional[] = {"connection_id", "generation", "request_id", "operation_id", "queue_bytes",
-        "run_id", "stage", "mono_us", "value"};
+        "run_id", "stage", "mono_us", "value", "type", "ok", "error_code"};
     ValidationError error;
     if (!json_exact_keys(root, required, 4, optional, sizeof optional / sizeof *optional, &error) ||
         !timestamp(cJSON_GetObjectItemCaseSensitive(root, "timestamp")) ||
@@ -114,6 +114,20 @@ static bool safe_record(const cJSON *root, const char *source) {
         if (id && !json_hex_id(id)) {
             return false;
         }
+    }
+    const cJSON *type = cJSON_GetObjectItemCaseSensitive(root, "type");
+    const cJSON *ok = cJSON_GetObjectItemCaseSensitive(root, "ok");
+    const cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "error_code");
+    if (type && (!cJSON_IsString(type) ||
+        (!json_known_type(type->valuestring, VALID_NET) && strcmp(type->valuestring, "unknown") != 0))) {
+        return false;
+    }
+    if (ok && !cJSON_IsBool(ok)) {
+        return false;
+    }
+    if (code && (!json_text(code, 1, 64) ||
+        strspn(code->valuestring, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != strlen(code->valuestring))) {
+        return false;
     }
     const cJSON *queued = cJSON_GetObjectItemCaseSensitive(root, "queue_bytes");
     if (queued && !json_integer(queued, 0, 8 * 1024 * 1024)) {
@@ -327,6 +341,8 @@ bool log_emit(LogWriter *writer, const LogRecord *record) {
         (record->connection_id && strnlen(record->connection_id, 20) > 19) ||
         (record->request_id && strnlen(record->request_id, 33) > 32) ||
         (record->operation_id && strnlen(record->operation_id, 33) > 32) ||
+        (record->type && strnlen(record->type, 65) > 64) ||
+        (record->error_code && strnlen(record->error_code, 65) > 64) ||
         (record->run_id && strnlen(record->run_id, 33) > 32) ||
         (record->stage && strnlen(record->stage, 32) > 31)) {
         atomic_fetch_add(&writer->dropped, 1);
@@ -356,6 +372,15 @@ bool log_emit(LogWriter *writer, const LogRecord *record) {
     }
     if (built && record->operation_id) {
         built = cJSON_AddStringToObject(root, "operation_id", record->operation_id);
+    }
+    if (built && record->type) {
+        built = cJSON_AddStringToObject(root, "type", record->type) != NULL;
+    }
+    if (built && record->has_ok) {
+        built = cJSON_AddBoolToObject(root, "ok", record->ok) != NULL;
+    }
+    if (built && record->error_code) {
+        built = cJSON_AddStringToObject(root, "error_code", record->error_code) != NULL;
     }
     if (built && record->has_queue_bytes) {
         built = cJSON_AddNumberToObject(root, "queue_bytes", (double)record->queue_bytes);

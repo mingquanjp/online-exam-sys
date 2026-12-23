@@ -206,6 +206,19 @@ static const char *transport_name(Transport state) {
     return names[state];
 }
 
+/**
+ * @brief Gọi observer tùy chọn; diagnostic không sở hữu hoặc sửa state transport.
+ * @param[in,out] c Client giữ callback do executable cấp.
+ * @param[in] name Literal mốc xử lý, không lấy từ payload.
+ * @param[in] root Envelope borrowed hoặc NULL với lifecycle.
+ * @param[in] reason Literal lifecycle hoặc NULL.
+ */
+static void observe(Client *c, const char *name, const cJSON *root, const char *reason) {
+    if (c->hooks.observe) {
+        c->hooks.observe(c->hooks.context, name, root, c->socket_generation, reason);
+    }
+}
+
 /** @brief Đổi trạng thái auth thành literal, không xuất token. */
 static const char *auth_name(Auth state) {
     const char *names[] = {"UNAUTHENTICATED", "PENDING", "AUTHENTICATED", "REAUTH_REQUIRED"};
@@ -214,6 +227,7 @@ static const char *auth_name(Auth state) {
 
 /** @brief Báo lifecycle kết nối; main có thể dùng local.status để đọc snapshot. */
 static void connection_event(Client *c, const char *reason) {
+    observe(c, "connection_changed", NULL, reason);
     cJSON *body = cJSON_CreateObject();
     if (!body || !cJSON_AddStringToObject(body, "transport", transport_name(c->transport)) ||
         !cJSON_AddStringToObject(body, "reason", reason)) {
@@ -226,6 +240,7 @@ static void connection_event(Client *c, const char *reason) {
 
 /** @brief Báo user theo whitelist đã kiểm, user chỉ borrowed trong serialize. */
 static void auth_event(Client *c, const char *reason) {
+    observe(c, "auth_changed", NULL, reason);
     cJSON *body = cJSON_CreateObject();
     bool built = body && cJSON_AddStringToObject(body, "auth", auth_name(c->auth)) &&
         cJSON_AddStringToObject(body, "reason", reason);
@@ -362,6 +377,9 @@ static bool send_control(Client *c, const char *type, const cJSON *body, char id
         cJSON_AddNullToObject(root, "operation_id") &&
         cJSON_AddItemReferenceToObject(root, "body", (cJSON *)body) &&
         enqueue(c, &c->to_server, root, TX_CONTROL);
+    if (ok) {
+        observe(c, "request_queued", root, NULL);
+    }
     cJSON_Delete(root);
     return ok;
 }
@@ -474,6 +492,9 @@ static bool send_pending(Client *c, Pending *p, const cJSON *input) {
     p->wire_start = c->net_enqueued;
     bool ok = root && cJSON_ReplaceItemInObjectCaseSensitive(root, "request_id", cJSON_CreateString(p->net_id)) &&
         enqueue(c, &c->to_server, root, TX_NORMAL);
+    if (ok) {
+        observe(c, "request_queued", root, NULL);
+    }
     cJSON_Delete(root);
     p->awaiting = ok;
     return ok;
@@ -1015,6 +1036,8 @@ static void frame(Client *c, RxFrame *input, bool ipc) {
         c->last_valid = now_ms(c);
         bool accepted = false;
         if (is_text(root, "kind", "response")) {
+            /* Ghi trước login_response lọc token và đổi body; chỉ observer đọc metadata. */
+            observe(c, "response_received", root, NULL);
             accepted = net_response(c, root);
         } else if (c->transport == CONNECTED && is_text(root, "kind", "event")) {
             accepted = net_event(c, root);

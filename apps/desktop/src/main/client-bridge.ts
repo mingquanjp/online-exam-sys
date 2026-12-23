@@ -27,6 +27,7 @@ export interface BridgeOptions {
   args: string[];
   config: ClientConfig;
   onChanged: (kind: 'status' | 'pending') => void;
+  onDiagnostic?: (line: string) => void;
   onDomainEvent?: (type: 'room.changed' | 'attempt.changed', body: Record<string, unknown>) => void;
 }
 
@@ -81,7 +82,7 @@ export class ClientBridge {
         this.fail('LOCAL_BRIDGE_CLOSED');
       }
     });
-    this.stopDiagnostics = drainDiagnostics(this.child.stderr);
+    this.stopDiagnostics = drainDiagnostics(this.child.stderr, options.onDiagnostic);
     this.readyTimer = setTimeout(() => this.fail('LOCAL_TIMEOUT'), 5000);
     this.child.once('error', () => this.fail('LOCAL_BRIDGE_CLOSED'));
     this.child.once('close', () => {

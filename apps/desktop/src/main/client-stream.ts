@@ -1,9 +1,9 @@
 /** @file Đóng và tách frame IPC với client C; quản lý queue ghi và đọc diagnostics riêng. */
 
 import type { Readable, Writable } from 'node:stream';
-import { decodeEnvelope } from '../../../business/src/validation/envelope.js';
-import { channelLimits } from '../../../business/src/validation/strict-json.js';
-import type { JsonObject } from '../../../business/src/validation/schema.js';
+import { decodeEnvelope, READ_TYPES, WRITE_TYPES } from '../../../business/src/validation/envelope.js';
+import { channelLimits, decodeJsonObject } from '../../../business/src/validation/strict-json.js';
+import { exactKeys, enumeration, hexId, text, boolean, type JsonObject } from '../../../business/src/validation/schema.js';
 
 const HEADER = 4;
 const PAYLOAD_MAX = channelLimits('IPC').bytes;
@@ -267,10 +267,58 @@ export class IpcOutput {
 }
 
 /**
- * @brief Tiêu thụ stderr theo budget, bỏ raw diagnostic để không relay secret hoặc giữ log vô hạn.
+ * @brief Chỉ nhận diagnostic ClientC có schema metadata, bỏ raw stderr và mọi trường ngoài allowlist.
+ * @param bytes Một dòng tối đa 511 byte, không giữ payload sau khi kiểm.
+ * @returns JSONL đã kiểm hoặc null; lỗi diagnostic không làm hỏng IPC.
+ */
+export function clientDiagnostic(bytes: Uint8Array): string | null {
+  try {
+    const row = exactKeys(decodeJsonObject(bytes, { bytes: 511, depth: 4 }),
+      ['timestamp', 'source', 'event', 'socket_generation', 'severity'],
+      ['type', 'request_id', 'operation_id', 'ok', 'error_code', 'reason']);
+    enumeration(row.source, ['ClientC'], 'source');
+    enumeration(row.event, ['request_queued', 'response_received', 'connection_changed', 'auth_changed'], 'event');
+    enumeration(row.severity, ['INFO', 'WARN', 'ERROR'], 'severity');
+    const stamp = text(row.timestamp, 'timestamp', 24, 24);
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(stamp) ||
+        !/^(0|[1-9][0-9]{0,19})$/.test(text(row.socket_generation, 'socket_generation', 1, 20))) {
+      return null;
+    }
+    if (Object.hasOwn(row, 'type')) {
+      enumeration(row.type, [...READ_TYPES, ...WRITE_TYPES, 'auth.resume', 'sys.hello', 'sys.ping', 'unknown'], 'type');
+    }
+    for (const field of ['request_id', 'operation_id']) {
+      if (Object.hasOwn(row, field)) {
+        hexId(row[field], field);
+      }
+    }
+    if (Object.hasOwn(row, 'ok')) {
+      boolean(row.ok, 'ok');
+    }
+    if (Object.hasOwn(row, 'error_code') &&
+        !/^[A-Z][A-Z0-9_]{0,63}$/.test(text(row.error_code, 'error_code', 1, 64))) {
+      return null;
+    }
+    if (Object.hasOwn(row, 'reason')) {
+      enumeration(row.reason, ['START', 'RETRY', 'CONNECTED', 'SERVER_CHANGED', 'NETWORK_ERROR',
+        'STOPPED', 'TIMEOUT', 'PROCESS_START', 'LOGIN', 'LOGOUT', 'RESUME', 'EXPIRED', 'REPLACED'], 'reason');
+    }
+    return JSON.stringify(row);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @brief Tiêu thụ stderr theo budget; chỉ chuyển dòng metadata ClientC đã kiểm, bỏ raw/oversize.
+ * @param input Stream stderr borrowed của child, không đóng/destroy từ reader.
+ * @param onDiagnostic Sink tùy chọn chỉ nhận JSON đã kiểm; lỗi sink bị bỏ, không ảnh hưởng IPC.
  * @returns Hàm dừng reader; caller sở hữu descriptor và vòng đời child.
  */
-export function drainDiagnostics(input: Readable): () => void {
+export function drainDiagnostics(input: Readable, onDiagnostic?: (line: string) => void): () => void {
+  const line = Buffer.alloc(512);
+  let used = 0;
+  let discard = false;
   let scheduled: NodeJS.Immediate | undefined;
   let stopped = false;
   /** @brief Đọc tối đa 64 KiB rồi nhường lượt; không nối chuỗi/chờ newline. */
@@ -283,6 +331,29 @@ export function drainDiagnostics(input: Readable): () => void {
         break;
       }
       budget -= chunk.length;
+      if (onDiagnostic) {
+        for (const byte of chunk) {
+          if (byte === 10) {
+            if (!discard && used > 0) {
+              const safe = clientDiagnostic(line.subarray(0, used));
+              if (safe !== null) {
+                try {
+                  onDiagnostic(safe);
+                } catch {
+                  // Lỗi sink diagnostic không được làm hỏng cầu nối ứng dụng.
+                }
+              }
+            }
+            used = 0;
+            discard = false;
+          } else if (!discard && used < 511) {
+            line[used++] = byte;
+          } else {
+            used = 0;
+            discard = true;
+          }
+        }
+      }
     }
     if (!stopped && input.readableLength > 0) {
       scheduled = setImmediate(pump);

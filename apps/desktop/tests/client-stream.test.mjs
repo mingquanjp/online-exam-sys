@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough, Writable } from 'node:stream';
 import { setImmediate as tick } from 'node:timers/promises';
-import { IpcInput, IpcOutput, encodeIpc, drainDiagnostics, IPC_LIMIT } from '../.test-output/apps/desktop/src/main/client-stream.js';
+import { IpcInput, IpcOutput, encodeIpc, drainDiagnostics, clientDiagnostic, IPC_LIMIT } from '../.test-output/apps/desktop/src/main/client-stream.js';
 
 const frame = (value) => {
   const body = Buffer.from(JSON.stringify(value));
@@ -159,6 +159,34 @@ test('stderr liên tục được drain hữu hạn và không relay raw diagnos
   await tick();
   await tick();
   assert.equal(input.readableLength, 0);
+  stop();
+  input.destroy();
+});
+
+
+test('diagnostic chỉ relay metadata ClientC hợp lệ, giữ split và bỏ raw/secret/oversize', async () => {
+  const row = { timestamp: '2026-12-23T01:02:03.004Z', source: 'ClientC', severity: 'WARN',
+    event: 'response_received', socket_generation: '1', type: 'auth.login',
+    request_id: 'a'.repeat(32), ok: false, error_code: 'INVALID_CREDENTIALS' };
+  const encoded = JSON.stringify(row);
+  assert.equal(clientDiagnostic(Buffer.from(encoded)), encoded);
+  for (const invalid of [{ ...row, password: 'SECRET' }, { ...row, body: { resume_token: 'SECRET' } },
+    { ...row, source: 'Node' }, { ...row, type: 'SECRET' }, { ...row, error_code: 'raw error SECRET' }]) {
+    assert.equal(clientDiagnostic(Buffer.from(JSON.stringify(invalid))), null);
+  }
+  assert.equal(clientDiagnostic(Buffer.from(encoded.replace('"ok":false', '"ok":false,"ok":true'))), null);
+  const input = new PassThrough();
+  const rows = [];
+  const stop = drainDiagnostics(input, (line) => rows.push(JSON.parse(line)));
+  input.write(encoded.slice(0, 20));
+  await tick();
+  assert.equal(rows.length, 0);
+  input.write(encoded.slice(20) + '\nraw SECRET\n' + 'x'.repeat(800) + '\n' + encoded + '\n');
+  await tick();
+  await tick();
+  await tick();
+  assert.deepEqual(rows, [row, row]);
+  input.write(encoded.slice(0, 30));
   stop();
   input.destroy();
 });

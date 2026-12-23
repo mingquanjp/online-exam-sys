@@ -119,6 +119,70 @@ static void observe_load(void *context, ReactorTarget target, const cJSON *root,
     }
 }
 
+/**
+ * @brief Ghi mốc NET thực tế bằng logger có sẵn; chỉ copy metadata, không body/message/token.
+ * @param[in,out] context Launcher sở hữu logger và metric tùy chọn.
+ * @param[in] target Identity kết nối do reactor cấp, không lấy từ client.
+ * @param[in] root Envelope borrowed còn sống trong callback.
+ * @param[in] stage Mốc nội bộ: nhận frame, nhận kết quả Node hoặc enqueue TCP.
+ * @param[in] queue_peak_bytes Số đo test; không dùng để suy client đã nhận.
+ */
+static void observe_net(void *context, ReactorTarget target, const cJSON *root,
+                        const char *stage, size_t queue_peak_bytes) {
+    Launcher *l = context;
+    observe_load(context, target, root, stage, queue_peak_bytes);
+    const char *kind = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "kind"));
+    if (!kind || (strcmp(kind, "request") != 0 && strcmp(kind, "response") != 0)) {
+        return;
+    }
+    LogEvent event;
+    if (strcmp(stage, "net_frame") == 0) {
+        event = LOG_REQUEST_RECEIVED;
+    } else if (strcmp(stage, "bp_response") == 0) {
+        event = LOG_REQUEST_FINISHED;
+    } else if (strcmp(stage, "tcp_enqueue") == 0) {
+        event = LOG_RESPONSE_QUEUED;
+    } else {
+        return;
+    }
+    char connection[21];
+    snprintf(connection, sizeof connection, "%" PRIu64, target.connection_id);
+    const char *type = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "type"));
+    const cJSON *ok = cJSON_GetObjectItemCaseSensitive(root, "ok");
+    const cJSON *error = cJSON_GetObjectItemCaseSensitive(root, "error");
+    LogRecord record = {.severity = LOG_INFO, .event = event,
+        .connection_id = connection, .generation = target.generation,
+        .request_id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "request_id")),
+        .operation_id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "operation_id")),
+        .has_ok = cJSON_IsBool(ok), .ok = cJSON_IsTrue(ok),
+        .error_code = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(error, "code"))};
+    record.type = "unknown";
+    if (type && json_known_type(type, VALID_NET)) {
+        record.type = type;
+    }
+    if (record.has_ok && !record.ok) {
+        record.severity = LOG_WARN;
+        if (record.error_code && strcmp(record.error_code, "INTERNAL_ERROR") == 0) {
+            record.severity = LOG_ERROR;
+        }
+    }
+    log_emit(l->log, &record);
+}
+
+/**
+ * @brief Ghi vòng đời TCP, không ghi địa chỉ IP hoặc dữ liệu người dùng.
+ * @param[in,out] l Launcher sở hữu writer.
+ * @param[in] target Identity của kết nối được mở/đóng.
+ * @param[in] event Literal transport_opened/transport_closed.
+ */
+static void log_transport(Launcher *l, ReactorTarget target, LogEvent event) {
+    char connection[21];
+    snprintf(connection, sizeof connection, "%" PRIu64, target.connection_id);
+    LogRecord record = {.severity = LOG_INFO, .event = event,
+        .connection_id = connection, .generation = target.generation};
+    log_emit(l->log, &record);
+}
+
 /** @brief TX gọi sau byte cuối của BP request; không thay ownership frame hoặc credit. */
 static void observe_bp_sent(void *context, const TxFrame *frame) {
     cJSON *root = cJSON_ParseWithLength((const char *)frame->data + 4, frame->len - 4);
@@ -456,6 +520,9 @@ static bool peer_opened(void *context, ReactorTarget target, const char *peer_ip
     if (!ok) {
         l->failed = true;
     }
+    if (ok) {
+        log_transport(l, target, LOG_TRANSPORT_OPENED);
+    }
     return ok;
 }
 
@@ -500,6 +567,7 @@ static ReactorAdmission peer_request(void *context, ReactorTarget target, const 
  */
 static void peer_closed(void *context, ReactorTarget target, const char *reason) {
     Launcher *l = context;
+    log_transport(l, target, LOG_TRANSPORT_CLOSED);
     if (l->router) {
         bp_router_peer_closed(l->router, target);
     }
@@ -536,9 +604,7 @@ static bool receive_frame(Launcher *l, const RxFrame *frame) {
         if (ok) {
             strcpy(l->instance, cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "server_instance_id")));
             ReactorHooks hooks = {.context = l, .opened = peer_opened, .request = peer_request, .closed = peer_closed};
-            if (l->load_run_id) {
-                hooks.observe = observe_load;
-            }
+            hooks.observe = observe_net;
             l->reactor = reactor_create(&l->config, l->instance, hooks);
             if (l->reactor) {
                 l->router = bp_router_create(l->reactor);
