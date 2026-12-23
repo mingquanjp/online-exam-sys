@@ -1,3 +1,7 @@
+/** @file validation.c
+ * @brief Kiểm dữ liệu JSON ở mức byte và cung cấp accessor dùng chung cho schema C.
+ */
+
 #include "exam/validation.h"
 
 #include <math.h>

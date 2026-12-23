@@ -1,3 +1,5 @@
+/** @file Kiểm cấu hình đề dùng chung cho phòng thi và bài luyện tập. */
+
 import type { RoomConfig } from '../storage/storage-types.js';
 import { exactKeys, integer, invalid, nullableId } from './schema.js';
 

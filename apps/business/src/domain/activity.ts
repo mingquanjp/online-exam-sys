@@ -1,3 +1,5 @@
+/** @file Quản lý chỗ hoạt động của người dùng trong transaction do caller sở hữu. */
+
 import { UserActivityRepository } from '../storage/user-activity-repository.js';
 import { requireTransaction, type ActivityRef, type DbId, type Tx } from '../storage/storage-types.js';
 import type { TransactionResult } from '../storage/database.js';
@@ -5,6 +7,7 @@ import type { TransactionResult } from '../storage/database.js';
 // V03 cố định max_active_users = 50, không mở thêm cấu hình cho cap này.
 const MAX_ACTIVITIES = 50;
 
+/** Áp giới hạn chỗ hoạt động và xác nhận đúng tài nguyên khi giữ hoặc giải phóng chỗ. */
 export class ActivityReservations {
   private readonly repository;
 

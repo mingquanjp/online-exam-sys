@@ -1,3 +1,5 @@
+/** @file Kiểm quyền ADMIN, version và việc giữ snapshot khi câu trong kho thay đổi. */
+
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

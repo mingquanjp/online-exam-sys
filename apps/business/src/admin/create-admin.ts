@@ -1,3 +1,5 @@
+/** @file Tạo tài khoản ADMIN offline từ terminal, giữ mật khẩu ngoài đối số dòng lệnh. */
+
 import { spawnSync } from 'node:child_process';
 import { closeSync } from 'node:fs';
 import { createInterface } from 'node:readline';

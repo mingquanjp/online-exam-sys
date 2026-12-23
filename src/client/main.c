@@ -1,3 +1,7 @@
+/** @file main.c
+ * @brief Điểm vào client C do Electron khởi chạy, nối stdin/stdout của tiến trình với vòng IPC.
+ */
+
 #include "exam/build_info.h"
 #include "exam/config.h"
 #include "exam/tx.h"

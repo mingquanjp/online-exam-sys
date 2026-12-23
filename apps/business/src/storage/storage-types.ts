@@ -1,3 +1,5 @@
+/** @file Kiểu và helper ở ranh giới SQLite để giữ độ chính xác của ID và điều kiện transaction. */
+
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 export type DbId = string;

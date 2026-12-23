@@ -1,3 +1,5 @@
+/** @file Chuẩn hóa body đọc/ghi chủ đề, câu hỏi trước khi gọi nghiệp vụ admin. */
+
 import { DIFFICULTIES } from './question-reads.js';
 import { boolean, enumeration, exactKeys, id, integer, nullableId, optionalInteger, text } from './schema.js';
 

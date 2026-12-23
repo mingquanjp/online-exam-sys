@@ -1,3 +1,5 @@
+/** @file Đọc và chuyển trạng thái phòng bằng các câu lệnh SQLite có điều kiện. */
+
 import {
   bindId, prepareWrite, requireTransaction, type CancelReason, type DbId,
   type DbReadContext, type RoomConfig, type RoomState,

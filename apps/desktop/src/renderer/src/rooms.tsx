@@ -1,3 +1,5 @@
+/** @file Điều phối danh sách phòng, cấu hình, phòng chờ và lệnh của thành viên/chủ phòng. */
+
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Available, CurrentState, Page, Reply, RoomConfig, RoomDraft, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
 import roomArt from './assets/submission-room.png';
@@ -117,7 +119,7 @@ function useRoom(roomId: string | null, connected: boolean, changed: number) {
     let requested = false;
     let ownAttempt: string | null = null;
     const api = window.desktop;
-    /** @brief Gộp tín hiệu trong lúc đọc; lần đọc tiếp vẫn tuân thủ khoảng cách một giây. */
+    /** @brief Dùng chung một timer cho polling và lần đọc lại do event yêu cầu. */
     function schedule(delay: number): void {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => void refresh(), delay);
@@ -165,6 +167,7 @@ function useRoom(roomId: string | null, connected: boolean, changed: number) {
         }
       }
     }
+    // Event báo dữ liệu có thể đã đổi. Đọc lại phòng để lấy roster, trạng thái và mốc giờ mới.
     const unsubscribe = api.onDomainChanged((event) => {
       if ((event.type === 'room.changed' && event.body.room_id === roomId) ||
           (event.type === 'attempt.changed' && ownAttempt !== null && event.body.attempt_id === ownAttempt)) {

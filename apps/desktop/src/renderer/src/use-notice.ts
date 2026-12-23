@@ -1,3 +1,5 @@
+/** @file Quản lý vòng đời thông báo ngắn qua timer và cleanup của React. */
+
 import { useEffect, useState } from 'react';
 
 const NOTICE_DURATION_MS = 6000;

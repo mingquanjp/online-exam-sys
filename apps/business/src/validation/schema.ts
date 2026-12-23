@@ -1,3 +1,5 @@
+/** @file Các phép kiểm kiểu, giới hạn và trường bắt buộc dùng lại ở ranh giới Node/Electron. */
+
 /** Lỗi có cấu trúc: chỉ giữ tên field/lý do cố định, không giữ giá trị đầu vào. */
 export class ValidationError extends Error {
   /** @brief Tạo lỗi an toàn để consumer phân biệt lỗi stream với body sai. */

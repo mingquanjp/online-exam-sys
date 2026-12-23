@@ -1,3 +1,5 @@
+/** @file Chọn chế độ serve, version hoặc công cụ offline của tiến trình Node do launcher gọi. */
+
 import 'node:sqlite';
 import { runCreateAdmin } from './admin/create-admin.js';
 import { runColdBackup } from './admin/cold-backup.js';

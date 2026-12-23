@@ -1,3 +1,5 @@
+/** @file Gắn mẫu đo vào đúng request và mốc xử lý khi lượt chạy tải bật run ID. */
+
 import { performance } from 'node:perf_hooks';
 import type { DatabaseSync } from 'node:sqlite';
 import type { LogMetadata, LogQueue } from './log.js';

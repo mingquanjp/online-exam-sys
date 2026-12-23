@@ -1,3 +1,5 @@
+/** @file Điểm chạy Electron smoke cho preload, main và vòng đời client child. */
+
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';

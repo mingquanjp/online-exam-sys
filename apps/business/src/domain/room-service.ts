@@ -1,3 +1,5 @@
+/** @file Quản lý vòng đời phòng, roster và deadline; phối hợp sinh đề/chốt bài trên transaction chung. */
+
 import { publicUser } from '../auth/sessions.js';
 import { loadDeadlineCommit } from '../bridge/load-metrics.js';
 import { CatalogRepository } from '../storage/catalog-repository.js';
@@ -72,6 +74,7 @@ function parseWrite(type: RoomWrite, body: unknown): JsonObject {
   return { room_id: id(row.room_id, 'room_id') };
 }
 
+/** Nối các repository với timer và callback báo thay đổi, chỉ cập nhật lịch sau commit. */
 export class RoomService {
   private readonly rooms;
   private readonly members;
@@ -437,6 +440,7 @@ export class RoomService {
 
   /** @brief W dùng chung ledger; ghi dữ liệu và receipt trong cùng transaction ngắn. */
   private write(type: RoomWrite, userId: string, operationId: string, body: unknown): RoomResult {
+    // Bước 1: Chuẩn hóa lệnh và kiểm quyền chủ phòng trước khi đọc receipt.
     const request = parseWrite(type, body);
     const roomId = request.room_id as string | undefined;
     let existing: RoomRow | null = null;
@@ -450,6 +454,7 @@ export class RoomService {
         existing?.owner_id !== userId) {
       return failure('FORBIDDEN');
     }
+    // Bước 2: Trả kết quả đã commit trước khi xét ngân sách dung lượng cho lượt ghi mới.
     const { sha256_hex: fingerprint } = canonicalOperation(type, request as Parameters<typeof canonicalOperation>[1]);
     const replay = this.operations.lookup(userId, operationId,
       (receiptType, resourceId) => this.canReadReceipt(userId, receiptType, resourceId), fingerprint);
@@ -468,6 +473,7 @@ export class RoomService {
     let examDeadline: bigint | null = null;
     let cancelled = false;
     let ended = false;
+    // Bước 3: Đổi trạng thái phòng, thành viên, bài và receipt trong cùng transaction tùy lệnh.
     const result = withTransaction(this.db, () => {
       if (type === 'room.create') {
         const config = request.config as RoomConfig;
@@ -646,10 +652,11 @@ export class RoomService {
       this.operations.record(userId, operationId, room.id, fingerprint, { type, body: saved }, admitted.utc_ms);
       return { ok: true as const, value: { body: saved, replayed: false } };
     });
+    // Bước 4: Đồng bộ lịch RAM và báo thay đổi chỉ sau khi DB đã commit.
     if (result.ok) {
       const savedId = result.value.body.room_id as string;
       if (type === 'room.create') {
-        // Dùng cùng mốc tạo UTC để không gia hạn theo thời điểm ACK.
+        // Giữ deadline monotonic đã tính lúc tạo phòng, kể cả khi ACK đến sau.
         this.timers.register({ kind: 'ROOM', id: savedId }, createdDeadline!, () => this.expireWaitingRoom(savedId));
       }
       if (type === 'room.start') {

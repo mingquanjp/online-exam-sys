@@ -1,3 +1,5 @@
+/** @file Tạo bộ người dùng và ngân hàng câu hỏi thử theo hồ sơ F/S/E, trên DB mới. */
+
 import { closeSync, existsSync, openSync } from 'node:fs';
 import { hashPassword, passwordBuffer } from '../auth/password.js';
 import { openDatabase, withTransaction } from '../storage/database.js';

@@ -1,3 +1,5 @@
+/** @file Đổi số câu đúng thành mô hình điểm dùng chung khi trả kết quả. */
+
 export interface Score {
   correct_count: number;
   total_count: number;

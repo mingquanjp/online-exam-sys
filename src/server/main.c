@@ -1,3 +1,7 @@
+/** @file main.c
+ * @brief Điểm vào binary server: chọn chạy online hoặc công cụ offline qua launcher.
+ */
+
 #include "exam/build_info.h"
 #include "bridge/launcher.h"
 

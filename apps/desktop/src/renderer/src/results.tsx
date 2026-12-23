@@ -1,3 +1,5 @@
+/** @file Hiển thị trạng thái sau nộp và kết quả khi API công bố dữ liệu. */
+
 import { useEffect, useState } from 'react';
 import type { PublishedResult, RoomResults, RoomView } from '../../shared/desktop-api';
 import submissionArt from './assets/submission-confirmed.png';

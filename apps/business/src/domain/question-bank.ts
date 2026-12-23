@@ -1,3 +1,5 @@
+/** @file Đọc kho và xử lý thay đổi ngân hàng theo quyền, version và receipt của từng thao tác. */
+
 import { withTransaction, type TransactionResult } from '../storage/database.js';
 import { OperationsRepository, type OperationReceipt } from '../storage/operations-repository.js';
 import { QuestionsRepository, type Question, type QuestionFilters } from '../storage/questions-repository.js';

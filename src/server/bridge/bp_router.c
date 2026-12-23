@@ -252,6 +252,7 @@ static BpRouteStatus apply_binding(BpRouter *router, ReactorTarget target, const
  */
 static BpRouteStatus route_response(BpRouter *router, ReactorTarget target, const cJSON *root, uint64_t epoch) {
     const cJSON *payload = cJSON_GetObjectItemCaseSensitive(root, "payload");
+    /* Bước 1: Tìm đúng vé qua target và request_id, rồi kiểm type và operation_id. */
     BpTicket *ticket = find_ticket(router, target, field_text(payload, "request_id"));
     if (!ticket || strcmp(ticket->type, field_text(payload, "type")) != 0 ||
         strcmp(ticket->operation_id, field_text(payload, "operation_id")) != 0) {
@@ -269,6 +270,8 @@ static BpRouteStatus route_response(BpRouter *router, ReactorTarget target, cons
     if (peer) {
         current_epoch = peer->epoch;
     }
+    /* Bước 2: Lọc response theo phiên hiện tại. ACK đổi phiên đi theo diện terminal
+     * vì binding có thể đã chuyển epoch trước khi ACK tới. */
     bool deliver = terminal || (epoch == current_epoch && !close_after_ack);
     ReactorSend result;
     if (deliver) {
@@ -280,6 +283,8 @@ static BpRouteStatus route_response(BpRouter *router, ReactorTarget target, cons
         return BP_INVALID;
     }
     release_ticket(router, ticket);
+    /* Bước 3: Trả credit kể cả khi bỏ response. Nếu cần đóng sau logout,
+     * chờ TCP đẩy ACK đã xếp hàng rồi mới đóng socket. */
     if (result == REACTOR_SENT && deliver && terminal && logout && close_after_ack) {
         reactor_close_after_flush(router->reactor, target, "UNAUTH_LIMIT");
     }

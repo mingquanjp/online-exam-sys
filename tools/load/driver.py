@@ -85,6 +85,7 @@ class Bot:
             raise RuntimeError('one request per bot')
         self.inflight = True
         self.response_payload_bytes = None
+        # Bước 1: Lượt gửi có request_id riêng; logical_id gom số liệu của các lần thử cùng việc.
         request_id = secrets.token_hex(16)
         if logical_id is None:
             logical_id = request_id
@@ -104,6 +105,7 @@ class Bot:
                 raise ValueError('invalid outgoing length')
             if self.writer is None or self.writer.is_closing():
                 raise OSError('stream unavailable')
+            # Bước 2: Ghi frame và dùng một timeout bao trọn drain lẫn lượt đọc.
             record['request_frame_bytes'] = 4 + len(payload)
             record['start_mono'] = time.monotonic()
             self.writer.write(struct.pack('!I', len(payload)) + payload)
@@ -113,6 +115,7 @@ class Bot:
                 await self.writer.drain()
                 return await self.read_response(request_id, kind, operation_id)
             reply = await asyncio.wait_for(exchange(), self.timeout)
+            # Bước 3: Phân loại kết quả để báo cáo tách ACK, lỗi dự kiến và kết quả chưa rõ.
             record['response_payload_bytes'] = self.response_payload_bytes
             record['effect'] = reply.get('effect')
             record['replayed'] = reply.get('replayed', False)

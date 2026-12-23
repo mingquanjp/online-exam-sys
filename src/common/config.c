@@ -1,3 +1,7 @@
+/** @file config.c
+ * @brief Đọc và kiểm cấu hình C trước khi thiết lập transport hoặc khởi chạy Node.
+ */
+
 #include "exam/config.h"
 #include "exam/validation.h"
 

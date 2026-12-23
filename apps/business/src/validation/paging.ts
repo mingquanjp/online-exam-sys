@@ -1,3 +1,5 @@
+/** @file Đọc cursor và giới hạn trang theo contract chung của API. */
+
 import { exactKeys, id, integer, nullableId, optionalInteger } from './schema.js';
 
 /**

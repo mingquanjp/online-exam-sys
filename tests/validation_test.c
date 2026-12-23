@@ -1,3 +1,7 @@
+/** @file validation_test.c
+ * @brief Đối chiếu guard byte và envelope C với vector giao thức dùng chung.
+ */
+
 #include "exam/validation.h"
 #include "exam/rx.h"
 

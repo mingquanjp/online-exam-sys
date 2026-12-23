@@ -1,3 +1,5 @@
+/** @file Giả lập Writable chậm để kiểm FIFO, credit và khoảng trống dành cho control. */
+
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { Writable } from 'node:stream';

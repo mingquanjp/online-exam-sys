@@ -1,3 +1,4 @@
+-- Snapshot thuộc về bài làm; receipt nối với thay đổi để phục vụ đối soát sau mất ACK.
 -- SCRUM-14: phần ngân hàng, bài làm và receipt của migration khởi tạo.
 -- FK ghép của bài thi trỏ tới roster. FK ghép của đáp án trỏ tới đúng câu trong đề.
 CREATE TABLE topics (
@@ -55,6 +56,8 @@ CREATE TABLE attempts (
     )
 ) STRICT;
 
+-- Chép câu hỏi và đáp án đúng vào bài để các thay đổi của ngân hàng về sau
+-- không làm lệch nội dung đề đã phát hoặc kết quả chấm.
 CREATE TABLE attempt_items (
     attempt_id INTEGER NOT NULL REFERENCES attempts(id) ON DELETE RESTRICT,
     position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 100),
@@ -73,6 +76,7 @@ CREATE TABLE attempt_items (
     UNIQUE (attempt_id, source_question_id)
 ) STRICT;
 
+-- Khóa ghép bảo đảm mỗi lựa chọn trỏ tới một vị trí có thật trong đúng bài.
 CREATE TABLE answers (
     attempt_id INTEGER NOT NULL,
     position INTEGER NOT NULL,
@@ -83,6 +87,7 @@ CREATE TABLE answers (
     FOREIGN KEY (attempt_id, position) REFERENCES attempt_items(attempt_id, position) ON DELETE RESTRICT
 ) STRICT;
 
+-- Phạm vi operation_id theo người dùng. Receipt lưu kết quả đủ cho lần đọc lại sau commit.
 CREATE TABLE operations (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     operation_id TEXT NOT NULL CHECK (length(operation_id) = 32 AND operation_id NOT GLOB '*[^0-9a-f]*'),

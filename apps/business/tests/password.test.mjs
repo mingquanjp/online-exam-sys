@@ -1,3 +1,5 @@
+/** @file Kiểm API mật khẩu hiện có và giới hạn queue với dữ liệu giả. */
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as turn } from 'node:timers/promises';

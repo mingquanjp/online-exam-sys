@@ -1,3 +1,5 @@
+/** @file Đăng ký handler IPC của Electron và chuyển lời gọi hợp lệ sang ClientBridge. */
+
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron';
 import { ClientBridge } from './client-bridge.js';
 import { assertIpcSource } from './ipc-validation.js';

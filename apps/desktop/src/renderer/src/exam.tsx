@@ -1,3 +1,5 @@
+/** @file Đọc đề, theo dõi lựa chọn đang lưu và điều phối nộp, đồng bộ bài sau gián đoạn. */
+
 import { useEffect, useRef, useState } from 'react';
 import { Breadcrumbs, type BreadcrumbLink } from './breadcrumbs';
 import type { AttemptItem, AttemptView, Choice, PendingOperation, RoomView, SavedAnswer } from '../../shared/desktop-api';
@@ -161,11 +163,13 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
 
     /** @brief So receipt trước rồi đọc snapshot mới, lặp lại nếu pending đổi trong lượt đọc. */
     async function sync(): Promise<void> {
+      // Mỗi lượt sync dùng một generation để callback cũ không ghi lên bài mới.
       while (current()) {
         const { items } = await api.getPendingOperations();
         if (!current()) {
           return;
         }
+        // Bước 1: Tra receipt cho thao tác mất ACK trước khi tải lại bài.
         const pending = examOperations(items, attemptId);
         const unresolved: PendingOperation[] = [];
         const withoutReceipt: PendingOperation[] = [];
@@ -187,6 +191,8 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
         if (!current()) {
           return;
         }
+        // Bước 2: Lấy snapshot sau đối soát, rồi đọc lại sổ pending. Nếu sổ đổi
+        // giữa hai lượt đọc thì lấy lại cả hai để tránh ghép hai thời điểm.
         const view = await readExam(attemptId, current);
         if (view === null) {
           continue;
@@ -206,6 +212,8 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
           watchedPending = null;
           continue;
         }
+        // Bước 3: Ghép dữ liệu đã lưu với lựa chọn còn UNKNOWN. Chỉ gợi ý retry
+        // khi revision vẫn khớp, hoặc khi nộp mà đã hết save chưa xác nhận.
         const pendingSaves = unresolved.filter((item) => item.type === 'answer.save');
         const open = view.attempt.state === 'OPEN';
         const savedRows = new Map(view.answers.map((answer) => [answer.position, answer]));
@@ -313,6 +321,8 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
         drafts.get(at)?.state === 'unknown' || drafts.get(at)?.state === 'rejected') {
       return;
     }
+    // Mỗi câu có một lượt lưu đang bay. Click mới thay ý định, còn ACK phải
+    // được áp cho đúng lựa chọn đã gửi để lấy revision của lần kế tiếp.
     desired.current.set(at, choice);
     setDrafts((rows) => new Map(rows).set(at, { choice, state: 'saving' }));
     if (flight.current.has(at)) {

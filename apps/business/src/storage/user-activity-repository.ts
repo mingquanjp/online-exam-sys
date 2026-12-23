@@ -1,3 +1,5 @@
+/** @file Đọc và thay đổi chỗ hoạt động đang giữ cho từng người dùng. */
+
 import {
   bindId, prepareWrite, requireTransaction, type ActivityRef, type DbId, type DbReadContext,
 } from './storage-types.js';

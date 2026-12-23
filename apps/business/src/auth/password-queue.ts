@@ -1,3 +1,5 @@
+/** @file Giới hạn số tác vụ mật khẩu chạy và chờ để auth không chiếm hết tài nguyên của Node. */
+
 import { performance } from 'node:perf_hooks';
 import { hashPassword, passwordBuffer, verifyPassword } from './password.js';
 
@@ -29,6 +31,7 @@ async function runPassword(work: PasswordWork): Promise<PasswordResult> {
   return { status: 'verified', matches: await verifyPassword(work.password, work.encoded) };
 }
 
+/** Sở hữu buffer của job, slot chờ và slot đang chạy cho đến khi hoàn tất hoặc hủy. */
 export class PasswordQueue {
   private readonly jobs = new Map<symbol, Job>();
   private readonly waiting: Job[] = [];

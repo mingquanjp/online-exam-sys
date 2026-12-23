@@ -1,3 +1,5 @@
+/** @file Điều khiển clock và transaction để kiểm deadline và thời điểm giữ/giải phóng activity. */
+
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

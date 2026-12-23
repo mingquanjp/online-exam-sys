@@ -1,3 +1,5 @@
+/** @file Điều phối message BP, completion xác thực và deadline theo từng lượt event loop. */
+
 import { loadMetric, loadPeak, withLoadRequest } from './load-metrics.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { DeadlineTimers } from '../domain/deadline-timers.js';
@@ -57,6 +59,7 @@ export function requestError(code: string): RequestReply {
     error: { code, message: 'Không thể thực hiện yêu cầu.', retry_after_ms: null, details: {} } };
 }
 
+/** Sở hữu context kết nối, FIFO công việc và các request còn chờ completion. */
 export class BusinessDispatcher {
   readonly timers: DeadlineTimers;
   private readonly contexts = new Map<string, ConnectionContext>();
@@ -283,8 +286,10 @@ export class BusinessDispatcher {
     this.scheduled = undefined;
     this.executing = true;
     try {
+      // Bước 1: Xử lý hạn đã tới trước khi lấy công việc kế tiếp từ FIFO.
       this.timers.runDue();
       const work = this.queue.shift();
+      // Bước 2: Chạy một message BP hoặc completion còn khớp với request giữ chỗ.
       if (work !== undefined) {
         if ('message' in work) {
           try {
@@ -310,6 +315,7 @@ export class BusinessDispatcher {
           }
         }
       }
+      // Bước 3: Kiểm transaction đã đóng trước khi nhường event loop.
       if (this.db.isTransaction) {
         throw new Error('Handler left transaction open');
       }
@@ -388,7 +394,7 @@ export class BusinessDispatcher {
           throw new Error('Handler must be synchronous');
         }
       } else if (SUPPORTED_TYPES.has(request.type)) {
-        // Handler chưa được nối ở ticket nền: không dựng dữ liệu thành công giả.
+        // Nếu runtime chưa gắn handler cho lệnh đã biết, trả lỗi nội bộ để caller biết lệnh chưa chạy.
         this.complete(pending, requestError('INTERNAL_ERROR'));
       } else {
         this.complete(pending, requestError('INVALID_ARGUMENT'));

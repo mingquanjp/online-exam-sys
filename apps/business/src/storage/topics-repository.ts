@@ -1,3 +1,5 @@
+/** @file Đọc và ghi chủ đề ngân hàng, giữ kiểm tra version ở mức câu lệnh. */
+
 import { bindId, prepareWrite, requireTransaction, type DbId, type DbReadContext } from './storage-types.js';
 
 export type Topic = { topic_id: DbId; name: string; active: boolean; version: number };

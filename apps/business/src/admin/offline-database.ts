@@ -1,3 +1,5 @@
+/** @file Xác nhận đường dẫn và file khóa kế thừa từ launcher trước khi công cụ offline mở DB. */
+
 import { fstatSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { loadServerConfig } from '../config/config.js';

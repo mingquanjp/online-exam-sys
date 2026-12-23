@@ -1,3 +1,5 @@
+/** @file Đo thời lượng tác vụ auth bằng queue hiện có trên dữ liệu giả, tách khỏi bài đo toàn hệ thống. */
+
 import { performance } from 'node:perf_hooks';
 import { PasswordQueue } from '../apps/business/dist/auth/password-queue.js';
 import { SCRYPT_PROFILE } from '../apps/business/dist/auth/password.js';

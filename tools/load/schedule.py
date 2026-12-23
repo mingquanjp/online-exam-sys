@@ -170,6 +170,7 @@ class Schedule:
         read không được gọi request song song. Lỗi làm các slot tiếp theo bị lỡ,
         không tự replay mutation hoặc đoán revision sau UNKNOWN.
         """
+        # Bước 1: Đợi các bot cùng sẵn sàng để mọi offset dùng chung mốc t0.
         await self.ready(remaining_ms)
         events = self.timeline(bot.bot_id)
         active = None
@@ -197,6 +198,7 @@ class Schedule:
                 bot.measurement = {}
 
         try:
+            # Bước 2: Bám mốc tuyệt đối. Một lượt chậm không đẩy cả lịch về sau.
             for offset, label, index in events:
                 due = self.t0 + offset
                 await asyncio.sleep(max(0, due - time.monotonic()))
@@ -215,6 +217,7 @@ class Schedule:
                 else:
                     row['status'] = 'RUNNING'
                     active = asyncio.create_task(execute(label, index, row))
+            # Bước 3: Hết cửa sổ phát lệnh thì chỉ đợi tác vụ đang chạy, trong hạn drain.
             await asyncio.sleep(max(0, self.t0 + self.duration - time.monotonic()))
             if active is not None:
                 try:

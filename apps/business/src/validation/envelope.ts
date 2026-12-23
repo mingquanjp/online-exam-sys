@@ -1,3 +1,5 @@
+/** @file Kiểm metadata và chiều của message NET, IPC và BP; từng use case kiểm body của mình. */
+
 import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
 import {

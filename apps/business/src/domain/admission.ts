@@ -1,3 +1,5 @@
+/** @file Dùng ngân sách dữ liệu và dung lượng đĩa để quyết định nhận thao tác mới theo loại lệnh. */
+
 import { statfsSync, statSync } from 'node:fs';
 import { WRITE_TYPES } from '../validation/envelope.js';
 

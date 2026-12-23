@@ -191,6 +191,7 @@ TxDrainResult tx_drain(TxQueue *queue, int fd, size_t byte_budget) {
     size_t sent = 0;
     unsigned int interrupts = 0;
     while (tx_pending(queue) && sent < byte_budget) {
+        /* Bước 1: Tiếp tục từ offset đã gửi của đầu FIFO, trong số byte còn lại của lượt. */
         struct TxEntry *entry = queue->head;
         size_t remaining = entry->frame.len - entry->offset;
         size_t available = byte_budget - sent;
@@ -215,6 +216,7 @@ TxDrainResult tx_drain(TxQueue *queue, int fd, size_t byte_budget) {
             return (TxDrainResult){sent, TX_PEER_ERROR, EIO};
         }
 
+        /* Bước 2: Ghi nhận tiến độ; chỉ trả chỗ cho queue sau khi hết cả frame. */
         interrupts = 0;
         sent += (size_t)written;
         entry->offset += (size_t)written;

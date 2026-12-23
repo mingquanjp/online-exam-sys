@@ -1,3 +1,5 @@
+/** @file Đưa log JSONL đã kiểm metadata ra stderr qua queue hữu hạn, độc lập với dữ liệu BP. */
+
 import type { Writable } from 'node:stream';
 import { LOAD_STAGES, type LoadStage } from './load-metrics.js';
 import { enumeration, exactKeys, hexId, id, integer } from '../validation/schema.js';

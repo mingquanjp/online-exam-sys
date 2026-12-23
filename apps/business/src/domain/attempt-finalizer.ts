@@ -1,3 +1,5 @@
+/** @file Chốt bài và tính điểm từ snapshot; caller điều phối transaction và thời điểm công bố. */
+
 import type { TransactionResult } from '../storage/database.js';
 import { RoomMembersRepository } from '../storage/room-members-repository.js';
 import { RoomsRepository } from '../storage/rooms-repository.js';
@@ -43,6 +45,7 @@ function outcome(attemptId: DbId, at: number, reason: Reason, correct: number, t
     score: makeScore(correct, total) };
 }
 
+/** Ghi điểm và trạng thái chốt vào DB; room hoặc submit quyết định scope transaction. */
 export class AttemptFinalizer {
   private readonly byId;
   private readonly roomAttempts;

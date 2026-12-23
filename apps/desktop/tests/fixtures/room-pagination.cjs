@@ -1,3 +1,5 @@
+/** @file Dựng danh sách phòng nhiều trang để kiểm cursor khi đi tới và quay lại. */
+
 const assert = require('node:assert/strict');
 
 /**

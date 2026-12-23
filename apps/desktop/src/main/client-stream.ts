@@ -1,3 +1,5 @@
+/** @file Đóng và tách frame IPC với client C; quản lý queue ghi và đọc diagnostics riêng. */
+
 import type { Readable, Writable } from 'node:stream';
 import { decodeEnvelope } from '../../../business/src/validation/envelope.js';
 import { channelLimits } from '../../../business/src/validation/strict-json.js';
@@ -20,6 +22,7 @@ export function encodeIpc(value: unknown): Buffer {
   return buffer;
 }
 
+/** Tách frame trên Readable và giới hạn số message đưa sang bridge trong một lượt. */
 export class IpcInput {
   private readonly header = Buffer.alloc(HEADER);
   private headerUsed = 0;
@@ -160,6 +163,7 @@ export class IpcInput {
 
 interface OutputItem { buffer: Buffer; onForwarded: () => void }
 
+/** Giữ buffer ghi cho đến callback của Writable, tiếp tục khi pipe phát drain. */
 export class IpcOutput {
   private readonly queue: OutputItem[] = [];
   private bytes = 0;

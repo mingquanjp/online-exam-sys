@@ -1,3 +1,5 @@
+/** @file Relay loopback điều khiển thời điểm chuyển dữ liệu để thử ngắt mạng và mất ACK. */
+
 import { createServer, createConnection } from 'node:net';
 
 /**

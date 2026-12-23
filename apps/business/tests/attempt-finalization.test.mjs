@@ -1,3 +1,5 @@
+/** @file Kiểm chấm từ snapshot, nộp lại và tính nguyên tử khi chốt bài của cả roster. */
+
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

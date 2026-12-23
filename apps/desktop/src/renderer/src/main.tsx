@@ -1,3 +1,5 @@
+/** @file Điểm vào React, điều phối trạng thái tài khoản và màn hình phòng, bài, ngân hàng, kết quả. */
+
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ClientStatus, CurrentState, RoomConfig } from '../../shared/desktop-api';
@@ -107,6 +109,7 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
       let recoveredPractice: string | null = null;
       while (!disposed) {
         pendingChanged = false;
+        // Bước 1: Đọc trạng thái server giữa hai lần đọc sổ pending trong main.
         const before = await api.getPendingOperations();
         if (disposed) {
           return;
@@ -144,6 +147,7 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
             continue;
           }
         }
+        // Bước 2: Đối soát lượt bắt đầu luyện tập chưa rõ kết quả trước khi cho thử lại.
         const pendingStart = writesAfter.find((item) => item.type === 'practice.start');
         let retryId: string | null = null;
         if (pendingStart?.status === 'UNKNOWN' && pendingStart.operation_id !== null) {
@@ -160,6 +164,7 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
             retryId = pendingStart.operation_id;
           }
         }
+        // Bước 3: Cập nhật UI theo snapshot cùng người dùng và sổ thao tác vừa kiểm.
         setRetryPracticeId(retryId);
         setPracticePending(pendingStart !== undefined);
         if (reply.body.activity.kind === 'PRACTICE') {

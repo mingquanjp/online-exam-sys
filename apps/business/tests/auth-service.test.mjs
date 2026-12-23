@@ -1,3 +1,5 @@
+/** @file Kiểm vòng đời tài khoản và thứ tự binding/ACK qua dispatcher với DB tạm. */
+
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

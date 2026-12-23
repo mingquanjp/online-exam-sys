@@ -1,3 +1,5 @@
+/** @file Đóng frame Node → C và giữ thứ tự qua Writable, kể cả lúc pipe báo backpressure. */
+
 import type { Writable } from 'node:stream';
 import { bpEnvelope } from '../validation/envelope.js';
 import { enumeration, ValidationError } from '../validation/schema.js';
@@ -43,6 +45,7 @@ export function encodeBpOutput(message: unknown): BpOutputFrame {
   return { kind, buffer };
 }
 
+/** Tính cả frame Writable đang giữ vào ngân sách; write callback trả lại phần chỗ đó. */
 export class BpOutputQueue {
   private readonly queued: BpOutputFrame[] = [];
   private readonly control = { frames: 0, bytes: 0 };

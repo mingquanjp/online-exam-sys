@@ -1,3 +1,5 @@
+/** @file Vòng đời cửa sổ Electron và tiến trình con, gồm khởi động, thông báo đổi state và dọn kênh. */
+
 import { app, BrowserWindow, ipcMain, session } from 'electron';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';

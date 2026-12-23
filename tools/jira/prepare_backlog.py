@@ -163,7 +163,7 @@ def main():
         selected = [ticket for ticket in tickets
                     if not args.sprint or ticket['sprint_alias'] == args.sprint]
         referenced_epics = {ticket['epic_source_id'] for ticket in selected}
-        # Exclusive create avoids silently replacing a prepared/reviewed artifact.
+        # Mở theo chế độ tạo mới để tránh ghi đè manifest đã chuẩn bị hoặc đã review.
         with args.manifest.open('x', encoding='utf-8') as handle:
             json.dump({'schema_version': 1, 'status': 'LOCAL_DRAFT_NOT_IMPORTED',
                        'target_site': 'https://ltm-project.atlassian.net',

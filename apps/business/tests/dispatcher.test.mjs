@@ -1,3 +1,5 @@
+/** @file Kiểm thứ tự FIFO, lượt nhường event loop và completion khi kết nối cũ đã đóng. */
+
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

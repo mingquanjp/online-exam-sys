@@ -1,3 +1,5 @@
+/** @file Mở lại DB thử để kiểm migration, schema và rollback trước khi bàn giao kết nối. */
+
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

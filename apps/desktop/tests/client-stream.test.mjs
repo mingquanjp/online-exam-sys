@@ -1,3 +1,5 @@
+/** @file Dùng stream giả lập để kiểm ghép frame, backpressure và giải phóng buffer IPC. */
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough, Writable } from 'node:stream';

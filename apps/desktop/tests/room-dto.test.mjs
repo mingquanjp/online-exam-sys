@@ -1,3 +1,5 @@
+/** @file Kiểm DTO phòng và kết quả ở ranh giới main bằng ID lớn, cursor và trường dư. */
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { commandBody, publicReply, publicUser } from '../.test-output/apps/desktop/src/main/client-dto.js';

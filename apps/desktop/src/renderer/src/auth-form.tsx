@@ -1,3 +1,5 @@
+/** @file Form đăng nhập/đăng ký và ánh xạ lỗi xác thực thành thông báo trên màn hình. */
+
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Reply } from '../../shared/desktop-api';
 

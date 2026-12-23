@@ -1,3 +1,5 @@
+/** @file Kiểm receipt được lưu cùng thay đổi, tra replay đúng quyền và ngân sách admission. */
+
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

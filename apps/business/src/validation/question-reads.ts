@@ -1,3 +1,5 @@
+/** @file Khai báo mức độ khó và kiểm bộ lọc khi đọc danh sách câu hỏi. */
+
 import { boolean, enumeration, exactKeys, nullableId, optionalInteger } from './schema.js';
 
 export const DIFFICULTIES = ['EASY', 'MEDIUM', 'HARD'] as const;

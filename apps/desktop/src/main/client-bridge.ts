@@ -1,3 +1,5 @@
+/** @file Quản lý tiến trình client C và sổ pending ở Electron main để sống qua lượt reload renderer. */
+
 import { ROOM_WRITES } from './room-dto.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -37,6 +39,7 @@ export function localFailure(request: Pick<Reply, 'request_id' | 'operation_id' 
       retry_after_ms: null, details: {} } };
 }
 
+/** Giữ context theo user và server instance, kèm trạng thái child, request và ACK IPC. */
 export class ClientBridge {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly input: IpcInput;
@@ -153,6 +156,8 @@ export class ClientBridge {
 
   /** @brief Dùng chung đường gửi IPC; retry chỉ nhận từ registry nội bộ. */
   private send(type: Command, value: unknown, retry?: Pending, receiptScope?: 'exam' | 'bank' | 'practice'): Promise<Reply> {
+    // Bước 1: Kiểm lệnh và tạo request_id cho lần gửi này. Retry giữ operation_id
+    // để server nhận ra cùng một thao tác dù request_id đã đổi.
     enumeration(type, COMMANDS, 'type');
     const roomWrite = ROOM_WRITES.includes(type as (typeof ROOM_WRITES)[number]);
     const ref = { request_id: randomBytes(16).toString('hex'), operation_id: null as string | null, type };
@@ -175,6 +180,7 @@ export class ClientBridge {
     if (examWrite || roomWrite || bankWrite || practiceStart) {
       ref.operation_id = retry?.item.operation_id ?? randomBytes(16).toString('hex');
     }
+    // Bước 2: Xét vòng đời bridge, quyền và các thao tác đang chờ trước khi đưa byte vào pipe.
     if (this.failed || this.exited || this.state.bridge !== 'READY' || (this.closing && type !== 'local.shutdown')) {
       return Promise.resolve(localFailure(ref, 'LOCAL_BRIDGE_CLOSED'));
     }
@@ -234,6 +240,7 @@ export class ClientBridge {
       }
       receiptFor = this.pending.get(tracked.request_id);
     }
+    // Bước 3: Đóng frame và giữ metadata trong main để đối chiếu ACK hoặc receipt sau này.
     const buffer = encodeIpc({ v: 1, kind: 'request', ...ref, body });
     let timeout = 7000;
     if (type === 'auth.register' || type === 'auth.login') {
@@ -399,6 +406,8 @@ export class ClientBridge {
       this.finish(p, localFailure(p.item, 'LOCAL_CONNECTION_LOST', effect));
       return;
     }
+    // Receipt xác nhận lần ghi cũ khi sai lệch context đã được lọc. Chỉ xóa
+    // mục UNKNOWN sau khi loại lệnh và tài nguyên khớp thao tác đang đối soát.
     if (reply.ok && p.receiptFor && reply.body?.found === true) {
       const tracked = p.receiptFor.item;
       const receipt = reply.body.receipt as ExamReceipt | BankReceipt | PracticeReceipt;

@@ -1,3 +1,5 @@
+/** @file Dựng nguồn kết quả nhiều trang để kiểm vị trí, nút chuyển trang và thao tác quay lại. */
+
 const assert = require('node:assert/strict');
 
 /**

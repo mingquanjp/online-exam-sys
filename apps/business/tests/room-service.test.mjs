@@ -1,3 +1,5 @@
+/** @file Dựng phòng với SQLite và clock điều khiển để kiểm roster, deadline, state và receipt. */
+
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

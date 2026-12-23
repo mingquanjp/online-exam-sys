@@ -16,7 +16,7 @@ from import_sprint1 import (
 
 BOARD = 1
 AGILE = '/rest/agile/1.0'
-# Providers precede consumers. A and B pick the first ready task assigned to them.
+# Ticket cung cấp đầu vào đứng trước ticket phụ thuộc; mỗi người lấy việc đầu tiên đã đủ đầu vào.
 ORDER = (
     1, 5, 2, 3, 4, 44, 45, 6, 47, 8, 51, 14, 46, 9, 48, 10, 49,
     11, 50, 12, 7, 13, 16, 23, 15, 54, 55, 17, 56, 18, 53, 19, 20,
@@ -132,8 +132,8 @@ def run(jira, records, mode, import_state, rank_path, order=None):
         return
     state = {'board_id': BOARD, 'rank_field_id': rank_id,
              'mapping': mapping, 'desired': expected, 'pending': None}
-    # Each operation places a task immediately before the next desired task.
-    # Processing backwards builds an ordered suffix and supports read-first resume.
+    # Mỗi lần đặt một ticket ngay trước ticket kế tiếp theo thứ tự đích.
+    # Đi từ cuối về đầu để tạo phần đuôi đã đúng thứ tự, có thể đọc lại khi tiếp tục.
     for index in range(len(expected) - 2, -1, -1):
         key, anchor = expected[index:index + 2]
         actual = ranked(jira, mapping, issues, rank_id)

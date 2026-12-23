@@ -1,3 +1,5 @@
+/** @file Đọc từng trang chi tiết của bài đã công bố kết quả. */
+
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AttemptItem, ResultItem } from '../../shared/desktop-api';
 

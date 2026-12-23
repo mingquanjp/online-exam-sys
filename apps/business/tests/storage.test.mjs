@@ -1,3 +1,5 @@
+/** @file Áp dụng DDL thật vào DB thử để kiểm ràng buộc và quan hệ giữa các bảng. */
+
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';

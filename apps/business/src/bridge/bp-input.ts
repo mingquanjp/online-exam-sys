@@ -1,3 +1,5 @@
+/** @file Đọc frame C → Node từ pipe, kiểm envelope rồi giao lần lượt cho dispatcher. */
+
 import type { Readable } from 'node:stream';
 import { decodeEnvelope } from '../validation/envelope.js';
 import { channelLimits } from '../validation/strict-json.js';
@@ -9,6 +11,7 @@ const READ_BUDGET = 64 * 1024;
 const FRAME_BUDGET = 16;
 const INPUT_KINDS = ['init', 'opened', 'request', 'closed', 'event_credit', 'shutdown'];
 
+/** Giữ byte chưa đủ frame giữa các lượt đọc và trả lỗi terminal cho runtime khi stream không thể dùng tiếp. */
 export class BpInput {
   private readonly header = Buffer.alloc(HEADER_BYTES);
   private headerUsed = 0;

@@ -1,3 +1,5 @@
+/** @file Cung cấp hai mốc thời gian: monotonic để xét hạn trong tiến trình, UTC để lưu và hiển thị. */
+
 import { requireTransaction, type Tx } from '../storage/storage-types.js';
 
 export interface ClockReading {

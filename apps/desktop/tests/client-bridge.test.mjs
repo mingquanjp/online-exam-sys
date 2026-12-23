@@ -1,3 +1,5 @@
+/** @file Chạy main bridge với child fixture để kiểm lifecycle và sổ pending qua reload hoặc mất ACK. */
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay, setImmediate as tick } from 'node:timers/promises';

@@ -45,6 +45,7 @@ RxResult rx_feed(RxState *state, const void *data, size_t len,
             return result;
         }
 
+        /* Bước 1: Gom đủ header qua các lượt đọc rồi kiểm độ dài trước khi cấp phát. */
         if (state->header_used < HEADER_BYTES) {
             size_t count = HEADER_BYTES - state->header_used;
             if (count > len - result.consumed) {
@@ -76,6 +77,7 @@ RxResult rx_feed(RxState *state, const void *data, size_t len,
             }
         }
 
+        /* Bước 2: Chỉ lấy phần payload còn thiếu. Phần dư có thể là đầu frame kế tiếp. */
         size_t count = state->payload_len - state->payload_used;
         if (count > len - result.consumed) {
             count = len - result.consumed;
