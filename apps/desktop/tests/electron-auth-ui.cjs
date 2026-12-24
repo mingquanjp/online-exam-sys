@@ -16,6 +16,7 @@ const mode = process.argv[3];
 const recovery = process.env.EXAM_RECOVERY_TEST === '1';
 const bankPagination = process.env.EXAM_BANK_PAGINATION_TEST === '1';
 const bankForm = process.env.EXAM_BANK_FORM_TEST === '1';
+const bankCsv = process.env.EXAM_BANK_CSV_TEST === '1';
 const node = process.argv[2];
 let activityText = 'Chọn phòng bên dưới hoặc bắt đầu luyện tập.';
 let logoutText = 'Máy chủ đã xác nhận thu hồi phiên';
@@ -697,7 +698,7 @@ app.whenReady().then(async () => {
   };
   removeIpc = bindDesktopIpc(ipcMain, bridge, () => ({ contents: window.webContents, url }));
   await window.loadFile(html);
-  if (bankPagination || bankForm) {
+  if (bankPagination || bankForm || bankCsv) {
     await waitFor(() => has('Đã kết nối máy chủ'));
     if (bankForm) {
       const registered = await bridge.request('auth.register', {
@@ -708,7 +709,11 @@ app.whenReady().then(async () => {
     await fill({ username: 'seed_admin', password: 'fixture-admin-pass' });
     await click('Đăng nhập');
     await waitFor(() => window.webContents.executeJavaScript('document.querySelectorAll(".bank-table tbody tr").length > 0'));
-    if (bankForm) {
+    if (bankCsv) {
+      step = 'CSV import';
+      const { checkCsvImport } = require('./fixtures/question-csv.cjs');
+      await checkCsvImport({ window, bridge, relay, clickBank, select, fill, has, waitFor, node, dbPath: resolve(directory, 'exam.sqlite3') });
+    } else if (bankForm) {
       await checkBankForms();
       await checkAdminRecovery();
     } else {

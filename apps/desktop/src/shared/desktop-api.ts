@@ -1,3 +1,5 @@
+import type { CsvPreview } from './question-csv';
+
 /* Chỉ khai báo DTO public; renderer/preload không import module Node. */
 export interface User {
   user_id: string;
@@ -186,6 +188,7 @@ export interface DesktopAPI {
   listAdminTopics(input: { active: boolean | null; after_id: string | null; limit?: number }): Promise<BodyReply<Page<AdminTopic>>>;
   createTopic(input: { name: string }): Promise<Reply>;
   updateTopic(input: TopicUpdate): Promise<Reply>;
+  previewQuestionCsv(input: { text: string; topic_id: string; active: boolean }): Promise<CsvPreview>;
   createQuestion(input: QuestionDraft): Promise<Reply>;
   updateQuestion(input: QuestionUpdate): Promise<Reply>;
   getBankReceipt(input: { operation_id: string }): Promise<BodyReply<{ found: boolean; receipt: BankReceipt | null }>>;
@@ -228,6 +231,7 @@ export const CHANNELS = {
   listAdminTopics: 'exam:listAdminTopics',
   createTopic: 'exam:createTopic',
   updateTopic: 'exam:updateTopic',
+  previewQuestionCsv: 'exam:preview-question-csv',
   createQuestion: 'exam:createQuestion',
   updateQuestion: 'exam:updateQuestion',
   getBankReceipt: 'exam:getBankReceipt',

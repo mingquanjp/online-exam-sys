@@ -63,7 +63,7 @@ trạng thái bằng chứng ở [review sau kickoff](research/post-kickoff-revi
 | --- | --- | --- |
 | FR-01 | Tài khoản và phiên | Đăng ký, đăng nhập, đăng xuất, nhận diện người dùng và xác thực lại khi khôi phục kết nối. |
 | FR-02 | Phân quyền | Server kiểm tra quyền với từng thao tác tài khoản, phòng, ngân hàng, bài làm và kết quả. |
-| FR-03 | Ngân hàng | Admin thêm, sửa, ngừng sử dụng câu hỏi; phân loại chủ đề và độ khó. |
+| FR-03 | Ngân hàng | Admin thêm, sửa, ngừng sử dụng câu hỏi; phân loại chủ đề và độ khó; nhập CSV có kiểm lỗi và xem trước. |
 | FR-04 | Cấu hình phòng | Lấy chủ đề/số câu khả dụng, chọn số câu từng độ khó và thời lượng; từ chối cấu hình không đủ câu. |
 | FR-05 | Danh sách và tham gia | Xem phòng cùng trạng thái, tham gia phòng chưa bắt đầu, vào phòng chờ; thành viên thường được rời trước khi thi. |
 | FR-06 | Điều khiển thi | Chủ hủy khi chờ, bắt đầu/kết thúc sớm khi thi; server tự hủy phòng chờ sau 30 phút và quản lý thời hạn thi riêng. |
@@ -80,7 +80,7 @@ trạng thái bằng chứng ở [review sau kickoff](research/post-kickoff-revi
 - Quy mô 500 hoặc 1.000 thí sinh; đây không phải chỉ tiêu thầy chốt cho nhóm.
 - Khôi phục nguyên trạng bài đang thi sau server crash/restart.
 - Câu hỏi ảnh/audio/video, chạy mã nguồn hoặc AI chấm bài.
-- Nhập ngân hàng hàng loạt bằng CSV/Excel. Thêm bằng form nằm trong phạm vi.
+- Nhập trực tiếp Excel (.xlsx), cập nhật đè hoặc tự gộp câu trùng khi nhập file.
 - Chống gian lận tuyệt đối trên thiết bị do thí sinh kiểm soát.
 - Mọi đề khác nhau hoàn toàn, hoặc không trùng câu giữa các thí sinh.
 - Nhiều server, chuyển dự phòng hoặc cân bằng tải.
@@ -88,6 +88,30 @@ trạng thái bằng chứng ở [review sau kickoff](research/post-kickoff-revi
 
 Không tự bổ sung các phần này để tìm điểm nâng cao. Mở rộng chỉ sau khi phần đã
 cam kết hoạt động đúng và nhóm quyết định thay đổi phạm vi.
+
+### 2.3. Nhập CSV vào ngân hàng (bổ sung đã duyệt)
+
+ADMIN chọn một chủ đề, checkbox **Cho phép sử dụng các câu hỏi sau khi nhập**
+(mặc định bật), rồi chọn CSV UTF-8 tối đa 1 MiB/100 câu. Mẫu gồm 7 cột cố định:
+Nội dung, A, B, C, D, Đáp án đúng, Độ khó. Đọc BOM, dấu phẩy, ngoặc kép escape
+và xuống dòng trong ô; độ khó Dễ/Trung bình/Khó (hoặc EASY/MEDIUM/HARD), đáp án
+A/B/C/D. Số câu trong lỗi là thứ tự bản ghi sau header, không phải dòng vật lý.
+
+Desktop kiểm toàn bộ file bằng validator câu hỏi hiện có, hiện bảng xem trước
+5 câu/trang, phương án mở theo từng câu và lọc câu lỗi. Có lỗi thì chưa cho nhập;
+người dùng sửa file và chọn lại. Không sửa bảng tại chỗ hay bỏ qua câu lỗi.
+Checkbox ánh xạ vào `active`; server vẫn kiểm quyền/chủ đề mỗi lần ghi.
+
+Sau xác nhận, gửi tuần tự qua `admin.question.create`, không có transaction cho
+cả file. Hiện số câu đã được server xác nhận; lỗi thì dừng ở câu đang xử lý,
+không hoàn tác câu đã commit. UNKNOWN chỉ tiến sau khi `operation.get` xác nhận
+receipt; chưa tìm thấy receipt không được suy ra chưa ghi hoặc tự gửi lại bằng
+operation ID mới. Không thêm API NET/import, không thay giới hạn frame hay quota.
+
+Tiến độ nằm trong bộ nhớ App, giữ qua reconnect cùng user/server. Đăng xuất,
+đổi user/server hoặc tải lại/đóng cửa sổ làm mất đợt nhập local; pending bridge
+và câu đã ghi giữ cơ chế hiện có. Không hứa khôi phục toàn bộ đợt nhập sau reload.
+Nhập lại file là một đợt thêm mới, có thể tạo câu trùng; UI cảnh báo trước khi nhập.
 
 ## 3. Thuật ngữ và quyền
 

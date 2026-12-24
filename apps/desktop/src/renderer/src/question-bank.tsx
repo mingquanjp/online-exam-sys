@@ -6,6 +6,8 @@ import { BankEditorForm, difficultyLabels, type BankEditor } from './bank-editor
 import { useNotice } from './use-notice';
 import { Breadcrumbs, type BreadcrumbLink } from './breadcrumbs';
 import './question-bank.css';
+import { QuestionCsvImport } from './question-csv-import';
+import type { CsvImportController } from './use-csv-import';
 
 type Filters = Pick<QuestionFilter, 'topic_id' | 'difficulty' | 'active'>;
 const allFilters: Filters = { topic_id: null, difficulty: null, active: null };
@@ -17,9 +19,10 @@ const fieldLabels: Record<string, string> = { name: 'Tên chủ đề', topic_id
 /**
  * @brief Hiển thị ngân hàng và form quản trị sau khi App xác nhận phiên ADMIN.
  * @param api Các API theo tên cố định qua preload Electron.
+ * @param csvImport Đợt nhập CSV do App giữ qua reconnect; không thay sổ pending của main.
  * @returns Danh sách/form ngân hàng với điều hướng nội bộ và recovery hiện có.
  */
-export function QuestionBank({ api }: { api: DesktopAPI }) {
+export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: CsvImportController }) {
   const [request, setRequest] = useState({ filters: allFilters, cursors: [null] as (string | null)[], scrollTop: 0 as number | null });
   const query = request.filters;
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -328,6 +331,15 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
     breadcrumbCurrent = `${action} ${target}`;
   }
 
+  if (csvImport.state !== null) {
+    return <section className="bank">
+      <QuestionCsvImport controller={csvImport} topics={topics} onClose={() => {
+        csvImport.reset();
+        reload();
+      }} />
+    </section>;
+  }
+
   return (
     <section className="bank" aria-labelledby="bank-title">
       <header className="bank-heading">
@@ -409,6 +421,8 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
                 savedScroll.current = window.scrollY;
                 setShowTopics(true);
               }}>Quản lý chủ đề</button>
+              <button className="bank-button" disabled={busy || pending !== null || topicError || topics.length === 0}
+                onClick={csvImport.open}>Nhập CSV</button>
               <button className="bank-button primary" disabled={busy || pending !== null || topics.length === 0}
                 onClick={() => openEditor({ kind: 'question', item: null })}>Thêm câu hỏi</button>
               <button type="button" className="bank-button bank-refresh" aria-label="Làm mới" onClick={reload} disabled={busy}><span aria-hidden="true">↻</span> Làm mới</button>
@@ -437,8 +451,8 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
                 read({ ...query, active });
               }}>
                 <option value="">Tất cả trạng thái</option>
-                <option value="true">Đang dùng</option>
-                <option value="false">Ngừng dùng</option>
+                <option value="true">Cho phép sử dụng</option>
+                <option value="false">Tạm ngừng sử dụng</option>
               </select>
             </label>
             <button type="button" className="bank-button bank-clear" disabled={!filtered} onClick={() => read(allFilters)}>Xóa bộ lọc</button>
@@ -454,7 +468,7 @@ export function QuestionBank({ api }: { api: DesktopAPI }) {
                 <td role="cell" className="bank-question"><span className="bank-question-icon" aria-hidden="true">▤</span><div><span className="bank-id">#{item.question_id.padStart(3, '0')}</span><p>{item.prompt}</p></div></td>
                 <td role="cell" className="bank-topic"><span aria-hidden="true" />{names.get(item.topic_id) ?? `Chủ đề #${item.topic_id}`}</td>
                 <td role="cell" className="bank-difficulty"><span className={`bank-chip ${item.difficulty.toLowerCase()}`}>{difficultyLabels[item.difficulty]}</span></td>
-                <td role="cell" className="bank-activity"><span className={`bank-chip ${item.active ? 'active' : 'inactive'}`}>{item.active ? 'Đang dùng' : 'Ngừng dùng'}</span></td>
+                <td role="cell" className="bank-activity"><span className={`bank-chip ${item.active ? 'active' : 'inactive'}`}>{item.active ? 'Cho phép sử dụng' : 'Tạm ngừng sử dụng'}</span></td>
                 <td role="cell"><button className="bank-button" disabled={busy || pending !== null}
                   aria-label={'Sửa câu hỏi ' + item.question_id} onClick={() => openEditor({ kind: 'question', item })}>Sửa</button></td>
               </tr>

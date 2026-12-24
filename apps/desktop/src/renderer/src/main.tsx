@@ -7,6 +7,7 @@ import { AccountShell, AppBrand, type AccountSection } from './account-shell';
 import { AuthForm, authError } from './auth-form';
 import { Exam } from './exam';
 import { QuestionBank } from './question-bank';
+import { useCsvImport, type CsvImportController } from './use-csv-import';
 import { ResultsHistory } from './results';
 import { PracticeSetup, Rooms } from './rooms';
 import { useNotice } from './use-notice';
@@ -60,13 +61,13 @@ function LogoutDialog({ onCancel, onConfirm, description = 'Bài đã lưu vẫn
  * @param props Phiên đã xác thực và callback logout hiện có.
  * @returns Workspace ngân hàng hoặc trạng thái kết nối theo phiên ADMIN.
  */
-function AdminAccount({ status, onLogout }: { status: ClientStatus; onLogout(): void }) {
+function AdminAccount({ status, onLogout, csvImport }: { status: ClientStatus; onLogout(): void; csvImport: CsvImportController }) {
   const [confirm, setConfirm] = useState(false);
   const connected = status.transport === 'CONNECTED';
   return <AccountShell user={status.user} connected={connected} connection={connectionText(status)} active="bank"
     disabled={{ rooms: true, practice: true, history: true, bank: true }} logoutDisabled={false}
     onSelect={() => {}} onLogout={() => setConfirm(true)}>
-    {connected && <QuestionBank api={window.desktop} />}
+    {connected && <QuestionBank api={window.desktop} csvImport={csvImport} />}
     {!connected && <p className="notice" role="status">{connectionText(status)}</p>}
     {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout}
       description="Bạn có thể đăng nhập lại để tiếp tục quản lý ngân hàng câu hỏi." />}
@@ -310,6 +311,7 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
 /** @brief Điều phối màn tài khoản trên bridge hiện có; React không mở socket hoặc tự lưu phiên. */
 function App() {
   const [status, setStatus] = useState<ClientStatus | null>(null);
+  const csvImport = useCsvImport(window.desktop, status);
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [notice, setNotice] = useNotice();
@@ -359,6 +361,7 @@ function App() {
       return;
     }
     logoutInFlight.current = true;
+    csvImport.reset();
     setConfirmLocalLogout(false);
     setLoggingOut(true);
     setUsername('');
@@ -411,7 +414,7 @@ function App() {
   if (status?.auth === 'AUTHENTICATED' && status.user !== null) {
     const context = `${status.server_instance_id}:${status.user.user_id}`;
     if (status.user.role === 'ADMIN') {
-      return <AdminAccount key={context} status={status} onLogout={() => void logout()} />;
+      return <AdminAccount key={context} csvImport={csvImport} status={status} onLogout={() => void logout()} />;
     }
     return <Account key={context} status={status} onLogout={() => void logout()} />;
   }
