@@ -23,13 +23,22 @@ interface AuthOptions {
 }
 type AuthJob = Extract<PasswordAdmission, { status: 'accepted' }>;
 
-/** @brief Reply chỉ nhận DTO công khai đã lọc; auth không ghi operation ledger. */
-function success(body: JsonObject, effect: 'NONE' | 'APPLIED' = 'NONE'): RequestReply {
+/**
+ * @brief Dựng response auth thành công từ DTO công khai đã lọc.
+ * @param body Dữ liệu trả về của handler; không truyền hàng DB chứa password hash.
+ * @param effect Mức thay đổi do handler xác định, auth không ghi operation ledger.
+ * @returns Reply chuẩn cho dispatcher, không phải hành động gửi socket trực tiếp.
+ */
+function buildAuthSuccessReply(body: JsonObject, effect: 'NONE' | 'APPLIED' = 'NONE'): RequestReply {
   return { ok: true, effect, replayed: false, body, error: null };
 }
 
-/** @brief Username ASCII có một quy tắc normalize dùng chung register/login. */
-function username(value: unknown): string {
+/**
+ * @brief Kiểm username ASCII rồi chuẩn hóa về chữ thường cho cả đăng ký và đăng nhập.
+ * @param value Giá trị chưa tin cậy trong body; validator ném lỗi nếu sai độ dài/ký tự.
+ * @returns Username dùng tra DB và áp rate limit, không đổi tên hiển thị.
+ */
+function parseAndNormalizeUsername(value: unknown): string {
   const name = text(value, 'username', 3, 32);
   if (!/^[a-zA-Z0-9_]+$/.test(name)) {
     invalid('username');
@@ -74,6 +83,7 @@ export class AuthService {
    * @param pending Ticket/epoch do dispatcher chụp, không dùng metadata quyền tự khai trong body.
    */
   handle(pending: PendingRequest): void {
+    // Bước 1: Chặn request không hỗ trợ, job auth đang chạy và kết nối đã bị thu hồi.
     const { context, request } = pending;
     const type = request.type;
     if (!SUPPORTED_TYPES.has(type) && type !== 'auth.resume') {
@@ -89,18 +99,22 @@ export class AuthService {
       this.dispatcher.complete(pending, requestError(revoked), context.binding_epoch);
       return;
     }
+
+    // Bước 2: Login/register/resume chỉ được chạy trên kết nối chưa gắn người dùng.
     if (type === 'auth.register' || type === 'auth.login' || type === 'auth.resume') {
       if (context.user_id !== null) {
         this.dispatcher.complete(pending, requestError('INVALID_ARGUMENT'));
         return;
       }
       if (type === 'auth.resume') {
-        this.resume(pending);
+        this.handleResumeRequest(pending);
       } else {
-        this.authenticate(pending);
+        this.handleLoginOrRegistration(pending);
       }
       return;
     }
+
+    // Bước 3: Các lệnh còn lại phải có authority đúng binding/epoch hiện tại.
     const authority = this.resolveAuthority(pending);
     if (!authority.ok) {
       this.dispatcher.complete(pending, requestError(authority.code), context.binding_epoch);
@@ -112,16 +126,18 @@ export class AuthService {
       this.dispatcher.complete(pending, requestError('FORBIDDEN'));
       return;
     }
+
+    // Bước 4: Xử lý phiên hoặc chuyển sang domain; chỉ gia hạn idle khi nghiệp vụ thành công.
     if (type === 'auth.logout') {
       exactKeys(request.body, []);
       this.sessions.logout(context);
-      this.dispatcher.complete(pending, success({ logged_out: true }, 'APPLIED'), null, true);
+      this.dispatcher.complete(pending, buildAuthSuccessReply({ logged_out: true }, 'APPLIED'), null, true);
     } else if (type === 'state.get') {
       exactKeys(request.body, []);
       const body = { user: authority.user, activity: this.sessions.activity(authority.user.user_id),
         server_time_ms: this.now().utc_ms };
       this.sessions.renew(context);
-      this.dispatcher.complete(pending, success(body));
+      this.dispatcher.complete(pending, buildAuthSuccessReply(body));
     } else {
       const reply = this.options.handleBusiness?.(request, authority.user);
       if (reply?.ok) {
@@ -171,8 +187,13 @@ export class AuthService {
     this.sessions.stop();
   }
 
-  /** @brief Kiểm rate bằng peer IP tin cậy và username chuẩn hóa, trả lỗi có backoff hữu hạn. */
-  private allowed(pending: PendingRequest, name: string | null): boolean {
+  /**
+   * @brief Tiêu thụ quota xác thực; nếu vượt thì hoàn tất request bằng RATE_LIMITED.
+   * @param pending Request có peer IP từ transport, không lấy IP do client tự khai.
+   * @param name Username đã chuẩn hóa, hoặc null khi chưa tra được tên từ token.
+   * @returns true để tiếp tục; false khi đã trả lỗi, caller không gửi thêm response.
+   */
+  private checkAuthRateLimit(pending: PendingRequest, name: string | null): boolean {
     const retry = this.rates.take(pending.context.peer_ip, name, this.jobNow());
     if (retry === null) {
       return true;
@@ -183,8 +204,12 @@ export class AuthService {
     return false;
   }
 
-  /** @brief Schema/hash admission; không giữ transaction hoặc closure chứa password qua thời gian chờ. */
-  private authenticate(pending: PendingRequest): void {
+  /**
+   * @brief Kiểm request đăng ký/đăng nhập và đưa hash hoặc verify vào queue mật khẩu.
+   * @param pending Ticket thuộc dispatcher; body chứa mật khẩu được bỏ sau khi queue đã copy.
+   * @note Không giữ transaction DB trong lúc chờ crypto; callback phải kiểm lại tài khoản/epoch.
+   */
+  private handleLoginOrRegistration(pending: PendingRequest): void {
     // Bước 1: Kiểm body và rate limit trước khi đưa công việc vào queue mật khẩu.
     const register = pending.request.type === 'auth.register';
     let keys = ['username', 'password'];
@@ -192,15 +217,16 @@ export class AuthService {
       keys = [...keys, 'display_name'];
     }
     const row = exactKeys(pending.request.body, keys);
-    const name = username(row.username);
+    const name = parseAndNormalizeUsername(row.username);
     const password = text(row.password, 'password', 8, 128);
     let display = '';
     if (register) {
       display = text(row.display_name, 'display_name', 1, 100, { trim: true });
     }
-    if (!this.allowed(pending, name)) {
+    if (!this.checkAuthRateLimit(pending, name)) {
       return;
     }
+
     // Bước 2: Chọn hash khi đăng ký hoặc verify bản ghi hiện tại khi đăng nhập.
     const user = this.users.findByUsername(name);
     if (register) {
@@ -209,17 +235,17 @@ export class AuthService {
       } else if (!this.options.admitRegistration()) {
         this.dispatcher.complete(pending, requestError('RESOURCE_LIMIT'));
       } else {
-        this.submit(pending, { kind: 'hash', password }, (result, deadline) =>
-          this.registered(pending, name, display, result, deadline));
+        this.submitPasswordTask(pending, { kind: 'hash', password }, (result, deadline) =>
+          this.completeRegistration(pending, name, display, result, deadline));
       }
     } else if (user === null || user.active !== 1) {
       this.dispatcher.complete(pending, requestError('INVALID_CREDENTIALS'));
     } else {
       const userId = user.id;
       const authVersion = user.auth_version;
-      this.submit(pending, { kind: 'verify', password, encoded: user.password_hash }, (result, deadline) => {
-        // Bước 3: Đọc lại tài khoản khi verify xong. Phiên chỉ được cấp nếu
-        // tài khoản còn active, cùng auth_version và công việc vẫn trong hạn.
+      this.submitPasswordTask(pending, { kind: 'verify', password, encoded: user.password_hash }, (result, deadline) => {
+        // Bước 3: Hoàn tất đăng nhập sau verify. Đọc lại tài khoản vì trạng thái
+        // hoặc auth_version có thể đã đổi trong lúc chờ kiểm mật khẩu.
         const current = this.users.findById(userId);
         if (result.status !== 'verified') {
           this.dispatcher.complete(pending, requestError('INTERNAL_ERROR'));
@@ -228,18 +254,26 @@ export class AuthService {
         } else if (this.jobNow() >= deadline) {
           this.dispatcher.complete(pending, requestError('INTERNAL_ERROR'));
         } else {
+          // Chỉ tạo phiên/gắn binding sau các kiểm tra trên; ACK dùng epoch vừa được cấp.
           const token = this.sessions.create(current, pending.context);
-          this.dispatcher.complete(pending, success({ user: publicUser(current), resume_token: token,
+          this.dispatcher.complete(pending, buildAuthSuccessReply({ user: publicUser(current), resume_token: token,
             idle_ttl_ms: SESSION_IDLE_MS }, 'APPLIED'), pending.context.binding_epoch, true);
         }
       });
     }
+
     // Queue đã copy password vào buffer riêng. Pending chỉ cần correlation/bytes, không cần body auth nữa.
     pending.request.body = {};
   }
 
-  /** @brief Chỉ callback quay dispatcher mới kiểm deadline/epoch và áp kết quả hash, kể cả callback đến đúng hạn. */
-  private submit(pending: PendingRequest, task: PasswordTask,
+  /**
+   * @brief Gửi tác vụ crypto và đưa completion về dispatcher trước khi áp kết quả.
+   * @param pending Request được giữ theo context để hủy logic khi kết nối đóng.
+   * @param task Hash hoặc verify; PasswordQueue quản lý buffer mật khẩu.
+   * @param apply Xử lý kết quả chỉ sau kiểm deadline và binding epoch tại dispatcher.
+   * @note Callback crypto không tự ghi DB/cấp phiên. Queue đầy trả BUSY, không tạo job giả.
+   */
+  private submitPasswordTask(pending: PendingRequest, task: PasswordTask,
     apply: (result: PasswordCompletion, deadline: number) => void): void {
     const context = pending.context;
     const result = this.passwords.submit(`${context.connection_id}:${context.generation}`, task, (completion) => {
@@ -269,13 +303,21 @@ export class AuthService {
     }
   }
 
-  /** @brief Kiểm lại username và admission sau hash rồi INSERT USER trong transaction ngắn, ACK sau commit. */
-  private registered(pending: PendingRequest, name: string, display: string,
+  /**
+   * @brief Hoàn tất đăng ký sau hash: kiểm trùng/hạn, tạo USER rồi ACK sau commit.
+   * @param pending Request gốc đã qua kiểm completion ở submitPasswordTask.
+   * @param name Username đã chuẩn hóa để kiểm trùng và lưu DB.
+   * @param display Tên hiển thị của tài khoản mới.
+   * @param result Kết quả crypto; chỉ nhận nhánh hashed để tạo tài khoản.
+   * @param deadline Hạn monotonic của job; xét lại ngay trước INSERT.
+   */
+  private completeRegistration(pending: PendingRequest, name: string, display: string,
     result: PasswordCompletion, deadline: number): void {
     if (result.status !== 'hashed') {
       this.dispatcher.complete(pending, requestError('INTERNAL_ERROR'));
       return;
     }
+    // Bước 1: Đọc admission trước transaction; bên trong vẫn kiểm trùng tên và hạn job.
     const canRegister = this.options.admitRegistration();
     const registered = withTransaction(this.dispatcher.db, () => {
       if (this.users.findByUsername(name) !== null) {
@@ -292,8 +334,10 @@ export class AuthService {
         password_hash: result.encoded, role: 'USER', created_at: this.now().utc_ms });
       return { ok: true, value: publicUser(this.users.findById(userId)!) };
     });
+
+    // Bước 2: Chỉ công bố APPLIED sau khi transaction đã commit thành công.
     if (registered.ok) {
-      this.dispatcher.complete(pending, success({ user: registered.value }, 'APPLIED'));
+      this.dispatcher.complete(pending, buildAuthSuccessReply({ user: registered.value }, 'APPLIED'));
     } else {
       const reply = requestError(registered.error.code);
       reply.effect = registered.error.effect;
@@ -302,20 +346,24 @@ export class AuthService {
     }
   }
 
-  /** @brief Token resume đúng 64 hex; token ổn định và không được xuất lại trong response resume. */
-  private resume(pending: PendingRequest): void {
+  /**
+   * @brief Kiểm token resume rồi nhờ Sessions chuyển binding sang kết nối mới.
+   * @param pending Request chưa có user; token được bỏ khỏi body sau validation.
+   * @note Token giữ nguyên và không xuất lại trong response; resume không tạo tài khoản/phiên mới.
+   */
+  private handleResumeRequest(pending: PendingRequest): void {
     const row = exactKeys(pending.request.body, ['resume_token']);
     const token = text(row.resume_token, 'resume_token', 64, 64);
     if (!/^[0-9a-f]{64}$/.test(token)) {
       invalid('resume_token');
     }
     pending.request.body = {};
-    if (!this.allowed(pending, this.sessions.usernameForToken(token))) {
+    if (!this.checkAuthRateLimit(pending, this.sessions.usernameForToken(token))) {
       return;
     }
     const result = this.sessions.resume(token, pending.context);
     if (result.ok) {
-      this.dispatcher.complete(pending, success({ user: result.user, idle_ttl_ms: SESSION_IDLE_MS }, 'APPLIED'),
+      this.dispatcher.complete(pending, buildAuthSuccessReply({ user: result.user, idle_ttl_ms: SESSION_IDLE_MS }, 'APPLIED'),
         pending.context.binding_epoch, true);
     } else {
       this.dispatcher.complete(pending, requestError(result.code));

@@ -50,8 +50,13 @@ function failure(code: string, details: JsonObject = {}): RoomResult {
   return { ok: false, error: { code, effect: 'NONE', details } };
 }
 
-/** @brief Chuẩn hóa body W trước fingerprint; các ID vẫn là chuỗi int64. */
-function parseWrite(type: RoomWrite, body: unknown): JsonObject {
+/**
+ * @brief Kiểm và chuẩn hóa body lệnh ghi phòng trước khi tạo fingerprint.
+ * @param type Lệnh quyết định schema; ID giữ dạng chuỗi int64.
+ * @param body Input chưa tin cậy, ném ValidationError khi không đúng schema.
+ * @returns Body đã chuẩn hóa, chưa ghi DB hoặc tạo receipt.
+ */
+function parseRoomWriteBody(type: RoomWrite, body: unknown): JsonObject {
   if (type === 'room.create' || type === 'room.configure') {
     let keys = ['name', 'config'];
     if (type === 'room.configure') {
@@ -137,10 +142,10 @@ export class RoomService {
     }
     try {
       if (ROOM_READ_TYPES.includes(type as (typeof ROOM_READ_TYPES)[number])) {
-        return this.read(type, userId, body);
+        return this.handleRoomRead(type, userId, body);
       }
       if (ROOM_WRITE_TYPES.includes(type as RoomWrite) && operationId !== null) {
-        return this.write(type as RoomWrite, userId, operationId, body);
+        return this.handleRoomWrite(type as RoomWrite, userId, operationId, body);
       }
       return failure('INVALID_ARGUMENT');
     } catch (error) {
@@ -159,12 +164,17 @@ export class RoomService {
   presenceChanged(userId: string): void {
     const ref = this.activities.find(userId);
     if (ref?.kind === 'ROOM') {
-      this.notify(ref.id, 'PRESENCE');
+      this.publishRoomChange(ref.id, 'PRESENCE');
     }
   }
 
-  /** @brief Phát hint sau commit; callback runtime lọc binding hiện hành và tuân BP credit. */
-  private notify(roomId: string, reason: RoomChangeReason): void {
+  /**
+   * @brief Báo thay đổi phòng cho runtime để gửi hint tới các thành viên hiện tại.
+   * @param roomId Phòng có roster cần đọc lại.
+   * @param reason Loại thay đổi; với mutation chỉ gọi sau commit.
+   * @note Runtime kiểm binding và BP credit; hint yêu cầu client đọc trạng thái mới.
+   */
+  private publishRoomChange(roomId: string, reason: RoomChangeReason): void {
     this.options.changed(roomId, this.members.list(roomId).map((member) => member.user_id), reason);
   }
 
@@ -219,7 +229,7 @@ export class RoomService {
     if (result.value) {
       this.timers.cancel(ref);
       if (!startup) {
-        this.notify(roomId, 'CANCELLED');
+        this.publishRoomChange(roomId, 'CANCELLED');
       }
     }
   }
@@ -290,12 +300,16 @@ export class RoomService {
     if (result.value) {
       loadDeadlineCommit(this.db, measuredDeadline!, this.now().mono_ms);
       this.timers.cancel(ref);
-      this.notify(roomId, 'ENDED');
+      this.publishRoomChange(roomId, 'ENDED');
     }
   }
 
-  /** @brief Whitelist RoomSummary; không đưa password/hash hoặc bài của người khác vào DTO. */
-  private summary(room: RoomRow): JsonObject {
+  /**
+   * @brief Dựng DTO tổng quan phòng với danh sách trường công khai cố định.
+   * @param room Hàng phòng do repository trả; đọc thêm owner và số thành viên.
+   * @returns RoomSummary không chứa password hash hoặc bài của thành viên khác.
+   */
+  private buildRoomSummary(room: RoomRow): JsonObject {
     return { room_id: room.id, name: room.name, owner: publicUser(this.users.findById(room.owner_id)!),
       state: room.state, member_count: this.members.count(room.id), capacity: room.capacity,
       config: { topic_id: room.topic_id, easy_count: room.easy_count, medium_count: room.medium_count,
@@ -305,8 +319,12 @@ export class RoomService {
       deadline_at: room.deadline_at, ended_at: room.ended_at };
   }
 
-  /** @brief Đọc deadline đã giữ trong instance; thiếu lịch của phòng hoạt động là invariant lỗi. */
-  private remaining(room: RoomRow): number {
+  /**
+   * @brief Tính thời gian phòng còn lại từ deadline monotonic đang giữ trong instance.
+   * @param room Phòng có lịch chờ/thi đã đăng ký; thiếu lịch là lỗi invariant.
+   * @returns Số mili giây còn lại, tối thiểu 0; không đọc đồng hồ từ client.
+   */
+  private getRemainingRoomTimeMs(room: RoomRow): number {
     const deadline = this.timers.getDeadline({ kind: 'ROOM', id: room.id });
     if (deadline === null) {
       throw new Error('Active room requires a monotonic deadline');
@@ -314,15 +332,19 @@ export class RoomService {
     return Math.max(0, Number(deadline - this.now().mono_ms));
   }
 
-  /** @brief Kiểm state/hạn cho W mới sau replay; không đổi state DB thành CANCELLED giả. */
-  private waitingError(room: RoomRow): string | null {
+  /**
+   * @brief Trả lỗi nếu phòng không còn WAITING hoặc đã hết hạn nhận lệnh mới.
+   * @param room Phòng hiện hành trong transaction, sau bước tra receipt.
+   * @returns Mã lỗi hoặc null khi được tiếp tục; không tự đổi state hay commit DB.
+   */
+  private getWaitingRoomError(room: RoomRow): string | null {
     if (room.state === 'CANCELLED') {
       return 'ROOM_CANCELLED';
     }
     if (room.state !== 'WAITING') {
       return 'ROOM_NOT_WAITING';
     }
-    if (this.remaining(room) === 0) {
+    if (this.getRemainingRoomTimeMs(room) === 0) {
       return 'ROOM_WAIT_EXPIRED';
     }
     return null;
@@ -361,8 +383,14 @@ export class RoomService {
       .get(bindId(resourceId), bindId(userId)) !== undefined;
   }
 
-  /** @brief Đọc list/get/receipt theo quyền hiện hành; không thay dữ liệu nghiệp vụ. */
-  private read(type: string, userId: string, body: unknown): RoomResult {
+  /**
+   * @brief Xử lý truy vấn danh sách, chi tiết phòng hoặc receipt theo quyền hiện hành.
+   * @param type Lệnh đọc đã được handle phân loại.
+   * @param userId Danh tính đã xác thực để kiểm membership/quyền receipt.
+   * @param body Input cần kiểm theo schema của từng lệnh.
+   * @returns DTO đã lọc hoặc lỗi; không ghi thay đổi nghiệp vụ.
+   */
+  private handleRoomRead(type: string, userId: string, body: unknown): RoomResult {
     if (type === 'operation.get') {
       const row = exactKeys(body, ['operation_id']);
       // Envelope operation_id của R luôn null; ID cần tra nằm trong body.
@@ -384,7 +412,7 @@ export class RoomService {
       const items: JsonObject[] = [];
       let hasMore = page.has_more;
       for (const room of page.items) {
-        const next = this.summary(room);
+        const next = this.buildRoomSummary(room);
         if (Buffer.byteLength(JSON.stringify({ items: [...items, next], has_more: true, next_after: room.id })) > MAX_BODY_BYTES) {
           hasMore = true;
           break;
@@ -413,13 +441,13 @@ export class RoomService {
     let remaining: number | null = null;
     let waitingRemaining: number | null = null;
     if (room.state === 'WAITING') {
-      waitingRemaining = this.remaining(room);
+      waitingRemaining = this.getRemainingRoomTimeMs(room);
     } else if (room.state === 'RUNNING') {
-      remaining = this.remaining(room);
+      remaining = this.getRemainingRoomTimeMs(room);
     } else if (room.state === 'ENDED') {
       remaining = 0;
     }
-    const view = { room: this.summary(room), members,
+    const view = { room: this.buildRoomSummary(room), members,
       my_attempt_id: this.ownAttempt.get(bindId(roomId), bindId(userId))?.id ?? null,
       server_time_ms: this.now().utc_ms, remaining_ms: remaining, waiting_remaining_ms: waitingRemaining,
       accepts_members: room.state === 'WAITING' && waitingRemaining !== 0 && members.length < room.capacity };
@@ -429,8 +457,12 @@ export class RoomService {
     return { ok: true, value: { body: view, replayed: false } };
   }
 
-  /** @brief Kiểm nguồn câu trong transaction tạo/sửa; chỉ đọc số đếm, không lấy key hoặc sinh đề. */
-  private availabilityError(config: RoomConfig): RoomResult | null {
+  /**
+   * @brief Kiểm đủ nguồn câu đang được phép dùng theo cấu hình tạo/sửa phòng.
+   * @param config Cấu hình đã validate; chỉ đọc số đếm, không sinh đề hay lấy đáp án.
+   * @returns Lỗi INSUFFICIENT_QUESTIONS kèm số đếm, hoặc null nếu đủ nguồn.
+   */
+  private getQuestionAvailabilityError(config: RoomConfig): RoomResult | null {
     const available = this.catalog.available(config.topic_id);
     if (available.easy < config.easy_count || available.medium < config.medium_count || available.hard < config.hard_count) {
       return failure('INSUFFICIENT_QUESTIONS', { available });
@@ -438,10 +470,18 @@ export class RoomService {
     return null;
   }
 
-  /** @brief W dùng chung ledger; ghi dữ liệu và receipt trong cùng transaction ngắn. */
-  private write(type: RoomWrite, userId: string, operationId: string, body: unknown): RoomResult {
+  /**
+   * @brief Điều phối lệnh ghi phòng: kiểm quyền, replay, transaction rồi cập nhật timer/event.
+   * @param type Lệnh phòng đã được handle phân loại.
+   * @param userId Danh tính server đã kiểm, không lấy từ body.
+   * @param operationId ID giữ nguyên khi retry cùng thao tác.
+   * @param body Input cần validate trước khi tạo fingerprint.
+   * @returns Kết quả đã commit hoặc lỗi; receipt được ghi cùng thay đổi để tránh áp dụng trùng.
+   * @note Generator/finalizer dùng chung transaction; chỉ thay lịch RAM sau commit.
+   */
+  private handleRoomWrite(type: RoomWrite, userId: string, operationId: string, body: unknown): RoomResult {
     // Bước 1: Chuẩn hóa lệnh và kiểm quyền chủ phòng trước khi đọc receipt.
-    const request = parseWrite(type, body);
+    const request = parseRoomWriteBody(type, body);
     const roomId = request.room_id as string | undefined;
     let existing: RoomRow | null = null;
     if (roomId !== undefined) {
@@ -475,9 +515,10 @@ export class RoomService {
     let ended = false;
     // Bước 3: Đổi trạng thái phòng, thành viên, bài và receipt trong cùng transaction tùy lệnh.
     const result = withTransaction(this.db, () => {
+      // Tạo phòng: giữ chỗ chủ phòng và ghi receipt cùng bản ghi phòng mới.
       if (type === 'room.create') {
         const config = request.config as RoomConfig;
-        const error = this.availabilityError(config);
+        const error = this.getQuestionAvailabilityError(config);
         if (error !== null) {
           return error;
         }
@@ -501,6 +542,8 @@ export class RoomService {
       if (room === null) {
         return failure('NOT_FOUND');
       }
+
+      // Kết thúc phòng: chốt bài qua finalizer; phòng đã ENDED trả trạng thái hiện có.
       if (type === 'room.end') {
         if (room.owner_id !== userId) {
           return failure('FORBIDDEN');
@@ -523,6 +566,8 @@ export class RoomService {
         this.operations.record(userId, operationId, room.id, fingerprint, { type, body: saved }, current.utc_ms);
         return { ok: true as const, value: { body: saved, replayed: false } };
       }
+
+      // Hủy phòng chờ: phân biệt chủ hủy với hết hạn, không tạo attempt/điểm.
       if (type === 'room.cancel') {
         if (room.owner_id !== userId) {
           return failure('FORBIDDEN');
@@ -550,12 +595,16 @@ export class RoomService {
         this.operations.record(userId, operationId, room.id, fingerprint, { type, body: saved }, current.utc_ms);
         return { ok: true as const, value: { body: saved, replayed: false } };
       }
-      const stateError = this.waitingError(room);
+
+      // Start/configure/join/leave còn lại chỉ nhận khi phòng chờ vẫn trong hạn.
+      const stateError = this.getWaitingRoomError(room);
       if (stateError !== null) {
         return failure(stateError);
       }
-      // waitingError đã kiểm lịch tồn tại; trong dispatcher đồng bộ không có callback xen giữa.
+      // getWaitingRoomError đã kiểm lịch tồn tại; trong dispatcher đồng bộ không có callback xen giữa.
       const deadline = this.timers.getDeadline({ kind: 'ROOM', id: room.id })!;
+
+      // Bắt đầu thi: kiểm roster, sinh toàn bộ đề rồi chuyển RUNNING trong cùng transaction.
       if (type === 'room.start') {
         if (room.owner_id !== userId) {
           return failure('FORBIDDEN');
@@ -596,7 +645,7 @@ export class RoomService {
       }
       if (type === 'room.configure') {
         const config = request.config as RoomConfig;
-        const error = this.availabilityError(config);
+        const error = this.getQuestionAvailabilityError(config);
         if (error !== null) {
           return error;
         }
@@ -615,6 +664,8 @@ export class RoomService {
         this.operations.record(userId, operationId, room.id, fingerprint, { type, body: saved }, admitted.utc_ms);
         return { ok: true as const, value: { body: saved, replayed: false } };
       }
+
+      // Tham gia/rời: kiểm activity và capacity trước khi đổi membership/reservation.
       const joined = this.members.find(room.id, userId) !== null;
       if (type === 'room.join') {
         const current = this.activities.find(userId);
@@ -665,12 +716,12 @@ export class RoomService {
       if (type === 'room.end') {
         if (ended) {
           this.timers.cancel({ kind: 'ROOM', id: savedId });
-          this.notify(savedId, 'ENDED');
+          this.publishRoomChange(savedId, 'ENDED');
         }
       } else if (type === 'room.cancel') {
         if (cancelled) {
           this.timers.cancel({ kind: 'ROOM', id: savedId });
-          this.notify(savedId, 'CANCELLED');
+          this.publishRoomChange(savedId, 'CANCELLED');
         }
       } else {
         let reason: RoomChangeReason = 'MEMBERSHIP';
@@ -679,7 +730,7 @@ export class RoomService {
         } else if (type === 'room.start') {
           reason = 'STARTED';
         }
-        this.notify(savedId, reason);
+        this.publishRoomChange(savedId, reason);
       }
     }
     return result;
