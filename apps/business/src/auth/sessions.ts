@@ -76,14 +76,14 @@ export class Sessions {
     const token = randomBytes(32).toString('hex');
     const previous = this.byUser.get(user.id);
     if (previous !== undefined) {
-      this.revoke(previous, 'SESSION_REPLACED', true);
+      this.revokeSession(previous, 'SESSION_REPLACED', true);
     }
     const session: Session = { userId: user.id, authVersion: user.auth_version,
       tokenHash: hash('sha256', token, 'hex'), idleUntil: this.now().mono_ms + BigInt(SESSION_IDLE_MS),
       pinUntil: 0n, context: null };
     this.byUser.set(user.id, session);
     this.byToken.set(session.tokenHash, session);
-    this.attach(session, context);
+    this.bindSessionToConnection(session, context);
     return token;
   }
 
@@ -93,14 +93,14 @@ export class Sessions {
     if (session === undefined) {
       return { ok: false, code: 'SESSION_INVALID' };
     }
-    const result = this.check(session);
+    const result = this.validateSessionAndResolveAuthority(session);
     if (!result.ok) {
       return result;
     }
     if (session.context !== null) {
-      this.detach(session, 'SESSION_REPLACED', true);
+      this.unbindSessionFromConnection(session, 'SESSION_REPLACED', true);
     }
-    this.attach(session, context);
+    this.bindSessionToConnection(session, context);
     return result;
   }
 
@@ -124,7 +124,7 @@ export class Sessions {
     if (session === undefined || session.context !== context || context.binding_epoch !== epoch) {
       return { ok: false, code: 'SESSION_REPLACED' };
     }
-    return this.check(session);
+    return this.validateSessionAndResolveAuthority(session);
   }
 
   /** @brief Chỉ request nghiệp vụ đã thành công mới gia hạn idle; ping/auth thất bại không đi qua đây. */
@@ -141,7 +141,7 @@ export class Sessions {
   logout(context: ConnectionContext): void {
     const session = this.byUser.get(context.user_id!);
     if (session !== undefined && session.context === context) {
-      this.revoke(session, 'AUTH_REQUIRED', false);
+      this.revokeSession(session, 'AUTH_REQUIRED', false);
     }
   }
 
@@ -167,7 +167,7 @@ export class Sessions {
     if (session === undefined || session.context === null || session.context.closed) {
       return null;
     }
-    if (!this.check(session).ok) {
+    if (!this.validateSessionAndResolveAuthority(session).ok) {
       return null;
     }
     return session.context;
@@ -191,7 +191,7 @@ export class Sessions {
     const now = this.now().mono_ms;
     for (const session of this.byUser.values()) {
       if (now >= session.idleUntil && now >= session.pinUntil) {
-        this.check(session);
+        this.validateSessionAndResolveAuthority(session);
       }
     }
   }
@@ -217,13 +217,21 @@ export class Sessions {
     this.byUser.clear();
   }
 
-  /** @brief Kiểm dữ liệu tài khoản và deadline monotonic trước khi trao quyền hoặc xóa phiên hết hạn. */
-  private check(session: Session): Authority {
+  /**
+   * @brief Kiểm tài khoản/hạn và trả authority; có thể thu hồi phiên không còn hợp lệ.
+   * @param session Phiên RAM đang được tra cứu từ chỉ mục user hoặc token.
+   * @returns User công khai hoặc mã lỗi; không trả password hash/token.
+   * @note Có side effect revoke/binding/presence; chỉ gọi theo luồng dispatcher.
+   */
+  private validateSessionAndResolveAuthority(session: Session): Authority {
+    // Bước 1: Đọc lại tài khoản để quyền cũ không sống tiếp sau khi khóa/đổi auth_version.
     const user = this.users.findById(session.userId);
     if (user === null || user.active !== 1 || user.auth_version !== session.authVersion) {
-      this.revoke(session, 'SESSION_INVALID', true);
+      this.revokeSession(session, 'SESSION_INVALID', true);
       return { ok: false, code: 'SESSION_INVALID' };
     }
+
+    // Bước 2: Giữ phiên đủ lâu cho bài đang chạy theo deadline server, kể cả mất kết nối.
     const ref = this.activities.find(session.userId);
     if (ref !== null) {
       let active: boolean;
@@ -242,16 +250,22 @@ export class Sessions {
         }
       }
     }
+
+    // Bước 3: Chỉ hết phiên khi cả hạn idle lẫn khoảng giữ cho bài thi đều đã qua.
     const now = this.now().mono_ms;
     if (now >= session.idleUntil && now >= session.pinUntil) {
-      this.revoke(session, 'SESSION_EXPIRED', true);
+      this.revokeSession(session, 'SESSION_EXPIRED', true);
       return { ok: false, code: 'SESSION_EXPIRED' };
     }
     return { ok: true, user: publicUser(user) };
   }
 
-  /** @brief Gắn epoch tăng trong instance, xuất binding trước mọi output mang quyền mới. */
-  private attach(session: Session, context: ConnectionContext): void {
+  /**
+   * @brief Gắn phiên vào kết nối và cấp binding epoch mới trong instance.
+   * @param session Phiên đã kiểm hợp lệ; giữ nguyên token khi resume.
+   * @param context Kết nối nhận quyền; mirror binding được xuất trước output mang quyền mới.
+   */
+  private bindSessionToConnection(session: Session, context: ConnectionContext): void {
     if (this.nextEpoch > 9223372036854775807n) {
       throw new Error('Binding epoch exhausted');
     }
@@ -263,8 +277,14 @@ export class Sessions {
     this.presenceChanged?.(session.userId);
   }
 
-  /** @brief Thu hồi mirror trước close, giữ epoch cũ ở ticket để C loại output cũ. */
-  private detach(session: Session, reason: string, close: boolean): void {
+  /**
+   * @brief Gỡ binding và thu hồi mirror của kết nối cũ; vẫn giữ phiên để có thể resume.
+   * @param session Phiên có thể đang gắn context; không xóa chỉ mục token/user.
+   * @param reason Lý do thu hồi dùng cho context/event.
+   * @param close Có yêu cầu transport đóng kết nối cũ hay chỉ gỡ quyền.
+   * @note Ticket đã nhận giữ epoch cũ để loại completion muộn; không xóa membership/bài.
+   */
+  private unbindSessionFromConnection(session: Session, reason: string, close: boolean): void {
     const context = session.context;
     session.context = null;
     if (context !== null && !context.closed) {
@@ -279,10 +299,16 @@ export class Sessions {
     }
   }
 
-  /** @brief Xóa cả hai chỉ mục token/user cùng một lượt dispatcher, không đụng dữ liệu SQLite. */
-  private revoke(session: Session, reason: string, close: boolean): void {
+  /**
+   * @brief Xóa phiên khỏi cả chỉ mục token/user rồi gỡ binding đang giữ.
+   * @param session Phiên không còn được phép resume sau lời gọi này.
+   * @param reason Lý do mất phiên, chuyển cho unbindSessionFromConnection.
+   * @param close Có đóng transport hay giữ TCP để trả ACK logout.
+   * @note Chỉ dọn phiên RAM; không leave phòng, nộp bài hoặc sửa dữ liệu SQLite.
+   */
+  private revokeSession(session: Session, reason: string, close: boolean): void {
     this.byToken.delete(session.tokenHash);
     this.byUser.delete(session.userId);
-    this.detach(session, reason, close);
+    this.unbindSessionFromConnection(session, reason, close);
   }
 }

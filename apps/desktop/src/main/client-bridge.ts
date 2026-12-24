@@ -198,7 +198,10 @@ export class ClientBridge {
       this.options.onChanged('status');
     }
     // Chừa một lượt đọc receipt khi cả 32 slot đang giữ thao tác cần đối soát.
-    const limit = type === 'operation.get' ? 33 : 32;
+    let limit = 32;
+    if (type === 'operation.get') {
+      limit = 33;
+    }
     if (this.pending.size >= limit && retry === undefined) {
       if (type === 'auth.logout') {
         // Không còn slot để gửi logout: đóng child/TCP, không bỏ qua ý định thoát phiên local.
@@ -284,7 +287,7 @@ export class ClientBridge {
         p.forwarded = true;
       })) {
         buffer.fill(0);
-        this.finish(p, localFailure(ref, 'LOCAL_QUEUE_FULL'));
+        this.settlePendingRequest(p, localFailure(ref, 'LOCAL_QUEUE_FULL'));
         if (type === 'auth.logout') {
           this.fail('LOCAL_BRIDGE_CLOSED');
         }
@@ -382,21 +385,21 @@ export class ClientBridge {
     if (ACCOUNT_READS.includes(reply.type) &&
         (p.epoch !== this.epoch || this.logoutRequested || this.state.auth !== 'AUTHENTICATED')) {
       // Snapshot cũ không được đưa hoạt động cá nhân trở lại sau logout/đổi phiên.
-      this.finish(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
+      this.settlePendingRequest(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
       return;
     }
     if (reply.type.startsWith('admin.') && ACCOUNT_READS.includes(reply.type) && this.state.user?.role !== 'ADMIN') {
-      this.finish(p, localFailure(p.item, 'FORBIDDEN'));
+      this.settlePendingRequest(p, localFailure(p.item, 'FORBIDDEN'));
       return;
     }
     if ((reply.type === 'state.get' || reply.type === 'attempt.get') && p.writeVersion !== this.writeVersion) {
       // Pending đổi giữa lượt đọc: caller phải đọc registry + state mới trước mở sửa.
-      this.finish(p, localFailure(p.item, 'LOCAL_OPERATION_PENDING'));
+      this.settlePendingRequest(p, localFailure(p.item, 'LOCAL_OPERATION_PENDING'));
       return;
     }
     if (reply.type === 'local.status' && (this.logoutRequested || p.epoch !== this.epoch)) {
       // Snapshot đọc trước logout/user switch không được mở lại auth hoặc đưa user cũ vào main.
-      this.finish(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
+      this.settlePendingRequest(p, localFailure(p.item, 'LOCAL_AUTH_REQUIRED'));
       return;
     }
     if (p.epoch !== this.epoch && p.item.operation_id !== null) {
@@ -404,7 +407,7 @@ export class ClientBridge {
       if (reply.effect === 'NONE') {
         effect = 'NONE';
       }
-      this.finish(p, localFailure(p.item, 'LOCAL_CONNECTION_LOST', effect));
+      this.settlePendingRequest(p, localFailure(p.item, 'LOCAL_CONNECTION_LOST', effect));
       return;
     }
     // Receipt xác nhận lần ghi cũ khi sai lệch context đã được lọc. Chỉ xóa
@@ -449,7 +452,7 @@ export class ClientBridge {
       this.applyUser(publicUser(reply.body!.user));
       this.state.auth = 'AUTHENTICATED';
     }
-    this.finish(p, reply);
+    this.settlePendingRequest(p, reply);
     if (before !== JSON.stringify(this.state)) {
       this.options.onChanged('status');
     }
@@ -564,14 +567,22 @@ export class ClientBridge {
     this.options.onChanged('pending');
   }
 
-  /** @brief Resolve đúng một lần; UNKNOWN chỉ giữ metadata của context hiện hành, không giữ callback. */
-  private finish(p: Pending, reply: Reply): void {
+  /**
+   * @brief Hoàn tất Promise một lần và cập nhật pending theo mức xác nhận của response.
+   * @param p Request đang chờ; timer/callback được dọn kể cả khi kết quả UNKNOWN.
+   * @param reply Kết quả local/server; không suy timeout thành chưa ghi DB.
+   * @note UNKNOWN giữ metadata trong context hiện hành để đối soát, không tự gửi lại mutation.
+   */
+  private settlePendingRequest(p: Pending, reply: Reply): void {
+    // Bước 1: Gỡ timer/callback trước khi resolve để không hoàn tất Promise hai lần.
     clearTimeout(p.timer);
     const resolve = p.resolve;
     p.resolve = null;
     if (p.item.operation_id !== null) {
       this.writeVersion++;
     }
+
+    // Bước 2: Giữ thao tác chưa rõ kết quả; chỉ bỏ pending khi đã có kết luận phù hợp.
     if (reply.effect === 'UNKNOWN' && p.item.operation_id !== null && p.epoch === this.epoch) {
       p.item.status = 'UNKNOWN';
     } else {
@@ -584,6 +595,8 @@ export class ClientBridge {
         this.pending.set(original.item.request_id, original);
       }
     }
+
+    // Bước 3: Bỏ liên kết retry và thông báo UI sau khi sổ pending đã được cập nhật.
     p.retryOf = undefined;
     resolve?.(reply);
     if (!p.item.type.startsWith('local.')) {
@@ -617,7 +630,7 @@ export class ClientBridge {
         if (p.forwarded) {
           effect = 'UNKNOWN';
         }
-        this.finish(p, localFailure(p.item, code, effect));
+        this.settlePendingRequest(p, localFailure(p.item, code, effect));
       }
     }
     this.options.onChanged('status');
