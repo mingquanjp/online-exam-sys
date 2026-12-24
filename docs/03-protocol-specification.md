@@ -468,7 +468,12 @@ có thể NONE hoặc activity mới, không dùng reservation làm quyền đ�
 | admin.question.update | W | question_id, expected_version, topic_id, difficulty, prompt, options:{A,B,C,D}, correct_option, active | question_id, version mới | ADMIN, thay toàn bộ bản câu, không đổi snapshot cũ. |
 
 Question={question_id,topic_id,difficulty,prompt,options,correct_option,active,
-version}. Không có API xóa cứng hay import file. Ngừng chủ đề không tự sửa hàng
+version}. Không có API xóa cứng hay import file trên NET. Desktop nhập CSV bằng
+chuỗi `admin.question.create` hiện có, mỗi câu một operation/transaction/receipt.
+Xem luồng và giới hạn tại tài liệu 01 §2.3. API Electron cục bộ
+`previewQuestionCsv({text,topic_id,active})` chỉ nhận từ renderer hiện hành/ADMIN,
+kiểm CSV tối đa 1 MiB/100 câu và trả rows/errors; không chuyển file qua pipe/TCP
+và không đọc đường dẫn do renderer cung cấp. Ngừng chủ đề không tự sửa hàng
 questions.active; điều kiện khả dụng là cả hai active. Catalog không khóa câu;
 create/configure/start/practice.start đều kiểm tra lại số lượng theo transaction.
 

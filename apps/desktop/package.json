@@ -24,7 +24,9 @@
     "test:recovery-ui": "npm run build && tsc -p tsconfig.test.json && node tests/run-auth-ui.mjs recovery",
     "test:auth-ui": "npm run build && tsc -p tsconfig.test.json && node tests/run-auth-ui.mjs",
     "test:bank-pagination-ui": "npm run build && tsc -p tsconfig.test.json && node tests/run-auth-ui.mjs bank-pagination",
-    "test:bank-form-ui": "npm run build && tsc -p tsconfig.test.json && node tests/run-auth-ui.mjs bank-form"
+    "test:bank-form-ui": "npm run build && tsc -p tsconfig.test.json && node tests/run-auth-ui.mjs bank-form",
+    "test:csv": "tsc -p tsconfig.test.json && node --test tests/question-csv.test.mjs",
+    "test:bank-csv-ui": "npm run build && tsc -p tsconfig.test.json && node tests/run-auth-ui.mjs bank-csv"
   },
   "dependencies": {
     "react": "19.3.1",

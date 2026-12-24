@@ -43,8 +43,8 @@ máy server theo [hướng dẫn LAN](docs/development/setup.md#5-chạy-trên-h
 - Mỗi thí sinh nhận đề riêng theo chủ đề và số câu từng độ khó. Ứng dụng lưu
   lựa chọn, cho phép nộp sớm và chốt bài khi hết giờ theo thời gian máy chủ.
 - Luyện tập cá nhân, xem kết quả đã công bố, chi tiết câu trả lời và lịch sử điểm.
-- Tài khoản ADMIN: quản lý chủ đề và ngân hàng câu hỏi. ADMIN dùng tài khoản USER
-  riêng khi cần thi hoặc luyện tập.
+- Tài khoản ADMIN: quản lý chủ đề và ngân hàng câu hỏi, nhập CSV có xem trước và
+  kiểm lỗi. ADMIN dùng tài khoản USER riêng khi cần thi hoặc luyện tập.
 - Kết nối lại khi mất mạng, đồng bộ trạng thái và đối soát thao tác chưa nhận xác
   nhận. Đóng toàn bộ ứng dụng làm mất trạng thái chờ trong RAM; khi mở lại cần
   đăng nhập và lấy trạng thái từ server.

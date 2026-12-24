@@ -3,6 +3,7 @@
 import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron';
 import { ClientBridge } from './client-bridge.js';
 import { assertIpcSource } from './ipc-validation.js';
+import { previewQuestionCsv } from './question-csv.js';
 import { CHANNELS } from '../shared/desktop-api.js';
 
 /**
@@ -32,6 +33,12 @@ export function bindDesktopIpc(ipc: Pick<IpcMain, 'handle' | 'removeHandler'>, b
     [CHANNELS.listAdminTopics]: (input) => bridge.request('admin.topic.list', input),
     [CHANNELS.createTopic]: (input) => bridge.request('admin.topic.create', input),
     [CHANNELS.updateTopic]: (input) => bridge.request('admin.topic.update', input),
+    [CHANNELS.previewQuestionCsv]: (input) => {
+      if (bridge.status.auth !== 'AUTHENTICATED' || bridge.status.user?.role !== 'ADMIN') {
+        throw new Error('Admin required');
+      }
+      return previewQuestionCsv(input);
+    },
     [CHANNELS.createQuestion]: (input) => bridge.request('admin.question.create', input),
     [CHANNELS.updateQuestion]: (input) => bridge.request('admin.question.update', input),
     [CHANNELS.getBankReceipt]: (input) => bridge.request('operation.get', input, 'bank'),

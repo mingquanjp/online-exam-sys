@@ -34,6 +34,7 @@ const desktopAPI: DesktopAPI = Object.freeze({
   listAdminTopics: (input: Parameters<DesktopAPI['listAdminTopics']>[0]) => ipcRenderer.invoke(CHANNELS.listAdminTopics, input),
   createTopic: (input: Parameters<DesktopAPI['createTopic']>[0]) => ipcRenderer.invoke(CHANNELS.createTopic, input),
   updateTopic: (input: Parameters<DesktopAPI['updateTopic']>[0]) => ipcRenderer.invoke(CHANNELS.updateTopic, input),
+  previewQuestionCsv: (input: Parameters<DesktopAPI['previewQuestionCsv']>[0]) => ipcRenderer.invoke(CHANNELS.previewQuestionCsv, input),
   createQuestion: (input: Parameters<DesktopAPI['createQuestion']>[0]) => ipcRenderer.invoke(CHANNELS.createQuestion, input),
   updateQuestion: (input: Parameters<DesktopAPI['updateQuestion']>[0]) => ipcRenderer.invoke(CHANNELS.updateQuestion, input),
   getBankReceipt: (input: Parameters<DesktopAPI['getBankReceipt']>[0]) => ipcRenderer.invoke(CHANNELS.getBankReceipt, input),
