@@ -292,6 +292,78 @@ pipe hoặc output terminal đầy có thể bỏ log, không phải audit bảo
 Server tiếp tục dùng queue/rotation có giới hạn. Không suy log xử lý thành công
 là bằng chứng UI đã hiển thị hoặc mọi ca tải/LAN đã đạt.
 
+### 4.2. Công cụ xem log demo/chi tiết
+
+Chạy bằng Python 3 có sẵn, không cần dependency. Công cụ chỉ đọc và định dạng
+metadata runtime, không sửa file JSONL, không phát request, không truy cập DB.
+Giữ nguyên file gốc khi cần đối soát hoặc nộp bằng chứng tải.
+
+Xem lại file server:
+
+```sh
+python3 tools/log_view.py var/log/server/exam.log
+```
+
+Theo dõi server trực tiếp **trên máy chạy server**, thay đường dẫn theo config:
+
+```sh
+tail -n 0 -F var/log/server/exam.log | python3 tools/log_view.py
+```
+
+Client trực tiếp, lưu nguyên đầu ra trước khi lọc:
+
+```sh
+mkdir -p var/log
+node_modules/.bin/electron apps/desktop --client-config "$PWD/config/client.local.json" 2>&1 | tee var/log/client-demo.log | python3 tools/log_view.py
+```
+
+Mặc định `--mode demo`: hiện lifecycle và kết quả request; bỏ các mốc queue/nhận
+trung gian, ẩn ping thành công. Luôn giữ WARN/ERROR hoặc `ok:false` qua bước
+rút gọn demo, kể cả lỗi C từ chối sớm chỉ có `response_queued`; bộ lọc người dùng
+như `--request-id`/`--level` vẫn áp dụng. Server lấy kết quả từ `request_finished`; hello/ping
+C xử lý trực tiếp nên dùng `response_queued` và vẫn ghi rõ chỉ là queue gửi.
+Client lấy từ `response_received` (frame đã tới, chưa khẳng định UI hiển thị).
+Không tạo bảng tổng hợp thành công, ghép lượt retry hay suy request thiếu phản hồi
+là FAIL. Dòng lifecycle không có `req/type/result` là bình thường, không tự gán OK.
+
+`--mode detail` hiện tất cả mốc runtime được hỗ trợ, kể cả heartbeat. Ví dụ lần
+theo **ID NET đầy đủ**; bộ lọc luôn so chính xác trước khi rút gọn hiển thị:
+
+```sh
+python3 tools/log_view.py var/log/server/exam.log --mode detail --full-ids --request-id ID_NET_32_HEX
+python3 tools/log_view.py var/log/server/exam.log --mode detail --connection 12/1
+python3 tools/log_view.py var/log/client-demo.log --type auth.login --level WARN
+```
+
+Tùy chọn thêm: `--connection 12` (mọi generation của server ID 12),
+`--socket-generation 2` (chỉ client), `--source C|Node|ClientC`,
+`--show-heartbeat` (ping thành công trong demo), `--timezone utc` (mặc định local).
+`--level` là mức chính xác, không phải ngưỡng tối thiểu. `--full-ids` hiện nguyên
+request/operation ID; mặc định 8 ký tự đầu chỉ hỗ trợ đọc, có thể trùng prefix.
+Thời gian hiện đủ ngày, milliseconds và UTC offset, không tự tính latency giữa
+hai máy. Công cụ không tự ghép hoặc tải log từ máy HQ.
+
+Ví dụ đầu ra minh họa, có thể thay đổi khoảng cách theo nội dung:
+
+```text
+2026-12-24T13:46:04.272+07:00  INFO   ClientC  [TCP]  Đã kết nối máy chủ  socket=1
+2026-12-24T13:46:15.138+07:00  INFO   ClientC  [RECEIVE]  Đã nhận frame phản hồi  type=auth.login  result=OK  socket=1  req=6e2abddf…
+2026-12-24T13:47:02.000+07:00  WARN   C        [RESULT]  Đã có kết quả từ nghiệp vụ  type=auth.login  result=FAIL  code=INVALID_CREDENTIALS  conn=13/1  req=92f32a10…
+```
+
+Dùng parser JSON chuẩn với kiểm key trùng và allowlist metadata, dòng tối đa
+1 KiB theo logger server. Dòng raw Electron/JSON lỗi/key lạ/body/oversize hoặc
+metric tải `load_metric` không được in; cuối input báo số dòng bỏ, không in raw.
+Đây không phải công cụ chẩn đoán raw Electron hay report nghiệm thu tải; xem
+file gốc riêng và dùng `tools/load/report.py` cho trace/metric tải. Công cụ đọc
+file một lượt; follow/rotation tái sử dụng `tail -F`, không tự viết file watcher.
+
+Kiểm thử:
+
+```sh
+python3 -m unittest discover -s tools -p test_log_view.py -v
+```
+
 ## 5. Chạy trên hai máy
 
 Máy server cần build native C và business; máy client cần build native C và
