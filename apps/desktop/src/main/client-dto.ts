@@ -344,7 +344,7 @@ export function publicReply(row: Record<string, unknown>): Reply {
           invalid('found');
         }
         const receipt = exactKeys(data.receipt, ['type', 'body']);
-        const kind = enumeration(receipt.type, ['attempt.submit', 'answer.save', 'practice.start', ...BANK_WRITES], 'type');
+        const kind = enumeration(receipt.type, ['attempt.submit', 'answer.save', 'practice.start', ...BANK_WRITES, ...ROOM_WRITES], 'type');
         if (kind === 'attempt.submit') {
           body = { found: true, receipt: { type: kind, body: submittedAttempt(receipt.body) } };
         } else if (kind === 'answer.save') {
@@ -357,6 +357,9 @@ export function publicReply(row: Record<string, unknown>): Reply {
             invalid('attempt');
           }
           body = { found: true, receipt: { type: kind, body: { attempt } } };
+        } else if (ROOM_WRITES.includes(kind as (typeof ROOM_WRITES)[number])) {
+          // Receipt có cùng schema với ACK phòng, không tạo bộ lọc body thứ hai.
+          body = { found: true, receipt: { type: kind, body: roomReply(kind, receipt.body, publicUser) } };
         } else {
           body = { found: true, receipt: { type: kind, body: savedBankEntry(kind, receipt.body) } };
         }

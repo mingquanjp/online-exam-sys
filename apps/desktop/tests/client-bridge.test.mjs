@@ -501,6 +501,56 @@ test('room read/write hoàn tất sau logout không đưa body tài khoản cũ 
   }
 });
 
+test('receipt phòng: đúng scope/type/resource mới gỡ UNKNOWN; create nhận ID do server cấp', async (t) => {
+  for (const type of ['room.create', 'room.end']) {
+    const bridge = fixture(t, 'unknown-room-write');
+    await login(bridge);
+    let body = { room_id: '9223372036854775807' };
+    if (type === 'room.create') {
+      body = roomDraft;
+    }
+    const lost = await bridge.request(type, body);
+    for (const scope of ['exam', 'bank', 'practice']) {
+      assert.equal((await bridge.request('operation.get', { operation_id: lost.operation_id }, scope)).error.code, 'INVALID_ARGUMENT');
+    }
+    const reply = await bridge.request('operation.get', { operation_id: lost.operation_id }, 'room');
+    assert.equal(reply.ok, true);
+    assert.equal(reply.body.receipt.type, type);
+    assert.deepEqual(bridge.getPendingOperations(), { items: [] });
+  }
+});
+
+test('receipt phòng chưa có giữ UNKNOWN; type/phòng sai dừng bridge, không chấp nhận receipt khác', async (t) => {
+  for (const mode of ['room-receipt-missing', 'room-receipt-wrong-room', 'room-receipt-wrong-type']) {
+    const bridge = fixture(t, mode);
+    await login(bridge);
+    const lost = await bridge.request('room.end', { room_id: '9223372036854775807' });
+    const reply = await bridge.request('operation.get', { operation_id: lost.operation_id }, 'room');
+    if (mode === 'room-receipt-missing') {
+      assert.equal(reply.body.found, false);
+      assert.equal(bridge.getPendingOperations().items[0].status, 'UNKNOWN');
+      assert.equal(bridge.status.bridge, 'READY');
+    } else {
+      assert.equal(reply.ok, false);
+      assert.equal(reply.body, null);
+      assert.equal(bridge.status.bridge, 'CLOSED');
+    }
+  }
+});
+
+test('receipt phòng hoàn tất sau logout không đưa dữ liệu phiên cũ về renderer', async (t) => {
+  const bridge = fixture(t, 'room-receipt-hold');
+  await login(bridge);
+  const lost = await bridge.request('room.create', roomDraft);
+  const receipt = bridge.request('operation.get', { operation_id: lost.operation_id }, 'room');
+  await tick();
+  await bridge.request('auth.logout', {});
+  const reply = await receipt;
+  assert.equal(reply.ok, false);
+  assert.equal(reply.body, null);
+  assert.deepEqual(bridge.getPendingOperations(), { items: [] });
+});
+
 
 test('reconnect cùng user/instance giữ UNKNOWN, đọc status chung và không tạo thêm child', async (t) => {
   const bridge = fixture(t, 'recovery');

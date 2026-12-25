@@ -5,7 +5,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { ClientConfig } from '../../../business/src/config/config.js';
 import { exactKeys, enumeration, integer, text, id, hexId, ValidationError } from '../../../business/src/validation/schema.js';
-import type { ClientStatus, ExamReceipt, PendingOperation, Reply, BankReceipt, PracticeReceipt } from '../shared/desktop-api.js';
+import type { ClientStatus, ExamReceipt, PendingOperation, Reply, BankReceipt, PracticeReceipt, RoomReceipt } from '../shared/desktop-api.js';
 import { ACCOUNT_READS, COMMANDS, AUTH_STATES, TRANSPORTS, commandBody, publicUser, publicReply, type Command } from './client-dto.js';
 import { IpcInput, IpcOutput, encodeIpc, drainDiagnostics } from './client-stream.js';
 
@@ -151,12 +151,12 @@ export class ClientBridge {
    * @returns ACK, lỗi local hoặc kết quả chưa rõ nếu mất phản hồi sau khi chuyển lệnh.
    * @note API nội bộ, không xuất type hoặc envelope tùy ý qua preload. Không tự retry/replay.
    */
-  request(type: Command, value: unknown, receiptScope?: 'exam' | 'bank' | 'practice'): Promise<Reply> {
+  request(type: Command, value: unknown, receiptScope?: 'exam' | 'bank' | 'practice' | 'room'): Promise<Reply> {
     return this.send(type, value, undefined, receiptScope);
   }
 
   /** @brief Dùng chung đường gửi IPC; retry chỉ nhận từ registry nội bộ. */
-  private send(type: Command, value: unknown, retry?: Pending, receiptScope?: 'exam' | 'bank' | 'practice'): Promise<Reply> {
+  private send(type: Command, value: unknown, retry?: Pending, receiptScope?: 'exam' | 'bank' | 'practice' | 'room'): Promise<Reply> {
     // Bước 1: Kiểm lệnh và tạo request_id cho lần gửi này. Retry giữ operation_id
     // để server nhận ra cùng một thao tác dù request_id đã đổi.
     enumeration(type, COMMANDS, 'type');
@@ -236,6 +236,7 @@ export class ClientBridge {
       }
       if ((receiptScope === 'practice' && tracked.type !== 'practice.start') ||
           (receiptScope === 'bank' && !tracked.type.startsWith('admin.')) ||
+          (receiptScope === 'room' && !ROOM_WRITES.includes(tracked.type as (typeof ROOM_WRITES)[number])) ||
           (receiptScope === 'exam' && tracked.type !== 'answer.save' && tracked.type !== 'attempt.submit')) {
         return Promise.resolve(localFailure(ref, 'INVALID_ARGUMENT'));
       }
@@ -414,7 +415,7 @@ export class ClientBridge {
     // mục UNKNOWN sau khi loại lệnh và tài nguyên khớp thao tác đang đối soát.
     if (reply.ok && p.receiptFor && reply.body?.found === true) {
       const tracked = p.receiptFor.item;
-      const receipt = reply.body.receipt as ExamReceipt | BankReceipt | PracticeReceipt;
+      const receipt = reply.body.receipt as ExamReceipt | BankReceipt | PracticeReceipt | RoomReceipt;
       if (receipt.type !== tracked.type) {
         throw new Error('IPC receipt type');
       }
@@ -423,6 +424,11 @@ export class ClientBridge {
             (receipt.type === 'answer.save' &&
               (receipt.body.position !== tracked.position || receipt.body.selected_option !== tracked.selected_option))) {
           throw new Error('IPC receipt correlation');
+        }
+      } else if ('room_id' in receipt.body) {
+        // Create chưa biết ID trước commit; các W phòng khác phải khớp tài nguyên gốc.
+        if (tracked.resource_id !== null && receipt.body.room_id !== tracked.resource_id) {
+          throw new Error('IPC room receipt correlation');
         }
       } else if (!('attempt' in receipt.body) && tracked.resource_id !== null) {
         let resourceId: string;

@@ -9,6 +9,7 @@ let oldStatus;
 let oldLogin;
 let oldState;
 let oldRoom;
+let lostRoomOperation;
 let oldRoomView;
 let submitted;
 let savedTopic;
@@ -166,7 +167,8 @@ process.stdin.on('data', (chunk) => {
           oldRoom = r;
           break;
         }
-        if (mode === 'unknown-room-write') {
+        if (mode === 'unknown-room-write' || mode.startsWith('room-receipt-')) {
+          lostRoomOperation = r;
           send({ v: 1, kind: 'response', request_id: r.request_id, operation_id: r.operation_id,
             type: r.type, ok: false, effect: 'UNKNOWN', replayed: false, body: null,
             error: { code: 'LOCAL_CONNECTION_LOST', message: 'ignored', details: {}, retry_after_ms: null } });
@@ -261,7 +263,30 @@ process.stdin.on('data', (chunk) => {
           error: { code: 'LOCAL_CONNECTION_LOST', message: 'ignored', details: {}, retry_after_ms: null } });
         break;
       case 'operation.get':
-        if (r.body.operation_id === savedTopic?.operation_id) {
+        if (r.body.operation_id === lostRoomOperation?.operation_id) {
+          if (mode === 'room-receipt-missing') {
+            reply(r, { found: false, receipt: null });
+            break;
+          }
+          let roomId = lostRoomOperation.body.room_id ?? '1';
+          if (mode === 'room-receipt-wrong-room') {
+            roomId = '2';
+          }
+          let type = lostRoomOperation.type;
+          let body = { room_id: roomId, state: 'ENDED', ended_at: 10 };
+          if (type === 'room.create' || mode === 'room-receipt-wrong-type') {
+            if (mode === 'room-receipt-wrong-type') {
+              type = 'room.configure';
+            }
+            body = { room_id: roomId, config_version: 1 };
+          }
+          const receipt = { found: true, receipt: { type, body } };
+          if (mode === 'room-receipt-hold') {
+            oldState = { request: r, body: receipt };
+          } else {
+            reply(r, receipt);
+          }
+        } else if (r.body.operation_id === savedTopic?.operation_id) {
           reply(r, { found: true, receipt: { type: savedTopic.type,
             body: { topic_id: savedTopic.body.topic_id, version: savedTopic.body.expected_version + 1 } } });
         } else if (r.body.operation_id === submitted?.operation_id) {

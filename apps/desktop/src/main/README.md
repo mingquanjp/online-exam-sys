@@ -95,8 +95,15 @@ và phòng chờ/roster theo bố cục V7.1. Không nhúng iframe/mock authorit
   Giữ luồng nộp cá nhân SCRUM-49 từ main: nộp sớm không kết thúc phòng, không công bố điểm.
   Chủ quay lại phòng để xác nhận kết thúc; ENDED/CANCELLED đồng bộ lại activity.
 - Reload đọc activity/RoomView và registry main. UNKNOWN không bị đổi thành thất
-  bại hay thao tác mới; UI khóa W phòng, vẫn cho đọc/đồng bộ. Đối chiếu receipt và
-  retry/reconnect đầy đủ tiếp tục ở ticket recovery. Không có offline draft bền.
+  bại hay thao tác mới; UI khóa W phòng, vẫn cho đọc/đồng bộ. **Kiểm tra thao tác
+  phòng** hoặc nút làm mới gọi `getRoomReceipt` → `operation.get` hiện có. Main
+  dùng lại validator ACK phòng, so type/resource và context trước khi gỡ đúng
+  pending; create nhận room ID từ receipt vì trước commit chưa biết ID.
+- Receipt xác nhận lần ghi cũ; sau đó UI đọc lại activity và yêu cầu RoomView mới,
+  không dùng state trong receipt làm trạng thái hiện tại. Nếu đọc activity lỗi,
+  vẫn khóa ghi tới lần đồng bộ thành công. `found:false`/lỗi đọc không gỡ UNKNOWN
+  hoặc tự gửi mutation mới. Chưa hỗ trợ gửi lại W phòng từ renderer bằng op cũ;
+  không có offline draft bền.
 
 Chạy sau build native/business:
 
@@ -105,6 +112,7 @@ npm run test:validation --workspace @exam/desktop
 npm run test:bridge --workspace @exam/desktop
 npm run test:auth-ui --workspace @exam/desktop
 npm run test:room-ui --workspace @exam/desktop
+npm run test:room-recovery-ui --workspace @exam/desktop
 ```
 
 Room UI test dùng hai Electron ẩn, hai client C, server C/BP/Node và DB seed F tạm

@@ -123,8 +123,12 @@ app.whenReady().then(async () => {
   const submissionsOnWire = [];
   const practiceStarts = [];
   const savesOnWire = [];
+  const roomWritesOnWire = [];
   const { createTcpRelay } = await import('./fixtures/tcp-relay.mjs');
   relay = await createTcpRelay(port, (row) => {
+    if (row.kind === 'request' && row.operation_id !== null && row.type.startsWith('room.')) {
+      roomWritesOnWire.push(row);
+    }
     if (row.kind === 'request' && row.type === 'attempt.submit') {
       submissionsOnWire.push(row);
     } else if (row.kind === 'request' && row.type === 'practice.start') {
@@ -133,6 +137,9 @@ app.whenReady().then(async () => {
   });
   // Chia các lần reconnect giữa hai phiên để tuân theo quota auth 5 lần/phút theo username.
   hostRelay = await createTcpRelay(port, (row) => {
+    if (row.kind === 'request' && row.operation_id !== null && row.type.startsWith('room.')) {
+      roomWritesOnWire.push(row);
+    }
     if (row.kind === 'request' && row.type === 'answer.save') {
       savesOnWire.push(row);
     }
@@ -165,7 +172,7 @@ app.whenReady().then(async () => {
     client.bridge = bridge;
     // Theo dõi API public mà không thay hành vi server; fault UI riêng được ghi rõ ở cuối.
     const request = bridge.request.bind(bridge);
-    bridge.request = (type, body) => {
+    bridge.request = (type, body, receiptScope) => {
       requests.push({ index, type, at: performance.now() });
       if (client.rejectState && type === 'state.get') {
         return Promise.reject(new Error('Activity read fixture failure'));
@@ -194,7 +201,7 @@ app.whenReady().then(async () => {
           };
         });
       }
-      const result = request(type, body);
+      const result = request(type, body, receiptScope);
       if (type === 'answer.save' && client.holdSave) {
         return result.then((reply) => new Promise((done) => {
           client.releaseSave = () => done(reply);
@@ -273,6 +280,13 @@ app.whenReady().then(async () => {
     await client.window.loadFile(html);
     step = `register/login ${index}`;
     await checkpoint(client, 'Đã kết nối máy chủ');
+    if (process.env.EXAM_ROOM_RECOVERY_UI === '1') {
+      // Dùng USER seed riêng để lượt register không chiếm quota resume của ca mất ACK.
+      await fill(client, { username: `seed_user_0${index + 1}`, password: 'fixture-student-pass' });
+      await click(client, 'Đăng nhập');
+      await checkpoint(client, 'Chưa có phòng phù hợp.');
+      continue;
+    }
     await click(client, 'Tạo tài khoản');
     let displayName = `UI Người ${index} ${'Q'.repeat(75)}`;
     if (runningRoomCase) {
@@ -284,6 +298,13 @@ app.whenReady().then(async () => {
     await fill(client, { password: 'fixture-room-pass' });
     await click(client, 'Đăng nhập');
     await checkpoint(client, 'Chưa có phòng phù hợp.');
+  }
+  if (process.env.EXAM_ROOM_RECOVERY_UI === '1') {
+    const { checkRoomRecovery } = require('./fixtures/room-recovery.cjs');
+    await checkRoomRecovery({ host, member, hostRelay, relay, roomWritesOnWire, click, fill, waitFor,
+      has, checkpoint, checkResponsive, setStep: (value) => { step = value; } });
+    failed = false;
+    return;
   }
   if (process.env.EXAM_ROOM_PAGINATION === '1') {
     step = 'room pagination';

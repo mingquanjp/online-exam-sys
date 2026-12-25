@@ -97,6 +97,11 @@ test('ACK/replay từng W và effect: không coi event/read là ghi thành công
     const row = response(type, body);
     assert.deepEqual(publicReply(row).body, body);
     assert.equal(publicReply({ ...row, replayed: true }).replayed, true);
+    const receipt = { found: true, receipt: { type, body } };
+    assert.deepEqual(publicReply(response('operation.get', receipt)).body, receipt);
+    assert.throws(() => publicReply(response('operation.get', {
+      found: true, receipt: { type, body: { ...body, score: {} } },
+    })));
     assert.throws(() => publicReply({ ...row, effect: 'NONE' }));
     assert.throws(() => publicReply({ ...row, body: { ...body, score: {} } }));
   }
