@@ -17,7 +17,7 @@ chưa có hướng dẫn desktop native Windows.
 | C compiler và make | GCC trên Linux hoặc Apple Clang trên macOS; hỗ trợ C11/POSIX |
 | CMake | Từ 3.24, dùng generator Unix Makefiles |
 | libsodium | Headers và library từ package manager, từ 1.0.18 |
-| Python 3 | Dùng cho kiểm thử tích hợp; kiểm seed/admin cần bản có `hashlib.scrypt` |
+| Python | Bộ kiểm thử tích hợp được kiểm trên Python 3.11; cần `sqlite3` và `hashlib.scrypt`. Không cần Python để chạy ứng dụng |
 | Môi trường GUI | Cần cho desktop Electron, kể cả các bài kiểm UI chạy cửa sổ ẩn |
 
 SQLite dùng module `node:sqlite` đi kèm Node. CMake tải source cJSON 1.7.19 và
@@ -83,8 +83,8 @@ brew --version
 brew install cmake libsodium
 ```
 
-Tiếp tục cài Node theo mục dưới. Python đi kèm macOS có thể thiếu
-`hashlib.scrypt`; nếu chạy kiểm seed/admin, xem bước 7.
+Tiếp tục cài Node theo mục dưới. Nếu chạy kiểm thử tích hợp, chuẩn bị Python
+3.11 theo bước 7; không mặc định dùng Python đi kèm macOS.
 
 ### Cài Node.js cho Linux và macOS
 
@@ -426,19 +426,55 @@ DB/profile riêng trong thư mục tạm, không dùng `server.local.json` của
 | `npm run test:seed` | Tạo seed qua launcher, DB mới và khóa dữ liệu |
 | `npm run test:admin-cli` | Tạo admin offline, nhập mật khẩu ẩn và khóa DB |
 | `npm run test:business` | Tích hợp launcher C, Node, TCP và SQLite trên dữ liệu tạm |
+| `npm run test:cold-backup` | Hai ca sao lưu/khôi phục, khóa, toàn vẹn dữ liệu và guard WAL/K07 |
 | `npm run test:auth-ui --workspace @exam/desktop` | Đăng nhập/đăng ký, ngân hàng, reload/logout và đổi tài khoản; gồm lượt fixture và lượt TCP/DB thật |
 | `npm run test:room-ui --workspace @exam/desktop` | Phòng, bài làm và kết quả theo kịch bản test |
 | `npm run test:recovery-ui --workspace @exam/desktop` | Reconnect, pending và các tình huống logout/reload |
 
-Trước khi kiểm seed/admin, kiểm Python có hàm đối chiếu mật khẩu:
+Các lệnh npm kiểm tích hợp gọi `python3` trong PATH. Dùng Python 3.11 cho môi
+trường kiểm thử này; phiên bản SQLite phụ thuộc bản Python được cài. Trên máy
+đã có `python3.11`, tạo môi trường riêng (không cần cài gói pip):
 
 ```sh
-python3 -c 'import hashlib; assert hasattr(hashlib, "scrypt"), "Python needs hashlib.scrypt"'
+python3.11 -m venv .local/test-python
+. .local/test-python/bin/activate
+python3 - <<'PYTHON'
+import hashlib
+import sqlite3
+import sys
+
+print(sys.executable)
+print(sys.version)
+print("SQLite", sqlite3.sqlite_version)
+assert sys.version_info[:2] == (3, 11), "Activate the Python 3.11 environment"
+assert hasattr(hashlib, "scrypt"), "Python needs hashlib.scrypt"
+PYTHON
+npm run test:cold-backup
+npm run test:business
 ```
 
-Nếu Python hệ thống trên macOS thiếu hàm này, dùng bản Python có OpenSSL, chẳng
-hạn Python cài qua Homebrew, và đặt bản đó trong PATH dưới tên `python3`.
-Ứng dụng dùng Node để xử lý mật khẩu; yêu cầu Python này chỉ dành cho test.
+Trên macOS, nếu chưa có Python 3.11, cài
+[gói Homebrew Python 3.11](https://formulae.brew.sh/formula/python@3.11) rồi dùng
+đường dẫn từ `brew --prefix`, không đoán vị trí cài:
+
+```sh
+brew install python@3.11
+"$(brew --prefix python@3.11)/bin/python3.11" -m venv .local/test-python
+. .local/test-python/bin/activate
+```
+
+Sau đó chạy lệnh kiểm phiên bản và các lệnh test ở trên. Trong terminal mới cần
+activate lại môi trường; chạy `deactivate` khi xong. Trên Linux, chuẩn bị Python
+3.11 có module `venv` bằng công cụ của hệ điều hành rồi làm tương tự; Python mặc
+định của Ubuntu 22.04 không phải môi trường 3.11 đã kiểm. Hướng dẫn này không xác
+nhận các test đã chạy trên mọi bản Python/SQLite hoặc trên Linux.
+
+Python 3.11.15/SQLite 3.54.1 đã được kiểm trên macOS ở lượt sửa test sao lưu
+này. Python hệ thống macOS 3.9.6 vẫn lỗi ở ca kiểm sidecar; không dùng kết quả
+của môi trường đó làm mốc đối chiếu. Python hệ thống cũng có thể thiếu
+`hashlib.scrypt`. Nếu test báo lỗi, ghi lại phiên bản Python/SQLite từ lệnh trên
+và chạy lại trong môi trường 3.11 trước khi kết luận dữ liệu sao lưu bị hỏng. Ứng dụng và CLI
+sao lưu dùng `node:sqlite`; việc chọn Python chỉ áp dụng cho công cụ kiểm thử.
 
 Kiểm UI chạy cửa sổ Electron ẩn, cần môi trường GUI phù hợp. Một số bài kiểm có
 thời gian chờ deadline hoặc mất mạng. Đọc README từng module khi cần phạm vi
@@ -465,7 +501,11 @@ Lệnh in SHA-256 khi thành công. Launcher kiểm khóa, schema, toàn vẹn v
 ngoại; từ chối nếu đích đã có hoặc bộ dữ liệu nguồn còn file phụ SQLite
 `-wal`, `-shm`, `-journal`. Giữ các file phụ cùng DB để phục hồi đúng; không tự
 xóa file `.lock` để né khóa. Khởi chạy bằng config khôi phục để dùng DB mới.
-Kiểm tự động bằng `npm run test:cold-backup` trên DB thử.
+Không xóa WAL/SHM/journal để ép lệnh chạy. Nếu còn file phụ, giữ nguyên bộ dữ
+liệu và kiểm tra quá trình dừng server. K07 từ chối sao lưu hoặc khởi động khi
+còn phòng RUNNING/bài OPEN; restore không tự chuyển các trạng thái này thành
+đã hoàn tất. Kiểm tự động bằng `npm run test:cold-backup` trên DB tạm, sau khi
+chọn Python 3.11 ở bước 7. Test không đọc hoặc thay đổi DB trong config local.
 
 ## 9. Khi gặp lỗi
 
