@@ -109,14 +109,14 @@ lỗi và còn WAITING nhưng hết hạn thì trả `ROOM_WAIT_EXPIRED`, RoomVi
 leave vẫn đọc được sau rời; create/configure/start/end cần chủ, join cần membership,
 admin cần ADMIN hiện hành, receipt bài cần chính chủ. Đây là điểm nối ledger cho
 room và adapter ngân hàng. Runtime dùng chung callback sau auth để phân phối room,
-catalog và admin.question; giữ một policy C08 cùng ngoại lệ join lại phòng. Các
-handler attempt khác tiếp tục ở ticket consumer.
+catalog và admin.question; giữ một policy C08 cùng ngoại lệ join lại phòng.
+Các handler đọc/lưu/nộp bài, luyện tập và kết quả được nối tại `bridge/runtime.ts`.
 
 Chạy `npm run test:room --workspace @exam/business` và `npm run test:business`.
 Test room dùng SQLite/timer thật, clock điều khiển; test entry có C/TCP/BP/auth/
-scrypt/SQLite thật trên loopback. UI phòng chờ, end, LAN phòng chờ hai máy và
-workload 50 thí sinh còn ở ticket consumer; cap 50 trong test thành phần không
-thay nghiệm thu ứng dụng 50 người.
+scrypt/SQLite thật trên loopback. UI phòng/bài và recovery có suite riêng tại
+[desktop](../../../desktop/src/main/README.md). Cap 50 trong test thành phần
+không thay nghiệm thu ứng dụng 50 người hoặc LAN hai máy.
 
 ## Hủy/hết hạn phòng chờ — SCRUM-44 / EXAM-T53
 
@@ -198,4 +198,5 @@ Kiểm bằng `npm run test:room --workspace @exam/business` và `npm run test:b
 Test tích hợp deadline chạy thời lượng tối thiểu thật **60 giây**, đóng mọi TCP,
 đọc DB tạm để xác nhận tự chốt trước khi resume; không rút ngắn cap sản phẩm.
 Fixture roster 50 kiểm tính đúng của cả phòng, không thay kiểm tải. UI điều khiển
-phòng, LAN hai máy và nghiệm thu tải vẫn thuộc các bước tích hợp sau.
+phòng có suite riêng; LAN hai máy và tải cần đối chiếu đúng bằng chứng đo,
+không suy từ các ca unit/tích hợp nêu trên.

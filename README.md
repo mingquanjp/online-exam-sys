@@ -113,7 +113,8 @@ Dành cho thành viên phát triển:
 [backlog](docs/planning/backlog.md),
 [kế hoạch sprint](docs/planning/sprint-plan.md),
 [sổ quyết định thiết kế](docs/research/review-decisions.md),
-[đối chiếu tài liệu môn học](docs/research/course-material-reference.md).
+[đối chiếu tài liệu môn học](docs/research/course-material-reference.md),
+[bảng tính năng, người demo và điểm mở code khi bảo vệ](docs/defense-feature-allocation.md).
 
 ## Chuẩn bị mã nguồn nộp bài
 

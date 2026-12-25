@@ -12,8 +12,9 @@ Căn cứ:
   trực tiếp demo, giải thích và mở mã nguồn khi được yêu cầu.
 - [Phân công module và phần chung](05-implementation-plan-and-task-allocation.md#2-ma-trận-sở-hữu-module).
 - [Chức năng sản phẩm](../README.md#chức-năng), mã nguồn và các ca tích hợp trong
-  [business_test.py](../tests/business_test.py), đối chiếu tại main `4dc9d5c` (đã có nhập CSV).
-  Mốc này xác định mã nguồn được đọc, không thay cho việc chạy lại kiểm thử.
+  [business_test.py](../tests/business_test.py). Bảng chỉ đường ở mục 6.2 dùng
+  tên hàm hiện tại, gồm CSV, recovery thao tác phòng và test sao lưu Python 3.11;
+  việc đối chiếu source không thay cho chạy lại kiểm thử.
 
 **Nhóm chọn “Demo, trình bày và vấn đáp” cho tất cả các mục trong tài liệu.**
 Chưa có mục nào chọn chỉ demo và trình bày (hình thức đó tối đa 30% điểm mục đó).
@@ -223,7 +224,7 @@ Lượt cập nhật tài liệu này chỉ đối chiếu source/ca test, khôn
   kịch bản thực tế. Không suy kiểm thử TCP loopback là đã nghiệm thu hai máy LAN.
 - Phần không thấy qua UI: dùng log request/response, ca kiểm thử framing/socket
   và mã nguồn tương ứng. Log mẫu chỉ để tập trình bày, không là log chạy thật.
-- Công cụ xem log và cách chạy: [setup §4.2](development/setup.md).
+- Công cụ xem log và cách chạy: [setup §4.2](development/setup.md#42-công-cụ-xem-log-demochi-tiết).
 - Đã có bằng chứng tải local: [SCRUM-62](verification/scrum-62-local-load-2026-12-19/README.md)
   và [SCRUM-72](verification/scrum-72-local-load-2026-12-20/README.md). Có các lượt
   50 bot thi thực sự, trace, latency/tài nguyên và DB oracle; không chỉ 50 socket.
@@ -256,11 +257,11 @@ Lượt cập nhật tài liệu này chỉ đối chiếu source/ca test, khôn
 
 ### 6.2. Bảng chỉ đường code khi vấn đáp
 
-Bảng này dùng với nhánh đang làm rõ tên hàm, xuất phát từ main `4dc9d5c`.
-Tên dưới đây là tên hiện tại trong working tree; bản main trước khi merge vẫn
-có một số tên cũ. Khi mở code, tìm tên hàm hoặc literal lệnh ở cột giữa, rồi đi
-theo điểm nối ở cột cuối. Literal như `room.start` là tên lệnh giao thức, không
-phải tên hàm riêng.
+Khi thầy chọn tính năng, mở file ở cột giữa và tìm đúng tên hàm hoặc literal
+lệnh, rồi đi theo điểm nối ở cột cuối. Tên như `room.start` là lệnh giao thức,
+không phải tên hàm. `handleBusiness` là callback trong `serveBusiness`, không
+phải một hàm export riêng. Các hàm private vẫn tìm trực tiếp được trong file;
+không cần đi từ đầu file hoặc nhớ số dòng.
 
 | Khi thầy hỏi | File và điểm bắt đầu | Flow/điểm quyết định cần chỉ |
 | --- | --- | --- |
@@ -277,6 +278,26 @@ phải tên hàm riêng.
 | Nhận frame và chuyển lệnh | [client C](../src/client/client.c): `read_stream()` → `handle_received_frame()` → `handle_ipc_message()`/`handle_business_command()`; [reactor](../src/server/transport/reactor.c): `read_peer()` → `handle_net_request()` | RX ghép luồng byte trước parse/envelope; phân biệt IPC với NET. Server C tự xử lý hello/ping, chuyển lệnh nghiệp vụ sang BP/Node; Node quyết định quyền và DB. |
 | Mất kết nối rồi làm tiếp | [client C](../src/client/client.c): `disconnect()` → `schedule_reconnect()` → `start_connection()`/`start_hello()` → `handle_resume_response()`; [Sessions](../apps/business/src/auth/sessions.ts): `resume()` | Kết nối mới handshake, cùng instance thì dùng token RAM để resume; server kiểm phiên rồi chuyển binding. Mất mạng không tự leave/nộp; đổi instance hoặc phiên bị thu hồi không được khôi phục quyền cũ. |
 | Mất ACK, thao tác chưa rõ kết quả | [ClientBridge](../apps/desktop/src/main/client-bridge.ts): `settlePendingRequest()` và `getPendingOperations()`; [Rooms](../apps/desktop/src/renderer/src/rooms.tsx): `refresh()`; [RoomService](../apps/business/src/domain/room-service.ts): `handleRoomRead()`, nhánh `operation.get` | Giữ UNKNOWN và operation ID của context hiện hành. Với phòng, bấm **Kiểm tra thao tác phòng**/làm mới → đọc receipt qua `getRoomReceipt()` → main so type/resource/context rồi gỡ đúng pending → đọc lại activity/RoomView. `found:false` vẫn khóa, không cấp ID mới hoặc tự gửi lại W phòng. Receipt không thay snapshot hiện tại. |
+
+Phần ngân hàng, bài thi, kết quả và đường gửi do Hoàng Quân trình bày sâu.
+Các điểm nối runtime, transaction và sao lưu là phần cả hai cùng cần hiểu:
+
+| Khi thầy hỏi | File và điểm bắt đầu | Flow/điểm quyết định cần chỉ |
+| --- | --- | --- |
+| Một lệnh nghiệp vụ được đưa tới handler nào | [runtime.ts](../apps/business/src/bridge/runtime.ts): `serveBusiness()`, callback `handleBusiness`; [AuthService](../apps/business/src/auth/auth-service.ts): `handle()` | Dispatcher → auth/role → callback định tuyến theo literal → service trả kết quả → dispatcher đưa response BP sau transaction. Không tìm hàm tên `answer.save`. |
+| Chủ đề và câu hỏi ngân hàng | [question-bank-requests.ts](../apps/business/src/bridge/question-bank-requests.ts): `questionBankRequests()` → [QuestionBank](../apps/business/src/domain/question-bank.ts): `listTopics()`/`writeTopic()`/`list()`/`write()`/`commitWrite()` | ADMIN → schema/receipt → transaction kiểm version/active và ghi bank+receipt. Sửa bank chỉ tác động nguồn sinh đề mới, không sửa snapshot đã phát. CSV dùng lại đường `write()` này, xem mục 5.3. |
+| Sinh đề riêng | [AttemptGenerator](../apps/business/src/storage/attempt-generator.ts): `prepareRoomAttempts()`/`preparePractice()` → `prepare()` | Trong transaction caller: lọc chủ đề/câu active → đủ nguồn từng độ khó → `crypto.randomInt` chọn không lặp trong mỗi đề → INSERT snapshot. Mỗi người lấy mẫu riêng nhưng hai đề có thể trùng câu; không cam kết mọi đề khác nhau hoàn toàn. |
+| Lấy đề và trạng thái bài | [AttemptRead](../apps/business/src/domain/attempt-read.ts): `get()`/`items()`; [ExamSession](../apps/desktop/src/renderer/src/exam.tsx): `sync()` | Chính chủ → metadata/đáp án đã lưu và các trang snapshot → DTO không có key chấm. UI lấy thời gian còn lại từ server, không sinh lại đề hoặc tự reset hạn. |
+| Lưu hoặc đổi lựa chọn | [ExamSession](../apps/desktop/src/renderer/src/exam.tsx): `choose()` → API `saveAnswer`; [AnswerSave](../apps/business/src/domain/answer-save.ts): `save()` | Quyền/body → receipt cũ → transaction đọc state/deadline → expected revision → UPSERT tăng revision và ghi receipt → ACK sau commit. Callback write TCP không thay ACK nghiệp vụ. |
+| Nộp sớm và chấm điểm | [AttemptSubmit](../apps/business/src/domain/attempt-submit.ts): `submit()` → [AttemptFinalizer](../apps/business/src/domain/attempt-finalizer.ts): `finalizeAttempt()`; [score.ts](../apps/business/src/domain/score.ts): `makeScore()` | Chính chủ/receipt → transaction xét hạn → chấm answers theo snapshot, câu bỏ trống không đúng → FINALIZED và receipt. ACK nộp không có điểm; bài EXAM nộp sớm vẫn chờ phòng ENDED. Host end/timer dùng `finalizeRoom()` trong transaction của RoomService. |
+| Luyện tập cá nhân | [Practice](../apps/business/src/domain/practice.ts): `start()`/`expire()` | Chung generator/finalizer với bài thi; tạo PRACTICE, giữ activity và receipt trong transaction → timer riêng sau commit. Nộp/chốt bài luyện giải phóng activity; không tạo phòng. |
+| Điểm, lịch sử và chi tiết đúng/sai | [PublishedResults](../apps/business/src/domain/published-results.ts): `get()`/`published()`/`history()`/`items()`/`roomResults()` | Kiểm chính chủ và điều kiện công bố; EXAM cần phòng ENDED, PRACTICE cần FINALIZED. Bảng phòng chỉ chủ phòng đọc. Chi tiết câu sai/bỏ trống lấy key từ snapshot; dữ liệu hiện tại của bank không thay bài cũ. |
+| Tìm một câu trong màn kết quả | [ResultDetails](../apps/desktop/src/renderer/src/result-details.tsx): `navigate()` và effect `read()`; [ResultHistoryList](../apps/desktop/src/renderer/src/result-history.tsx) | UI đọc trang cần xem qua `listAttemptItems` và `listResultItems`; lịch sử dùng `listHistory`. Phân biệt phân trang/điều hướng UI với cursor API; không có API lọc đúng/sai riêng trên server. |
+| Mất ACK lưu/nộp bài | [ExamSession](../apps/desktop/src/renderer/src/exam.tsx): `sync()`/`retry()`; [ClientBridge](../apps/desktop/src/main/client-bridge.ts): `request()` | Đọc registry/attempt/receipt qua `getExamReceipt`; đối chiếu rồi mới cho retry qua `retryExam` cùng op/body khi còn hợp lệ. Không áp cơ chế retry này cho W phòng; phòng chỉ đối soát receipt như bảng trên. |
+| TX gửi dở và client chậm | [tx.c](../src/common/tx.c): `tx_encode()`/`tx_enqueue()`/`tx_drain()`; [reactor.c](../src/server/transport/reactor.c): `reactor_step()` | Encode/cấp buffer → FIFO có cap → ghi phần còn lại theo offset. EAGAIN giữ buffer và chờ POLLOUT; chỉ enqueue thành công mới chuyển ownership. Queue đầy/timeout xử lý theo policy, không bỏ nửa frame rồi gửi frame sau. |
+| Response/event về đúng client | [bp_router.c](../src/server/bridge/bp_router.c): `bp_router_route()`/`route_response()`/`route_event()`; [dispatcher.ts](../apps/business/src/bridge/dispatcher.ts): `complete()`/`sendEvent()` | Node hoàn tất sau transaction → BP queue → router đối chiếu target/generation/epoch → reactor/TX → TCP. Write callback chỉ trả buffer cục bộ; BP reservation/event credit có điểm trả riêng. |
+| Transaction và receipt | [database.ts](../apps/business/src/storage/database.ts): `withTransaction()`; [OperationsRepository](../apps/business/src/storage/operations-repository.ts): `lookup()`/`record()` | Một transaction owner; callback đồng bộ, mutation và receipt cùng commit. Kiểm quyền tài nguyên gốc trước trả receipt; trùng op khác fingerprint trả conflict. Lỗi rollback/UNKNOWN không được biến thành ACK thành công. |
+| Sao lưu và K07 | [cold-backup.ts](../apps/business/src/admin/cold-backup.ts): `runColdBackup()`; [database.ts](../apps/business/src/storage/database.ts): `checkNoOpenAttempts()`; [business_test.py](../tests/business_test.py): hai test có tiền tố `test_cold_backup_` | Dừng server → khóa DB/archive → từ chối sidecar → kiểm schema/toàn vẹn/khóa ngoại → công bố bản sao mới. Restore không tự hoàn tất bài OPEN; startup vẫn áp K07. Chạy test bằng Python 3.11 theo setup, không xóa WAL/SHM để né guard. |
 
 Ba điểm cần nói rõ khi nối flow: **TCP đã gửi không đồng nghĩa DB đã commit**;
 **mất kết nối không đồng nghĩa đăng xuất**; **receipt xác nhận thao tác cũ, không

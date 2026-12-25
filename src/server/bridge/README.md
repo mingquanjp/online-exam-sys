@@ -62,8 +62,9 @@ vẫn có giới hạn filesystem đã ghi ở SCRUM-37 (không hứa hard timeo
 giữ fd3, validate config, open/migrate/K07 trước ready, xử lý FIFO và đóng DB trước
 stopped. `npm run test:business` kiểm entry thật và roundtrip lỗi nghiệp vụ qua C.
 Không đổi config mẫu sang fixture. `npm run test:launcher` vẫn dùng child test
-riêng cho ca lỗi lifecycle. Handler/quyền, startup WAITING expiry (T53), LAN và
-tải 50 người chưa được nghiệm thu từ các test này.
+riêng cho ca lỗi lifecycle. `test:business` hiện còn có auth, phòng/bài/kết quả,
+startup WAITING expiry và sao lưu; xem [bản đồ test](../../../tests/README.md).
+Phạm vi từng ca không thay nghiệm thu LAN hoặc tải 50 người.
 
 ## Log và stderr — SCRUM-37
 
@@ -224,5 +225,6 @@ kết quả Docker loopback làm kết quả LAN.
 
 Chạy `ctest --preset dev -R transport.bp-routing --output-on-failure` sau
 khi build. Fixture dùng TCP loopback và payload BP tạo trong test. Roundtrip
-qua Node và pipe thật có trong `npm run test:business`; auth/epoch thành công và
-domain response/event thật vẫn cần kiểm khi owner nối handler.
+qua Node và pipe thật có trong `npm run test:business`, gồm auth/epoch và các
+handler nghiệp vụ sản phẩm. Đối chiếu `tests/business_test.py` để chọn đúng ca;
+không lấy fixture routing làm bằng chứng toàn bộ luồng thi.

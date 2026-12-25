@@ -115,8 +115,8 @@ vào dispatcher hiện có; không thay socket, wire, schema DB hoặc dependenc
   admission đăng ký dùng policy C08 chung, lấy mẫu filesystem tối đa một lần/giây
   và kiểm số receipt hiện tại. Login/resume/logout/state không bị policy ca mới chặn.
 - `state.get` dựng Activity từ user_activity, tra EXAM attempt chính user trong
-  phòng; không sinh lại đề/reset giờ. Các handler domain/UI và full reconnect
-  phía client thuộc ticket consumer. Quyền tài nguyên thật phải kiểm ở handler đó.
+  phòng; không sinh lại đề/reset giờ. Client C nối lại bằng `auth.resume`; UI đọc
+  activity rồi đồng bộ phòng/bài. Handler domain tiếp tục kiểm quyền tài nguyên.
 
 `npm run test:auth --workspace @exam/business` kiểm orchestration bằng SQLite thật,
 clock/runner điều khiển cho race/deadline và một luồng scrypt thật.

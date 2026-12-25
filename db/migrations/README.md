@@ -1,6 +1,7 @@
 # Migrations
 
-SQL migrations dùng bởi **một** TypeScript runner của T06 trong apps/business/storage.
+SQL migrations dùng bởi **một** TypeScript runner tại
+[database.ts](../../apps/business/src/storage/database.ts) trong `apps/business/src/storage/`.
 Minh Quân viết users/rooms/members/activity, Hoàng Quân viết topics/questions/
 attempts/items/answers và tích hợp operations/schema_migrations, theo tài liệu 02 §8.
 

@@ -14,7 +14,7 @@ sở hữu `DatabaseSync`, còn repository mượn kết nối trong phạm vi t
 | `rooms-repository.ts` | `configure(id,expectedVersion,name,config)`, `start(id,expectedVersion,startedAt,deadlineAt)`, `cancel(id,cancelledAt,reason)`, `end(id,endedAt) → boolean`. false = không có hàng đúng state/version, domain phải đọc/phân loại theo giao thức. |
 | `room-members-repository.ts` | `add`, `find → MemberRow hoặc null`, `list`, `count`, `remove → boolean` theo đúng cặp room/user. Không có callback tự xóa khi TCP disconnect. |
 | `user-activity-repository.ts` | `find → ActivityRef hoặc null`, `count`, `add`, `release → boolean`. Add không UPSERT/ghi đè; release theo user + kind + resource, không có thì false. |
-| `operations-repository.ts` | `lookup(userId, operationId, canReadReceipt, fingerprint?)` kiểm quyền tài nguyên gốc trước khi trả receipt hoặc so fingerprint. `record` lưu DTO phản hồi đã chọn field cùng transaction. `count` dùng một lần lúc khởi động để khởi tạo bộ đếm admission. |
+| `operations-repository.ts` | `lookup(userId, operationId, canReadReceipt, fingerprint?)` kiểm quyền tài nguyên gốc trước khi trả receipt hoặc so fingerprint. `record` lưu DTO phản hồi đã chọn field cùng transaction. `count()` đọc số receipt hiện có khi policy admission cần kiểm dung lượng ledger. |
 | `storage-types.ts` | `DbId=string`, `DbReadContext/Tx=DatabaseSync`, `ActivityRef`, kiểu config/state và `bindId`. `Tx` mượn cùng kết nối khi transaction còn mở. |
 
 Tất cả mutation yêu cầu `db.isTransaction=true`, thiếu thì ném lỗi lập trình trước
@@ -66,7 +66,7 @@ xảy ra lỗi cùng mã SQLite nếu có. Dispatcher dùng phần này cho log 
 - Start: domain kiểm chủ/version/hạn + generator tạo đủ đề → start → receipt
   → commit. Cancel/end: đổi state, release đúng room cho roster, cùng transaction
   với receipt và finalizer khi cần. Cancel giữ roster, không tạo/chấm bài.
-- `UserActivityRepository.add` là query thô, không thay `reserve_activity`.
+- `UserActivityRepository.add` là query thô, không thay `ActivityReservations.reserve`.
   SCRUM-22/T14 cung cấp `ActivityReservations` trong
   [domain](../domain/README.md#clock-timer-và-activity--scrum-22--exam-t14), dùng
   `canReserve` kiểm membership/state hoặc PRACTICE OPEN đúng user trước insert.
@@ -74,7 +74,9 @@ xảy ra lỗi cùng mã SQLite nếu có. Dispatcher dùng phần này cho log 
   transaction caller; PK/XOR không tự kiểm được các điều kiện nhiều bảng này.
 
 `npm run test:storage --workspace @exam/business` chạy test repository, migration
-và ledger/admission trên file SQLite tạm. Dispatcher gọi `readAdmissionCapacity`
-lúc khởi động và tối đa mỗi 5 giây, dùng `null` khi đo lỗi, rồi truyền mẫu và bộ
-đếm đã cập nhật sau COMMIT vào `rejectsNewOperation`. Resolver quyền thật và nối
-luồng `operation.get` cần phần auth/session của SCRUM-20.
+và ledger/admission trên file SQLite tạm. Trong `bridge/runtime.ts`, callback
+`allowsNewWrite` lấy mẫu `readAdmissionCapacity` tối đa một lần/giây, dùng `null`
+khi đo lỗi rồi gọi `rejectsNewOperation` cùng số receipt từ `operations.count()`.
+Phép đọc filesystem nằm ngoài transaction; mutation và receipt cùng commit.
+`AuthService.resolveAuthority` kiểm phiên trước handler; `RoomService.canReadReceipt`
+kiểm quyền tài nguyên gốc khi `operation.get` đọc ledger.
