@@ -88,6 +88,10 @@ export interface SubmittedAttempt {
   finalize_reason: FinalizeReason;
 }
 export type PracticeReceipt = { type: 'practice.start'; body: { attempt: AttemptView['attempt'] } };
+export type RoomReceipt = {
+  type: 'room.create' | 'room.configure' | 'room.join' | 'room.leave' | 'room.cancel' | 'room.start' | 'room.end';
+  body: { room_id: string } & Record<string, unknown>;
+};
 export type ExamReceipt = { type: 'answer.save'; body: SavedAnswer & { attempt_id: string } }
   | { type: 'attempt.submit'; body: SubmittedAttempt };
 export interface AttemptView {
@@ -195,6 +199,7 @@ export interface DesktopAPI {
   listAdminQuestions(input: QuestionFilter): Promise<BodyReply<Page<QuestionListItem>>>;
   listRooms(input: { state: RoomState | null; after_id: string | null; limit?: number }): Promise<BodyReply<Page<RoomSummary>>>;
   getRoom(input: { room_id: string }): Promise<BodyReply<RoomView>>;
+  getRoomReceipt(input: { operation_id: string }): Promise<BodyReply<{ found: boolean; receipt: RoomReceipt | null }>>;
   getResult(input: { attempt_id: string }): Promise<BodyReply<{ result: PublishedResult }>>;
   listResultItems(input: { attempt_id: string; after_position: number; limit?: number }): Promise<BodyReply<ResultItemPage>>;
   listHistory(input: { after_id: string | null; limit?: number }): Promise<BodyReply<Page<PublishedResult>>>;
@@ -228,6 +233,7 @@ export const CHANNELS = {
   pendingChanged: 'exam:pending-changed', statusChanged: 'exam:status-changed',
   domainChanged: 'exam:domain-changed',
   listCatalog: 'exam:catalog', listRooms: 'exam:rooms', getRoom: 'exam:room',
+  getRoomReceipt: 'exam:room-receipt',
   listAdminTopics: 'exam:listAdminTopics',
   createTopic: 'exam:createTopic',
   updateTopic: 'exam:updateTopic',

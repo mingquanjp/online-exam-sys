@@ -531,6 +531,7 @@ export function Rooms({ userId, connected, activity, onState }: {
   const writing = useRef(false);
   const alive = useRef(true);
   const [unresolved, setUnresolved] = useState(false);
+  const [needsRecoverySync, setNeedsRecoverySync] = useState(false);
   const [confirm, setConfirm] = useState<'cancel' | 'end' | null>(null);
   const [clock, setClock] = useState(performance.now());
   const opened = useRef<{ roomId: string; published: boolean } | null>(null);
@@ -648,7 +649,10 @@ export function Rooms({ userId, connected, activity, onState }: {
   /** @brief Đọc hoạt động sau mutation hoặc đồng bộ; không xóa phòng lịch sử vừa kết thúc. */
   async function syncActivity(): Promise<void> {
     const reply = await window.desktop.getCurrentState();
-    if (alive.current && reply.ok && reply.body?.user.user_id === userId) {
+    if (!reply.ok || reply.body?.user.user_id !== userId) {
+      throw new Error('Current activity unavailable');
+    }
+    if (alive.current) {
       onState(reply.body);
       if (roomId === null && reply.body.activity.kind === 'ROOM' && reply.body.activity.room_id !== null) {
         openRoom(reply.body.activity.room_id);
@@ -663,7 +667,7 @@ export function Rooms({ userId, connected, activity, onState }: {
    * @param success Callback điều hướng sau ACK thành công nếu có.
    */
   async function mutate(action: RoomAction, run: () => Promise<Reply>, success?: (reply: Reply) => void): Promise<void> {
-    if (writing.current || !connected || unresolved) {
+    if (writing.current || !connected || unresolved || needsRecoverySync) {
       return;
     }
     writing.current = true;
@@ -719,20 +723,79 @@ export function Rooms({ userId, connected, activity, onState }: {
     }
   }
 
-  /** @brief Đồng bộ chỉ đọc; không tự gửi lại thao tác chưa rõ kết quả. */
-  function refresh(): void {
-    if (screen === 'directory') {
-      setCursors([null]);
-      setPage(null);
-      setListError('');
-      scrollAfterPage.current = false;
+  /**
+   * @brief Tra receipt phòng trước khi đồng bộ; chỉ main được gỡ UNKNOWN đã xác nhận.
+   * @note Không gửi mutation hoặc suy found:false là chưa commit. Receipt chỉ dùng
+   * điều hướng; activity và RoomView mới vẫn được đọc từ server.
+   */
+  async function refresh(): Promise<void> {
+    if (writing.current || !connected) {
+      return;
     }
-    setVersion((value) => value + 1);
-    void syncActivity().catch(() => {
-      if (alive.current) {
-        setMessage({ text: 'Chưa đọc được hoạt động hiện tại.', tone: 'warning' });
+    writing.current = true;
+    setBusy(true);
+    try {
+      const { items } = await window.desktop.getPendingOperations();
+      if (!alive.current) {
+        return;
       }
-    });
+      const roomOperations = items.filter((item) => item.type.startsWith('room.') && item.operation_id !== null);
+      let recoveredRoom: string | null = null;
+      let leftRoom = false;
+      let missingReceipt = false;
+      for (const operation of roomOperations) {
+        if (operation.status !== 'UNKNOWN') {
+          continue;
+        }
+        setNeedsRecoverySync(true);
+        const reply = await window.desktop.getRoomReceipt({ operation_id: operation.operation_id! });
+        if (!alive.current) {
+          return;
+        }
+        if (reply.ok && reply.body?.found && reply.body.receipt !== null) {
+          recoveredRoom = reply.body.receipt.body.room_id;
+          leftRoom = reply.body.receipt.type === 'room.leave';
+        } else {
+          missingReceipt = true;
+        }
+      }
+      // Registry đã được main đối chiếu type/resource/context; snapshot không thay receipt.
+      await syncActivity();
+      if (!alive.current) {
+        return;
+      }
+      if (recoveredRoom !== null) {
+        setEditing(null);
+        if (leftRoom) {
+          setRoomId(null);
+          setScreen('directory');
+        } else {
+          openRoom(recoveredRoom);
+        }
+      }
+      if (screen === 'directory') {
+        setCursors([null]);
+        setPage(null);
+        setListError('');
+        scrollAfterPage.current = false;
+      }
+      setVersion((value) => value + 1);
+      setNeedsRecoverySync(false);
+      if (missingReceipt) {
+        setMessage({ text: 'Chưa tìm thấy biên nhận thao tác phòng. Vẫn giữ trạng thái chưa xác nhận; không tự gửi lại.', tone: 'warning' });
+      } else if (recoveredRoom !== null) {
+        setMessage({ text: 'Máy chủ đã xác nhận thao tác phòng. Đang đọc lại thông tin phòng hiện tại.', tone: 'success' });
+      }
+    } catch {
+      if (alive.current) {
+        setMessage({ text: 'Chưa đối soát hoặc đồng bộ được thao tác phòng. Kiểm tra kết nối rồi thử lại.', tone: 'warning' });
+      }
+    } finally {
+      writing.current = false;
+      if (alive.current) {
+        setBusy(false);
+      }
+    }
   }
 
   /** @brief Mở phòng theo ID, giữ phản hồi thao tác khi đồng bộ lại hoạt động. */
@@ -741,7 +804,11 @@ export function Rooms({ userId, connected, activity, onState }: {
     setScreen('lobby');
   }
 
-  const blocked = !connected || busy || unresolved;
+  const blocked = !connected || busy || unresolved || needsRecoverySync;
+  const recoveryNotice = (unresolved || needsRecoverySync) && <p className="notice" role="status">
+    Có thao tác phòng đang chờ hoặc chưa rõ kết quả. Tạm khóa thao tác ghi; không tự gửi lại.{' '}
+    <button className="secondary" disabled={!connected || busy} onClick={() => void refresh()}>Kiểm tra thao tác phòng</button>
+  </p>;
   const listLoading = connected && page === null && listError === '';
 
   /**
@@ -814,7 +881,7 @@ export function Rooms({ userId, connected, activity, onState }: {
     if (screen === 'edit') {
       room = editing;
     }
-    return <RoomForm key={screen} catalog={catalog} room={room} disabled={blocked || (room !== null && !waiting)} busy={busy} message={message?.text ?? ''}
+    return <>{recoveryNotice}<RoomForm key={screen} catalog={catalog} room={room} disabled={blocked || (room !== null && !waiting)} busy={busy} message={message?.text ?? ''}
       onHome={() => {
         setMessage(null);
         setScreen('directory');
@@ -837,7 +904,7 @@ export function Rooms({ userId, connected, activity, onState }: {
           }
           return window.desktop.createRoom(draft);
         }, (reply) => openRoom(reply.body!.room_id as string));
-      }} />;
+      }} /></>;
   }
 
   let breadcrumbCurrent = 'Chi tiết phòng';
@@ -880,7 +947,7 @@ export function Rooms({ userId, connected, activity, onState }: {
       {screen === 'directory' && activity.kind === 'NONE' && <p className="room-intro">Chọn phòng bên dưới hoặc bắt đầu luyện tập.</p>}
     </div>{screen !== 'directory' && refreshButton}</div>
     {!connected && <p className="notice" role="status">Mất kết nối. Không thể thao tác; mất mạng không làm bạn rời phòng.</p>}
-    {unresolved && <p className="notice" role="status">Có thao tác phòng đang chờ hoặc chưa rõ kết quả. Tạm khóa thao tác ghi; không tự gửi lại.</p>}
+    {recoveryNotice}
     {message && <p className={`notice room-feedback ${message.tone ?? 'warning'}`} role={messageRole}>
       {message.tone === 'success' && <span aria-hidden="true">✓ </span>}{message.text}
     </p>}

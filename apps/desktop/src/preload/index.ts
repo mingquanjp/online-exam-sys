@@ -41,6 +41,7 @@ const desktopAPI: DesktopAPI = Object.freeze({
   listAdminQuestions: (input: Parameters<DesktopAPI['listAdminQuestions']>[0]) => ipcRenderer.invoke(CHANNELS.listAdminQuestions, input),
   listRooms: (input: Parameters<DesktopAPI['listRooms']>[0]) => ipcRenderer.invoke(CHANNELS.listRooms, input),
   getRoom: (input: Parameters<DesktopAPI['getRoom']>[0]) => ipcRenderer.invoke(CHANNELS.getRoom, input),
+  getRoomReceipt: (input: Parameters<DesktopAPI['getRoomReceipt']>[0]) => ipcRenderer.invoke(CHANNELS.getRoomReceipt, input),
   getResult: (input: Parameters<DesktopAPI['getResult']>[0]) => ipcRenderer.invoke(CHANNELS.getResult, input),
   listHistory: (input: Parameters<DesktopAPI['listHistory']>[0]) => ipcRenderer.invoke(CHANNELS.listHistory, input),
   listResultItems: (input: Parameters<DesktopAPI['listResultItems']>[0]) => ipcRenderer.invoke(CHANNELS.listResultItems, input),

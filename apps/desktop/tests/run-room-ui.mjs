@@ -15,6 +15,7 @@ const child = spawn(require('electron'), [fileURLToPath(new URL('electron-room-u
     EXAM_HISTORY_PAGINATION: String(Number(process.argv[2] === 'history-pagination')),
     EXAM_RECOVERY_DEADLINE: String(Number(process.argv[2] === 'deadline')),
     EXAM_PRACTICE_UI: String(Number(process.argv[2] === 'practice')),
+    EXAM_ROOM_RECOVERY_UI: String(Number(process.argv[2] === 'room-recovery')),
   } });
 child.once('error', () => { process.exitCode = 1; });
 child.once('exit', (code) => { process.exitCode = code ?? 1; });
