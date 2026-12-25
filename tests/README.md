@@ -37,3 +37,34 @@ npm run check
 TS hiện tại/C ở T44. Guard main được kiểm bằng fixture sender/frame trong Node,
 chưa phải IPC Electron/pipe thật. Hướng dẫn boundary/ownership lỗi và consumer tại
 [validation README](../apps/business/src/validation/README.md).
+
+## Sao lưu nguội và khôi phục
+
+Sau khi build native, chọn Python 3.11 theo
+[hướng dẫn môi trường kiểm thử](../docs/development/setup.md#7-kiểm-tra-tự-động).
+Các npm script dùng `python3` trong PATH, nên cần activate môi trường trước:
+
+```sh
+. .local/test-python/bin/activate
+npm run test:cold-backup
+npm run test:business
+```
+
+`test:cold-backup` chọn hai ca `cold_backup` trong `business_test.py`;
+`test:business` chạy toàn bộ bộ tích hợp, bao gồm hai ca này. Mỗi ca dùng DB,
+config, cổng loopback và process riêng trong thư mục tạm.
+
+- Ca thành công kiểm khóa DB/archive, SHA-256, quyền file, không ghi đè đích,
+  integrity/foreign key và revision; sau restore khởi động server rồi đọc lại
+  điểm cùng receipt qua TCP.
+- Ca từ chối giữ WAL thật trong lúc gọi backup và kiểm archive chưa được tạo.
+  Sau đó chỉ trên fixture, dùng `wal_checkpoint(TRUNCATE)` và `journal_mode=DELETE`
+  để SQLite đóng WAL trước khi kiểm riêng K07. Không xóa sidecar bằng tay.
+  Ca này còn kiểm archive hỏng, lỗi khóa ngoại và startup từ chối bài OPEN
+  sau restore, không tự chốt bài.
+
+Bản restore đã đóng và không có sidecar được mở với `mode=ro&immutable=1` để
+đối chiếu dữ liệu mà không tạo WAL/SHM; test kiểm hash không đổi sau khi đọc.
+Chỉ dùng cách đọc này cho snapshot tạm đã đứng yên, không áp dụng cho DB đang
+chạy. Điều kiện `immutable` theo [SQLite URI](https://www.sqlite.org/uri.html).
+Các guard trong ứng dụng giữ nguyên; việc chuẩn bị journal chỉ thuộc fixture.

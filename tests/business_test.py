@@ -1729,10 +1729,14 @@ class BusinessTests(unittest.TestCase):
         self.assertEqual(sha256(restore_path.read_bytes()).hexdigest(), expected_sha)
         self.assertNotEqual(self.cold_backup_command('--restore', archive, restore_config).returncode, 0)
         self.assertEqual(sha256(restore_path.read_bytes()).hexdigest(), expected_sha)
-        with closing(sqlite3.connect(f'{restore_path.as_uri()}?mode=ro', uri=True)) as db:
+        # Server đã dừng; chỉ đọc snapshot độc lập, không tạo WAL/SHM khi kiểm tra.
+        for suffix in ('-wal', '-shm', '-journal'):
+            self.assertFalse(Path(str(restore_path) + suffix).exists())
+        with closing(sqlite3.connect(f'{restore_path.as_uri()}?mode=ro&immutable=1', uri=True)) as db:
             self.assertEqual(db.execute('PRAGMA integrity_check').fetchall(), [('ok',)])
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
             self.assertEqual(db.execute('SELECT revision FROM answers').fetchall(), [(1,)])
+        self.assertEqual(sha256(restore_path.read_bytes()).hexdigest(), expected_sha)
         restored_server, restored_sock = login(restore_config)
         self.assertEqual(call(restored_sock, 'result.get', attempt), score)
         self.assertEqual(call(restored_sock, 'operation.get', {'operation_id': submit_id}), receipt)
@@ -1753,7 +1757,15 @@ class BusinessTests(unittest.TestCase):
             self.assertNotEqual(refused.returncode, 0)
             self.assertIn('sidecar', refused.stderr)
             self.assertTrue(Path(str(self.db) + '-wal').is_file())
+            self.assertFalse(archive.exists())
 
+            # Chỉ chuẩn bị DB tạm cho ca K07: SQLite tự checkpoint và bỏ WAL.
+            # Không xóa sidecar bằng tay hoặc dựa vào cleanup ngầm khi close().
+            self.assertEqual(db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone(), (0, 0, 0))
+            self.assertEqual(db.execute('PRAGMA journal_mode = DELETE').fetchone(), ('delete',))
+
+        for suffix in ('-wal', '-shm', '-journal'):
+            self.assertFalse(Path(str(self.db) + suffix).exists())
         refused = self.cold_backup_command('--backup', archive)
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn('K07', refused.stderr)
