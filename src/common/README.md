@@ -1,7 +1,8 @@
 # Common C
 
-`exam_common` có build-info helper để kiểm chứng link cJSON và module TX dùng
-chung cho client/server C.
+`exam_common` cung cấp build info, RX/TX, validation JSON/envelope và loader
+config dùng chung cho client/server C; xem danh sách source trong
+[CMakeLists.txt](../../CMakeLists.txt).
 
 ## SCRUM-13 — Gửi frame
 
@@ -61,7 +62,8 @@ sở hữu payload hoặc ghi đè các slot output chưa giải phóng/chuyển
 Reactor theo dõi mốc byte đầu frame và timeout, không reset mốc mỗi chunk;
 framer không đọc đồng hồ. Caller áp byte budget 64 KiB và frame budget 16/lượt
 của tài liệu 03, giữ frame đầu vào đang xử lý trong hạch toán owner tương ứng.
-SCRUM-11 chưa triển khai reactor/timeout, validator T44 hoặc BP credit.
+Reactor/client giữ timeout; validator kiểm JSON/envelope sau RX; BP router giữ
+credit. RX không kiêm những trách nhiệm này.
 
 Chạy `ctest --preset dev -R transport.rx --output-on-failure` để kiểm RX;
 `npm run check:native` chạy thêm TX và các version smoke test hiện có.

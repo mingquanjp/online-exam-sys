@@ -13,8 +13,9 @@ renderer reload hoặc đóng/mở lại cửa sổ macOS không tạo child m�
 3. Preload có `connect/getStatus/getCurrentState/register/login/logout/saveAnswer`,
    `getPendingOperations`, `onPendingChanged/onStatusChanged/onDomainChanged`.
    SCRUM-43 thêm API catalog và list/get/create/configure/join/leave/cancel/start/end
-   phòng; mỗi hàm có channel/schema cố định. Không có API gửi type/envelope/token/
-   binary path tùy ý. Các API admin/kết quả bổ sung theo ticket consumer.
+   phòng; API bank/CSV, bài/luyện tập/kết quả và receipt cũng có channel/schema
+   cố định trong `shared/desktop-api.ts` và `preload/index.ts`. Không có API gửi
+   type/envelope/token/binary path tùy ý.
 4. `desktop-ipc.ts` kiểm sender/main frame/URL trước đọc input. `commandBody`,
    `requestEnvelope` và `encodeIpc` kiểm schema/body/byte; main cấp request ID và
    operation ID bằng `crypto.randomBytes(16)`. Không giữ password để retry.
@@ -26,8 +27,8 @@ renderer reload hoặc đóng/mở lại cửa sổ macOS không tạo child m�
    password/token hoặc diagnostic ra UI. Dòng dở/oversize/key lạ bị bỏ.
 
 API `saveAnswer` chỉ nối schema/frame/metadata ACK của chức năng save, không chứa
-handler/chấm bài hoặc UI thi. Auth server thật đã có ở SCRUM-20; fixture bridge
-vẫn chỉ kiểm boundary, không thay bằng chứng auth/SQLite thật.
+handler/chấm bài phía server. UI thi gọi nó từ `exam.tsx`. Auth server thật đã có
+ở SCRUM-20; fixture bridge chỉ kiểm boundary, không thay bằng chứng auth/SQLite thật.
 
 ## Màn tài khoản — SCRUM-21
 
@@ -41,8 +42,8 @@ main và server giữ validation có thẩm quyền. Password không trim/normal
 gửi `state.get {}` (effect NONE), chỉ trả User/Activity/server_time_ms đã validate.
 Sau login hoặc reload, UI đọc hoạt động từ server; lỗi đọc cho thử đồng bộ lại,
 không gửi lại password. Khung sau login hiện thông tin tài khoản/hoạt động;
-danh sách phòng/phòng chờ/điều khiển thi do SCRUM-43 nối tiếp bên dưới;
-luyện tập và kết quả tiếp tục theo ticket consumer.
+danh sách/phòng chờ/điều khiển thi ở `rooms.tsx`, bài làm ở `exam.tsx`,
+kết quả ở `results.tsx` và `result-details.tsx`, lịch sử ở `result-history.tsx`.
 Main từ chối snapshot state.get của epoch cũ; renderer cleanup subscription và
 lượt đọc khi đổi user/instance/logout. Token vẫn ở C, không localStorage.
 
@@ -124,14 +125,14 @@ thiếu kho, dồn event, hết hạn chờ, mất ACK, lỗi đọc activity sa
 khi save đang chờ và pending phòng trùng ID bài không đi vào lookup receipt bài.
 Fixture không thay kiểm backend tương ứng. Ảnh thử ở thư mục tmp; không thêm
 evidence chép lại đặc tả. LAN hai máy, tải 50 người và chờ 30 phút thật trong UI
-chưa chạy. Kết quả và auto-reconnect vẫn thuộc ticket consumer, không nhận toàn
-FR/PT từ các ca này.
+không được xác nhận từ suite này. Kết quả và auto-reconnect đã có đường tích hợp
+riêng; chọn đúng suite và không nhận toàn FR/PT từ các ca phòng.
 
 ## Queue và ownership
 
 `client-stream.ts` dùng trực tiếp Buffer BE, Node Readable/Writable, setImmediate,
 write callback và drain. Đây là stream IPC riêng với cap khác BP, không import
-queue BP có pool credit/control hoặc kéo code chưa merge của SCRUM-39 sang branch.
+queue BP có pool credit/control; hai kênh có cap và ownership riêng.
 Không có parser JSON thứ hai, generic transport framework hoặc dependency mới.
 
 - RX chỉ cấp phát một payload <=65536 và header 4 byte; đọc tối đa 64 KiB/16 frame
@@ -157,7 +158,7 @@ position, selected_option và op đã cấp; ID int64 luôn là string.
 Snapshot là bản copy. Main cập nhật registry khi tiếp nhận/hoàn tất/lỗi/context
 đổi; subscription chỉ phát tín hiệu đọc lại. UI subscribe trước snapshot; shell
 đọc status với sequence để bỏ kết quả đọc cũ. SCRUM-70 bổ sung sync registry +
-state trước mở vùng thao tác. Consumer màn bài tiếp tục đọc attempt/receipt ở T28;
+state trước mở vùng thao tác. `exam.tsx` đọc attempt/answers/items và receipt;
 không suy registry rỗng là đã lưu hết.
 
 Logout intent khóa save và tăng context ngay, trước kiểm cap. Snapshot status hoặc
@@ -169,9 +170,9 @@ Nếu không còn slot/queue để gửi logout, main dùng đường dừng chi
 trả lỗi/NONE cho logout chưa gửi; không tự tạo `logged_out:true` hoặc xác nhận
 server đã revoke. Không thêm reserve IPC hoặc hàng chờ logout chạy nền.
 
-Tra receipt answer.save/attempt.submit dùng API đã có; retry cùng op/body và
-recovery chi tiết màn bài thuộc T28. Khi registry UNKNOWN đầy, từ chối thao tác
-mới bằng LOCAL_QUEUE_FULL/NONE; không tự xóa op cùng context để gửi lại. Không
+Tra receipt `answer.save`/`attempt.submit` qua `getExamReceipt`; `exam.tsx`
+đối chiếu và cho người dùng retry cùng op/body qua `retryExam` khi phù hợp.
+Khi registry UNKNOWN đầy, từ chối thao tác mới bằng LOCAL_QUEUE_FULL/NONE; không tự xóa op cùng context để gửi lại. Không
 có offline/durable draft hoặc cam kết giữ click chưa được main tiếp nhận.
 Mở lại toàn app mất pending RAM theo C03.
 
@@ -212,8 +213,8 @@ Bộ đếm writeVersion chỉ phát hiện ý định ghi thay đổi trong lú
 bay. Snapshot đó trả LOCAL_OPERATION_PENDING/NONE để shell đọc lại, không dùng
 để mở thao tác. Shell subscribe pending trước khi đọc, đối chiếu registry hai đầu
 lượt đọc state và bỏ kết quả khi component/context đã đổi. Vùng phòng/bài chưa
-sync không được mở từ snapshot cũ. T28 tiếp tục đối chiếu revision/items/receipt
-và quyết định retry; SCRUM-70 không tự replay mutation.
+sync không được mở từ snapshot cũ. `exam.tsx` đối chiếu revision/items/receipt
+và quyết định retry; bridge không tự replay mutation.
 
 Logout intent xóa user public ngay và khóa request mới. Trong lúc reconnect hoặc
 offline sau khi đã kết nối, màn đăng nhập vẫn có nút đăng xuất local, dùng dialog
@@ -236,10 +237,8 @@ Relay loopback chỉ giữ ACK hoặc cắt stream; không giả kết quả ngh
 reload khi save đã commit/chưa nhận ACK không tăng child/TCP, mất ACK save rồi
 resume giữ bài/đáp án, logout offline/mất ACK, đổi user và restart đổi instance.
 Fixture bridge bổ sung callback cũ, cùng ID ở instance khác và pending đổi giữa
-lượt đọc. Không lấy các ca này thay nghiệm thu T28, LAN hai máy hoặc tải 50 người.
+lượt đọc. Không lấy các ca này thay nghiệm thu LAN hai máy hoặc tải 50 người.
 
-Ca auto-resume cần binary SCRUM-53. Khi PR đó chưa merge, có thể build riêng
-snapshot provider và đặt EXAM_CLIENT_BINARY thành đường absolute tới binary đó
-khi chạy test:bridge/test:auth-ui/test:recovery-ui. Biến này chỉ được runner test
-đọc, không cho renderer chọn binary và không thay cấu hình sản phẩm. Sau merge,
-build lại native từ main rồi chạy lại tổ hợp trên main đã ghép trước nghiệm thu.
+Build native từ cùng checkout trước khi chạy suite auto-resume/recovery.
+`EXAM_CLIENT_BINARY` chỉ là override đường binary trong runner test khi cần
+đối chiếu fixture; renderer không được chọn binary và cấu hình sản phẩm không đổi.

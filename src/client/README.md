@@ -22,8 +22,9 @@ TCP writable phải qua `SO_ERROR`, tiếp đó hello đúng schema/caps mới t
 - `client_step` xét timer → poll → xét timer lần nữa → đọc IPC/NET → drain TCP/IPC.
   Mỗi kênh có RX và FIFO TX riêng; budget 64 KiB/16 frame mỗi lượt. Input dư giữ
   timestamp lần read, không cấp lại hạn frame dở khi nhường lượt.
-- `ipc_frame` xử lý local hoặc `command` giữ slot, cấp ID NET mới và enqueue.
-  `net_response` ghép ID/type/op trước khi chuyển về ID IPC. Response trễ không có
+- `read_stream` → `handle_received_frame` ghép và kiểm frame trước dispatch.
+  `handle_ipc_message` xử lý local; `handle_business_command` giữ slot, cấp ID
+  NET mới và enqueue. `handle_net_response` ghép ID/type/op trước khi chuyển về ID IPC. Response trễ không có
   slot bị bỏ; mỗi IPC đã tiếp nhận có tối đa một response cuối.
 - `rx_feed` sở hữu frame dở; output RX thuộc loop, được free sau parse/dispatch.
   Tree cJSON thuộc lời gọi xử lý frame; `tx_encode` copy bytes, `tx_enqueue` chỉ
@@ -88,7 +89,9 @@ còn khớp. Generation/binding epoch phía server tiếp tục dùng code auth/
 Consumer đọc local.status để lấy snapshot user/instance mới nhất, rồi state.get
 và room.get/attempt.get để đồng bộ. local.connection_changed chỉ chứa transport
 và reason; CONNECTED chỉ xác nhận transport, chưa xác nhận resume hoặc sync bài.
-Electron quản lý pending/reload/logout đầy đủ ở T62, đồng bộ bài ở T28.
+Electron main quản lý pending/reload/logout trong `client-bridge.ts`; renderer
+`rooms.tsx` đồng bộ phòng và `exam.tsx` đồng bộ bài/receipt. Xem
+[luồng desktop](../../apps/desktop/src/main/README.md#pending-và-context).
 
 ## Kiểm tra và bàn giao
 
@@ -111,7 +114,7 @@ vượt 256 KiB làm bridge dừng lỗi. Test `slow_main` giữ kiểm giới h
 
 Electron spawn/preload/pending registry đã nối ở
 [SCRUM-41/T50](../../apps/desktop/src/main/README.md); reconnect/backoff/resume C
-thuộc SCRUM-53/T27, recovery/logout fault đầy đủ T62. Chưa nghiệm thu toàn
+thuộc SCRUM-53/T27; `test:recovery-ui` kiểm recovery/logout qua desktop. Chưa nghiệm thu toàn
 AC-24/25, LAN hai máy hoặc tải 50 thí sinh.
 
 Regression `transport.client` dùng pipe/TCP thật và clock fixture để kiểm backoff,

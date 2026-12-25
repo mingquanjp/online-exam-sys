@@ -79,7 +79,8 @@ Test mới `transport.reactor` dùng TCP loopback và RX/TX/validator thật; ti
 chủ yếu dùng clock điều khiển, có smoke clock mặc định và kernel backpressure thật.
 Chi tiết tại [bằng chứng SCRUM-16](../../../docs/planning/scrum-16-reactor-evidence.md).
 
-Launcher/lock/init-ready/BP routing-credit, auth và logger chưa được nối vào
-binary trong ticket này. `exam-server` vẫn chỉ có `--version`; không thêm chế độ
-serve giả bỏ qua Node ready. 50 socket hello/ping không thay nghiệm thu 50 người
-thi với Node/SQLite, Linux hoặc LAN.
+Binary sản phẩm đã nối launcher/lock/init-ready, BP routing/credit, auth và
+logger; xem [server](../README.md) và [bridge](../bridge/README.md).
+`exam-server --config <server.json>` chỉ listen sau Node ready. Các test reactor
+kiểm transport; 50 socket hello/ping không thay nghiệm thu 50 người thi với
+Node/SQLite hoặc LAN.

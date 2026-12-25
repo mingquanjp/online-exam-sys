@@ -27,8 +27,9 @@ npm run build:business
 node --test apps/business/tests/bp-output.test.mjs
 ```
 
-Khi SCRUM-39 nối dispatcher, cần kiểm lại thứ tự binding/ACK và thời điểm đưa
-response sau commit qua pipe thật. SCRUM-40 sở hữu routing và trả credit tại C.
+Dispatcher đã được nối trong `runtime.ts`; binding đi trước terminal ACK,
+response nghiệp vụ chỉ enqueue sau transaction. `npm run test:business` kiểm
+điểm nối qua pipe/TCP thật; router C trong SCRUM-40 quản lý trả credit.
 
 ## Log metadata — SCRUM-37
 
@@ -54,7 +55,7 @@ Shutdown sạch: ngừng emit, chờ `stats.held_records===0` trong vòng shutdo
 có rồi `stop()` trước end stderr. Không tạo vòng chờ mới không có timeout.
 `stop()` bỏ các log chưa write; buffer Writable đang giữ vẫn được tính đến khi
 callback hoàn tất. Queue mượn stream, không gọi end/destroy. Launcher/dispatcher
-tích hợp tại T09/T48; ticket này chưa thay đổi startup hoặc thêm handler.
+đã tích hợp trong `serveBusiness`; logger không thay quyết định nghiệp vụ.
 
 `npm run test:logging --workspace @exam/business` kiểm FIFO, cap, stream lỗi,
 14 vectors chung C/TS và child Node thật tách stderr khỏi frame stdout.
@@ -92,7 +93,7 @@ vi cũ; stdout trong serve chỉ frame BP. Log dùng lại `LogQueue` trên stde
   quay về cùng dispatcher. Không await/hash/socket/drain trong transaction.
   Handler/completion phải đồng bộ và kết thúc transaction trước trả quyền.
 
-### Điểm nối handler cho các ticket sau
+### Điểm nối handler hiện tại
 
 `new BusinessDispatcher(db, output, maxConnections, hooks)` mượn DB/output.
 `hooks.request(pending, dispatcher)` nhận ticket và context, không tự tin user
@@ -113,9 +114,9 @@ response trả false, không phát response thứ hai.
 
 `hooks.closed(context)` cho auth bỏ binding/presence đúng generation;
 `hooks.shutdown()` cho provider hủy job và enqueue completion lỗi.
-`hooks.backgroundIdle()` cần nối `PasswordQueue.counts.running/waiting` khi có
-auth: hủy logic không trả workspace của scrypt còn chạy. `idle` chỉ true sau
-shutdown, hết FIFO/pending và provider thực sự rảnh. SCRUM-20 nối các hook này
+`hooks.backgroundIdle()` ở runtime đọc `auth.idle`, dựa trên
+`PasswordQueue.counts.running/waiting`: hủy logic không trả workspace của scrypt
+còn chạy. `idle` chỉ true sau shutdown, hết FIFO/pending và provider thực sự rảnh. SCRUM-20 nối các hook này
 với AuthService/PasswordQueue thật. `hooks.maintenance()` chạy sau mỗi lượt để
 xét hạn phiên; timer phiên chỉ gọi `wake()`, không tự thay quyền ngoài dispatcher.
 `publishBinding`/`closeConnection` dùng encoder/queue hiện có, chỉ chạy ngoài transaction.
@@ -132,11 +133,13 @@ một deadline V03, không busy-loop hoặc chờ vô hạn. EOF không có shut
 FIFO đã nhận và đóng DB nhưng thoát lỗi, không gửi stopped. BP/schema/lifecycle
 sai hoặc pipe lỗi fail-stop, không log raw frame/exception và không tự restart.
 
-Runtime có auth/session/state.get thật và room core/roster/operation.get (SCRUM-26). Type NET chưa hỗ trợ trả INVALID_ARGUMENT;
-API nghiệp vụ cần authority, sau đó type đã khai báo nhưng chưa nối handler trả
-INTERNAL_ERROR/NONE, không có response thành công giả.
-Khôi phục/hủy WAITING startup thuộc T53 và phải nối trước ready khi hoàn thiện
-nghiệp vụ; handler domain còn lại, UI, LAN và tải 50 người vẫn chờ ticket sau.
+`serveBusiness` đã nối auth/session/state.get, phòng/operation.get, catalog/bank,
+đọc đề, lưu/nộp bài, luyện tập và kết quả/lịch sử. Điểm dispatch domain nằm trong
+callback `handleBusiness` truyền vào `AuthService`: auth quyết định danh tính/vai
+trò trước khi chuyển sang service. Constructor `RoomService` phục hồi/hủy WAITING
+trước ready. Tên lệnh NET là literal như `answer.save`, không phải tên hàm.
+Xem [bảng chỉ đường bảo vệ](../../../../docs/defense-feature-allocation.md#62-bảng-chỉ-đường-code-khi-vấn-đáp)
+để nối mỗi literal tới file/hàm; mức nghiệm thu LAN/tải đọc bằng chứng riêng.
 
 ```sh
 npm run test:bridge --workspace @exam/business
