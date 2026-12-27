@@ -43,7 +43,7 @@ REASONS = {
     },
 }
 KEYS = frozenset('''timestamp severity source event connection_id generation request_id operation_id
-queue_bytes type ok error_code socket_generation reason'''.split())
+queue_bytes type ok error_code socket_generation reason username'''.split())
 
 
 def unique_object(pairs):
@@ -92,6 +92,10 @@ def parse_record(raw):
             if key in row and (type(row[key]) is not int or not 0 <= row[key] <= maximum):
                 return None
         if 'generation' in row and row['generation'] == 0:
+            return None
+        if 'username' in row and (row['source'] != 'C' or 'connection_id' not in row
+                                  or not isinstance(row['username'], str)
+                                  or not re.fullmatch(r'[a-z0-9_]{3,32}', row['username'])):
             return None
         if 'type' in row and row['type'] not in COMMANDS:
             return None
@@ -192,6 +196,8 @@ def format_record(row, args):
         fields.append('code=' + row['error_code'])
     if 'connection_id' in row:
         fields.append('conn=' + row['connection_id'] + '/' + str(row['generation']))
+    if 'username' in row:
+        fields.append('user=' + row['username'])
     if 'socket_generation' in row:
         fields.append('socket=' + row['socket_generation'])
     for key, label in (('request_id', 'req'), ('operation_id', 'op')):

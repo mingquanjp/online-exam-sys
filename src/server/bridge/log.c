@@ -88,7 +88,7 @@ static bool timestamp(const cJSON *value) {
 static bool safe_record(const cJSON *root, const char *source) {
     static const char *const required[] = {"timestamp", "severity", "source", "event"};
     static const char *const optional[] = {"connection_id", "generation", "request_id", "operation_id", "queue_bytes",
-        "run_id", "stage", "mono_us", "value", "type", "ok", "error_code"};
+        "run_id", "stage", "mono_us", "value", "type", "ok", "error_code", "username"};
     ValidationError error;
     if (!json_exact_keys(root, required, 4, optional, sizeof optional / sizeof *optional, &error) ||
         !timestamp(cJSON_GetObjectItemCaseSensitive(root, "timestamp")) ||
@@ -106,6 +106,11 @@ static bool safe_record(const cJSON *root, const char *source) {
         return false;
     }
     if (connection && (!json_id(connection, false) || !json_integer(generation, 1, UINT32_MAX))) {
+        return false;
+    }
+    const cJSON *username = cJSON_GetObjectItemCaseSensitive(root, "username");
+    if (username && (strcmp(source, "C") != 0 || !connection || !json_text(username, 3, 32) ||
+        strspn(username->valuestring, "abcdefghijklmnopqrstuvwxyz0123456789_") != strlen(username->valuestring))) {
         return false;
     }
     const char *ids[] = {"request_id", "operation_id"};
@@ -339,6 +344,7 @@ bool log_emit(LogWriter *writer, const LogRecord *record) {
     if ((unsigned)record->severity >= 3 || (unsigned)record->event >= sizeof events / sizeof *events ||
         (!record->connection_id && record->generation != 0) ||
         (record->connection_id && strnlen(record->connection_id, 20) > 19) ||
+        (record->username && strnlen(record->username, 33) > 32) ||
         (record->request_id && strnlen(record->request_id, 33) > 32) ||
         (record->operation_id && strnlen(record->operation_id, 33) > 32) ||
         (record->type && strnlen(record->type, 65) > 64) ||
@@ -366,6 +372,9 @@ bool log_emit(LogWriter *writer, const LogRecord *record) {
     if (built && record->connection_id) {
         built = cJSON_AddStringToObject(root, "connection_id", record->connection_id) &&
             cJSON_AddNumberToObject(root, "generation", record->generation);
+    }
+    if (built && record->username) {
+        built = cJSON_AddStringToObject(root, "username", record->username) != NULL;
     }
     if (built && record->request_id) {
         built = cJSON_AddStringToObject(root, "request_id", record->request_id);

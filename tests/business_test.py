@@ -1447,6 +1447,15 @@ class BusinessTests(unittest.TestCase):
         instance = ipc_call('local.status', {})['body']['server_instance_id']
         server.send_signal(signal.SIGTERM)
         self.assert_exit(server, 0)
+        rows = [json.loads(line) for line in (self.directory / 'log/exam.log').read_text().splitlines()]
+        self.assertTrue(all('username' not in row for row in rows if row.get('type') == 'sys.hello'))
+        auth_results = [row for row in rows if row['event'] == 'request_finished' and row.get('ok')]
+        self.assertTrue(any(row.get('type') == 'auth.login' and row.get('username') == 'seed_user_01'
+                            for row in auth_results))
+        self.assertTrue(any(row.get('type') == 'auth.resume' and row.get('username') == 'seed_user_02'
+                            for row in auth_results))
+        self.assertTrue(any(row.get('type') == 'attempt.get' and row.get('username') == 'seed_user_02'
+                            for row in auth_results))
         server = start_server()
         self.assertEqual(auth_event('SERVER_CHANGED')['auth'], 'REAUTH_REQUIRED')
         status = ipc_call('local.status', {})['body']

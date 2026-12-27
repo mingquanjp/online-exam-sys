@@ -126,9 +126,10 @@ static void observe_load(void *context, ReactorTarget target, const cJSON *root,
  * @param[in] root Envelope borrowed còn sống trong callback.
  * @param[in] stage Mốc nội bộ: nhận frame, nhận kết quả Node hoặc enqueue TCP.
  * @param[in] queue_peak_bytes Số đo test; không dùng để suy client đã nhận.
+ * @param[in] username Tên tài khoản mượn trong callback; rỗng khi chưa xác thực.
  */
 static void observe_net(void *context, ReactorTarget target, const cJSON *root,
-                        const char *stage, size_t queue_peak_bytes) {
+                        const char *stage, size_t queue_peak_bytes, const char *username) {
     Launcher *l = context;
     observe_load(context, target, root, stage, queue_peak_bytes);
     const char *kind = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "kind"));
@@ -156,6 +157,9 @@ static void observe_net(void *context, ReactorTarget target, const cJSON *root,
         .operation_id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "operation_id")),
         .has_ok = cJSON_IsBool(ok), .ok = cJSON_IsTrue(ok),
         .error_code = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(error, "code"))};
+    if (*username) {
+        record.username = username;
+    }
     record.type = "unknown";
     if (type && json_known_type(type, VALID_NET)) {
         record.type = type;

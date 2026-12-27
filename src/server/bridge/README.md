@@ -114,6 +114,8 @@ nguyên 0..8 MiB để ghi số đo các queue hiện có. Log NET thêm `type` 
 (hoặc `unknown`), `ok` boolean và `error_code` mã chữ hoa giới hạn 64 byte.
 `request_received` chạy sau ghép/kiểm envelope; `request_finished` khi kết quả
 Node về C; `response_queued` sau enqueue TCP, không phải ACK nhận tại client.
+Log NET của C có thêm `username` đã chuẩn hóa sau khi login hoặc resume thành công.
+Khi binding hết hiệu lực, các dòng tiếp theo chỉ dùng định danh kết nối.
 Không nhận null, key lạ,
 password/token, đề/key/lựa chọn, raw frame hoặc Error.message/stack. ID phải
 được lấy đúng context tương ứng; allowlist không biến token thành request ID

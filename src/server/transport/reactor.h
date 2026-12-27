@@ -30,7 +30,7 @@ typedef struct {
     uint64_t (*monotonic_ms)(void *context);
     /* Diagnostic/metric; root borrowed, không gọi lại reactor hoặc thay hành vi dispatch. */
     void (*observe)(void *context, ReactorTarget target, const cJSON *root,
-                    const char *stage, size_t queue_peak_bytes);
+                    const char *stage, size_t queue_peak_bytes, const char *username);
 } ReactorHooks;
 
 /* Caller cấp ServerConfig đã validate và instance 32 hex từ Node ready thật.
