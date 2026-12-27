@@ -308,6 +308,7 @@ static void handle_net_request(Reactor *r, Peer *p, const RxFrame *frame, uint64
         failure = "UNSUPPORTED_VERSION";
         terminal = true;
     } else if (!p->hello && strcmp(type, "sys.hello") != 0) {
+        /* Trước handshake chỉ nhận sys.hello; lệnh khác bị từ chối và đóng kết nối. */
         failure = "HANDSHAKE_REQUIRED";
         terminal = true;
     } else if (error.status == VALID_BODY) {
@@ -367,6 +368,7 @@ static void handle_net_request(Reactor *r, Peer *p, const RxFrame *frame, uint64
         if (!failure && (!slot || frame->len > COMMAND_BYTES - p->pending_bytes)) {
             failure = "BUSY";
         }
+        /* Chuyển qua launcher tới Node; chỉ ghi pending bên dưới khi hook nhận lệnh. */
         if (!failure && (!r->hooks.request || r->hooks.request(r->hooks.context, p->target, root) != REACTOR_ACCEPTED)) {
             failure = "BUSY";
         }
@@ -414,6 +416,7 @@ static void read_peer(Reactor *r, Peer *p, uint64_t now) {
             if (read_bytes >= IO_BUDGET) {
                 break;
             }
+            /* TCP trả một đoạn byte, có thể chưa đủ hoặc chứa nhiều frame. */
             ssize_t n = recv(p->fd, p->input, sizeof p->input, 0);
             if (n > 0) {
                 interrupts = 0;
@@ -444,9 +447,11 @@ static void read_peer(Reactor *r, Peer *p, uint64_t now) {
             p->partial_since = p->input_since;
         }
         RxFrame frame = {0};
+        /* Ghép tối đa một frame mỗi lượt; byte dư được giữ qua input_used. */
         RxResult result = rx_feed(&p->rx, p->input + p->input_used,
                                   p->input_length - p->input_used, &frame, 1);
         p->input_used += result.consumed;
+        /* Chỉ kiểm JSON và định tuyến khi đã nhận đủ frame. */
         if (result.frame_count) {
             p->partial_since = 0;
             frames++;
