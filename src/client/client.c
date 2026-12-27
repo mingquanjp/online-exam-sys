@@ -153,9 +153,11 @@ static bool enqueue(Client *c, TxQueue *queue, const cJSON *root, TxClass frame_
     if (root) {
         json = cJSON_PrintUnformatted(root);
     }
+    /* Đóng gói JSON thành frame: 4 byte độ dài big-endian, tiếp theo là payload. */
     if (json && tx_encode(&frame, TX_NET_IPC, json, strlen(json)) == TX_ENCODED) {
         bool was_empty = !tx_pending(queue);
         size_t length = frame.len;
+        /* Queue chỉ nhận ownership buffer khi enqueue thành công; chưa gửi socket ở đây. */
         if (tx_enqueue(queue, &frame, frame_class) == TX_ACCEPTED) {
             ok = true;
             if (queue == &c->to_server) {
