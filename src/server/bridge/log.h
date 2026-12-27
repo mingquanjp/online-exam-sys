@@ -32,7 +32,7 @@ typedef struct {
     uint32_t generation;
     const char *request_id;
     const char *operation_id;
-    const char *type, *error_code;
+    const char *type, *error_code, *username;
     bool has_ok, ok;
     /* Chỉ EXAM_LOAD_RUN_ID hợp lệ mới bật metric; metadata không mang body. */
     const char *run_id, *stage;

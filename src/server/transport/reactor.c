@@ -40,6 +40,7 @@ typedef struct {
     ReactorTarget target;
     bool hello, authenticated, closing, ping_seen, announced;
     const char *close_reason;
+    char log_username[33];
     uint64_t accepted_at, unauth_since, last_valid, partial_since, input_since;
     uint64_t tx_progress, close_at, last_ping, rate_at, auth_until;
     unsigned tokens;
@@ -200,7 +201,7 @@ static bool enqueue_control_response(Reactor *r, Peer *p, const cJSON *request, 
     }
     bool ok = built && enqueue_peer_message(p, out, TX_CONTROL, now);
     if (ok && r->hooks.observe) {
-        r->hooks.observe(r->hooks.context, p->target, out, "tcp_enqueue", p->tx.peak_bytes);
+        r->hooks.observe(r->hooks.context, p->target, out, "tcp_enqueue", p->tx.peak_bytes, p->log_username);
     }
     cJSON_Delete(body);
     cJSON_Delete(error);
@@ -290,7 +291,7 @@ static void handle_net_request(Reactor *r, Peer *p, const RxFrame *frame, uint64
         return;
     }
     if (r->hooks.observe) {
-        r->hooks.observe(r->hooks.context, p->target, root, "net_frame", p->tx.peak_bytes);
+        r->hooks.observe(r->hooks.context, p->target, root, "net_frame", p->tx.peak_bytes, p->log_username);
     }
     const char *type = get_json_string(root, "type");
     const char *id = get_json_string(root, "request_id");
@@ -821,15 +822,26 @@ ReactorSend reactor_send(Reactor *r, ReactorTarget target, const cJSON *root) {
     } else if (strcmp(kind, "event") != 0) {
         return REACTOR_INVALID;
     }
+    /* BP đã xác thực; chỉ lấy username chuẩn hóa từ ACK login/resume thành công. */
+    if (slot && p->authenticated && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "ok")) &&
+        (strcmp(slot->type, "auth.login") == 0 || strcmp(slot->type, "auth.resume") == 0)) {
+        const cJSON *body = cJSON_GetObjectItemCaseSensitive(root, "body");
+        const cJSON *user = cJSON_GetObjectItemCaseSensitive(body, "user");
+        const cJSON *username = cJSON_GetObjectItemCaseSensitive(user, "username");
+        p->log_username[0] = '\0';
+        if (json_text(username, 3, sizeof p->log_username - 1)) {
+            strcpy(p->log_username, username->valuestring);
+        }
+    }
     if (r->hooks.observe) {
-        r->hooks.observe(r->hooks.context, target, root, "bp_response", p->tx.peak_bytes);
+        r->hooks.observe(r->hooks.context, target, root, "bp_response", p->tx.peak_bytes, p->log_username);
     }
     if (!enqueue_peer_message(p, root, TX_NORMAL, now_ms(r))) {
         close_peer(r, p, "TX_FULL");
         return REACTOR_FULL;
     }
     if (r->hooks.observe) {
-        r->hooks.observe(r->hooks.context, target, root, "tcp_enqueue", p->tx.peak_bytes);
+        r->hooks.observe(r->hooks.context, target, root, "tcp_enqueue", p->tx.peak_bytes, p->log_username);
     }
     if (slot) {
         complete_response(p, slot);
@@ -868,6 +880,9 @@ bool reactor_set_authenticated(Reactor *r, ReactorTarget target, bool authentica
     Peer *p = find_peer(r, target);
     if (!p || p->closing) {
         return false;
+    }
+    if (!authenticated) {
+        p->log_username[0] = '\0';
     }
     if (p->authenticated == authenticated) {
         return true;
