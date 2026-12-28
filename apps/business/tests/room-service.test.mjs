@@ -1156,3 +1156,24 @@ for (const kind of ['answer.save', 'attempt.submit']) {
     }
   });
 }
+
+test('room.list directory lọc toàn bộ trước phân trang và trả thời gian theo thứ tự', t => {
+  const f = fixture(t);
+  for (let i = 1; i <= 8; i++) {
+    assert.equal(f.create(String(i)).ok, true);
+  }
+  assert.equal(f.write('room.cancel', '1', { room_id: '1' }).ok, true);
+  const read = (query = '', after_id = null, open_only = false, state = null) =>
+    f.read('room.list', '22', { state, after_id, limit: 6, directory: { query, open_only } }).value.body;
+  const first = read('phong tcp');
+  assert.deepEqual(first.directory.counts, { ALL: 8, OPEN: 7, WAITING: 7, CANCELLED: 1, RUNNING: 0, ENDED: 0 });
+  assert.equal(first.items.length, 6);
+  const last = read('tcp/udp', first.next_after);
+  assert.deepEqual(last.items.map(r => r.room_id), ['2', '1']);
+  assert.deepEqual(last.directory.remaining_ms, [1800000, null]);
+  assert.equal(read('thi sinh 1').items[0].room_id, '1');
+  assert.equal(read('#1').items[0].room_id, '1');
+  assert.equal(read('', first.next_after, true).items.length, 1);
+  assert.equal(read("'% OR 1=1").items.length, 0);
+  assert.equal(read('', null, false, 'CANCELLED').directory.counts.OPEN, 7);
+});

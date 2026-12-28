@@ -32,10 +32,31 @@ export interface RoomPage {
   has_more: boolean;
 }
 
+function roomSearchKey(value: string): string {
+  return value.toLocaleLowerCase('vi').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+}
+
 export class RoomsRepository {
+  /** @brief Tìm toàn kho trong SQLite, chỉ dựng DTO cho trang đang xem. */
+  directory(after: DbId | null, limit: number, state: RoomState | null, query: string, openOnly: boolean) {
+    const key = roomSearchKey(query.trim().replace(/^#\s*/, ''));
+    const counts = { ALL: 0, OPEN: 0, WAITING: 0, RUNNING: 0, ENDED: 0, CANCELLED: 0 };
+    for (const row of this.directoryTotals.all(key, key)) {
+      counts[row.state as RoomState] = Number(row.total);
+      counts.ALL += Number(row.total);
+      counts.OPEN += Number(row.available);
+    }
+    const cursor = after === null ? null : bindId(after);
+    const rows = this.directoryIds.all(key, key, cursor, cursor, state, state, Number(openOnly), limit + 1);
+    const items = rows.slice(0, limit).map((row) => this.findById(String(row.room_id))!);
+    return { counts, items, has_more: rows.length > limit };
+  }
+
   private readonly insert;
   private readonly byId;
   private readonly listPage;
+  private readonly directoryTotals;
+  private readonly directoryIds;
   private readonly configureWaiting;
   private readonly startWaiting;
   private readonly cancelWaiting;
@@ -57,6 +78,23 @@ export class RoomsRepository {
     this.byId = db.prepare(`SELECT ${columns} FROM rooms WHERE id = ?`);
     this.listPage = db.prepare(`SELECT ${columns} FROM rooms
       WHERE (? IS NULL OR id < ?) AND (? IS NULL OR state = ?) ORDER BY rooms.id DESC LIMIT ?`);
+    db.function('room_search_key', { deterministic: true }, (value) => roomSearchKey(String(value)));
+    // Hai truy vấn dùng cùng điều kiện. Tổng tính trước lọc trạng thái và cursor.
+    const directory = `WITH directory AS (
+      SELECT r.id, r.state,
+        CASE WHEN r.state = 'WAITING' AND
+          (SELECT count(*) FROM room_members m WHERE m.room_id = r.id) < r.capacity
+          THEN 1 ELSE 0 END AS available
+      FROM rooms r JOIN users u ON u.id = r.owner_id
+      LEFT JOIN topics t ON t.id = r.topic_id AND t.active = 1
+      WHERE ? = '' OR instr(room_search_key(r.name || ' ' || r.id || ' ' ||
+        u.display_name || ' ' || u.username_key || ' ' || coalesce(t.name, 'Tất cả chủ đề')), ?) > 0
+    )`;
+    this.directoryTotals = db.prepare(directory + `
+      SELECT state, count(*) AS total, sum(available) AS available FROM directory GROUP BY state`);
+    this.directoryIds = db.prepare(directory + `
+      SELECT CAST(id AS TEXT) AS room_id FROM directory WHERE (? IS NULL OR id < ?)
+      AND (? IS NULL OR state = ?) AND (? = 0 OR available = 1) ORDER BY id DESC LIMIT ?`);
     this.configureWaiting = prepareWrite(db, `UPDATE rooms SET name = ?, topic_id = ?,
       easy_count = ?, medium_count = ?, hard_count = ?, duration_seconds = ?, config_version = config_version + 1
       WHERE id = ? AND state = 'WAITING' AND config_version = ?`);

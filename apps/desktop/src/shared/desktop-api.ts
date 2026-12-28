@@ -147,6 +147,9 @@ export interface RoomView {
   waiting_remaining_ms: number | null;
   accepts_members: boolean;
 }
+export interface RoomPage extends Page<RoomSummary> {
+  directory?: { counts: Record<RoomState | 'ALL' | 'OPEN', number>; remaining_ms: (number | null)[] };
+}
 export interface Page<T> { items: T[]; next_after: string | null; has_more: boolean }
 export type Difficulty = AttemptItem['difficulty'];
 export interface QuestionFilter {
@@ -197,7 +200,8 @@ export interface DesktopAPI {
   updateQuestion(input: QuestionUpdate): Promise<Reply>;
   getBankReceipt(input: { operation_id: string }): Promise<BodyReply<{ found: boolean; receipt: BankReceipt | null }>>;
   listAdminQuestions(input: QuestionFilter): Promise<BodyReply<Page<QuestionListItem>>>;
-  listRooms(input: { state: RoomState | null; after_id: string | null; limit?: number }): Promise<BodyReply<Page<RoomSummary>>>;
+  listRooms(input: { state: RoomState | null; after_id: string | null; limit?: number;
+    directory?: { query: string; open_only: boolean } }): Promise<BodyReply<RoomPage>>;
   getRoom(input: { room_id: string }): Promise<BodyReply<RoomView>>;
   getRoomReceipt(input: { operation_id: string }): Promise<BodyReply<{ found: boolean; receipt: RoomReceipt | null }>>;
   getResult(input: { attempt_id: string }): Promise<BodyReply<{ result: PublishedResult }>>;

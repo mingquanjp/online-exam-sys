@@ -1,7 +1,7 @@
 /** @file Điều phối danh sách phòng, cấu hình, phòng chờ và lệnh của thành viên/chủ phòng. */
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { Available, CurrentState, Page, Reply, RoomConfig, RoomDraft, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
+import type { Available, CurrentState, RoomPage, Reply, RoomConfig, RoomDraft, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
 import roomArt from './assets/submission-room.png';
 import { Exam } from './exam';
 import { Results } from './results';
@@ -9,6 +9,8 @@ import { Breadcrumbs } from './breadcrumbs';
 import { roomDuration as duration } from './room-time';
 import { useNotice } from './use-notice';
 import './rooms.css';
+import { RoomDirectory } from './room-directory';
+import type { Filter } from './directory-parts';
 
 const ROOM_PAGE_SIZE = 6;
 const DIFFICULTIES = [
@@ -62,6 +64,13 @@ function ActiveRoomHeader({ room, remaining }: { room: RoomSummary; remaining: n
 }
 
 type RoomAction = 'create' | 'configure' | 'join' | 'leave' | 'start' | 'cancel' | 'end';
+interface DirectorySnapshot {
+  page: RoomPage;
+  filter: Filter;
+  number: number;
+  offset: number;
+  receivedAt: number;
+}
 const successMessages: Record<RoomAction, string> = {
   create: 'Đã tạo phòng.', configure: 'Đã lưu cấu hình phòng.', join: 'Đã tham gia phòng.',
   leave: 'Đã rời phòng.', start: 'Đã bắt đầu thi.', cancel: 'Đã hủy phòng.', end: 'Đã kết thúc phòng thi.',
@@ -508,7 +517,7 @@ export function PracticeSetup({ busy, message, onStart, onBack }: {
 export function Rooms({ userId, connected, activity, onState }: {
   userId: string; connected: boolean; activity: CurrentState['activity']; onState: (state: CurrentState) => void;
 }) {
-  const [screen, setScreen] = useState<'directory' | 'create' | 'edit' | 'lobby' | 'exam' | 'board'>(() => {
+  const [screen, setScreen] = useState<'directory' | 'edit' | 'lobby' | 'exam' | 'board'>(() => {
     if (activity.kind === 'ROOM') {
       return 'lobby';
     }
@@ -517,11 +526,15 @@ export function Rooms({ userId, connected, activity, onState }: {
   const catalog = useCatalog(connected);
   const [editing, setEditing] = useState<RoomSummary | null>(null);
   const [roomId, setRoomId] = useState(activity.room_id);
-  const [page, setPage] = useState<Page<RoomSummary> | null>(null);
-  const [filter, setFilter] = useState<RoomState | ''>('');
+  const [directory, setDirectory] = useState<DirectorySnapshot | null>(null);
+  const [listLoading, setListLoading] = useState(connected);
+  const [filter, setFilter] = useState<Filter>('ALL');
+  const [query, setQuery] = useState('');
   // Chỉ lưu cursor đã đi qua; mỗi trang vẫn đọc lại từ API, không giữ bản sao danh sách.
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
-  const after = cursors[cursors.length - 1];
+  const [cursors, setCursors] = useState<{ id: string | null; offset: number }[]>([{ id: null, offset: 0 }]);
+  const { id: after, offset } = cursors[cursors.length - 1];
+  const pageNo = cursors.length;
+  const page = directory?.page ?? null;
   const directoryStart = useRef<HTMLElement>(null);
   const scrollAfterPage = useRef(false);
   const [version, setVersion] = useState(0);
@@ -574,29 +587,45 @@ export function Rooms({ userId, connected, activity, onState }: {
       return;
     }
     let disposed = false;
-    setPage(null);
+    setListLoading(true);
     setListError('');
     let state: RoomState | null = null;
-    if (filter !== '') {
+    if (filter !== 'ALL' && filter !== 'OPEN') {
       state = filter;
     }
-    void window.desktop.listRooms({ state, after_id: after, limit: ROOM_PAGE_SIZE }).then((reply) => {
-      if (!disposed) {
-        if (reply.ok && reply.body !== null) {
-          setPage(reply.body);
-        } else {
-          setListError(roomError(reply));
+    const timer = window.setTimeout(() => {
+      void window.desktop.listRooms({ state, after_id: after, limit: ROOM_PAGE_SIZE,
+        directory: { query, open_only: filter === 'OPEN' } }).then((reply) => {
+        if (disposed) {
+          return;
         }
-      }
-    }).catch(() => {
-      if (!disposed) {
-        setListError('Chưa tải được danh sách phòng. Hãy thử lại.');
-      }
-    });
+        // Thay cả danh sách và thông tin phân trang cùng lúc khi server phản hồi.
+        if (reply.ok && reply.body?.directory) {
+          setDirectory({ page: reply.body, filter, number: pageNo, offset, receivedAt: performance.now() });
+        } else {
+          setDirectory(null);
+          if (reply.ok && reply.body !== null) {
+            setListError('Cần cập nhật máy chủ để sử dụng danh sách phòng V10.');
+          } else {
+            setListError(roomError(reply));
+          }
+        }
+      }).catch(() => {
+        if (!disposed) {
+          setDirectory(null);
+          setListError('Chưa tải được danh sách phòng. Hãy thử lại.');
+        }
+      }).finally(() => {
+        if (!disposed) {
+          setListLoading(false);
+        }
+      });
+    }, query ? 180 : 0);
     return () => {
+      window.clearTimeout(timer);
       disposed = true;
     };
-  }, [screen, connected, filter, after, version]);
+  }, [screen, connected, filter, query, after, offset, pageNo, version]);
 
   useEffect(() => {
     if (page !== null && scrollAfterPage.current) {
@@ -774,8 +803,8 @@ export function Rooms({ userId, connected, activity, onState }: {
         }
       }
       if (screen === 'directory') {
-        setCursors([null]);
-        setPage(null);
+        setCursors([{ id: null, offset: 0 }]);
+        setListLoading(true);
         setListError('');
         scrollAfterPage.current = false;
       }
@@ -809,7 +838,6 @@ export function Rooms({ userId, connected, activity, onState }: {
     Có thao tác phòng đang chờ hoặc chưa rõ kết quả. Tạm khóa thao tác ghi; không tự gửi lại.{' '}
     <button className="secondary" disabled={!connected || busy} onClick={() => void refresh()}>Kiểm tra thao tác phòng</button>
   </p>;
-  const listLoading = connected && page === null && listError === '';
 
   /**
    * @brief Đổi trang bằng cursor server; hai lần bấm cùng lượt chỉ chọn cùng một trang đích.
@@ -828,26 +856,13 @@ export function Rooms({ userId, connected, activity, onState }: {
       if (page === null || !page.has_more || page.next_after === null) {
         return;
       }
-      setCursors([...cursors, page.next_after]);
+      setCursors([...cursors, { id: page.next_after, offset: offset + page.items.length }]);
     }
-    setPage(null);
+    setListLoading(true);
     setListError('');
     scrollAfterPage.current = true;
   }
 
-  let pageDetails = 'Chưa tải được';
-  if (listLoading) {
-    pageDetails = 'Đang tải…';
-  } else if (page !== null) {
-    pageDetails = `${page.items.length} phòng`;
-  }
-  const pagination = <nav className="room-pagination list-pagination" aria-label="Phân trang phòng thi">
-    <button className="secondary" disabled={blocked || listLoading || cursors.length === 1}
-      onClick={() => changePage('previous')}>Trang trước</button>
-    <span><span aria-current="page">Trang {cursors.length}</span> · {pageDetails}</span>
-    <button className="secondary" disabled={blocked || listLoading || !page?.has_more}
-      onClick={() => changePage('next')}>Trang tiếp</button>
-  </nav>;
   const host = current && view?.room.owner.user_id === userId;
   let remaining = 0;
   if (snapshot !== null) {
@@ -876,42 +891,21 @@ export function Rooms({ userId, connected, activity, onState }: {
       onHome={() => setScreen('directory')}
       publication={{ room: view, topicName, remaining, onRefresh: refresh }} onBack={() => setScreen('lobby')} />;
   }
-  if (screen === 'create' || (screen === 'edit' && editing !== null)) {
-    let room: RoomSummary | null = null;
-    if (screen === 'edit') {
-      room = editing;
-    }
-    return <>{recoveryNotice}<RoomForm key={screen} catalog={catalog} room={room} disabled={blocked || (room !== null && !waiting)} busy={busy} message={message?.text ?? ''}
-      onHome={() => {
+  if (screen === 'edit' && editing !== null) {
+    return <>{recoveryNotice}<RoomForm catalog={catalog} room={editing} disabled={blocked || !waiting}
+      busy={busy} message={message?.text ?? ''} onHome={() => {
         setMessage(null);
         setScreen('directory');
-      }}
-      back={() => {
+      }} back={() => {
         setMessage(null);
-        if (room === null) {
-          setScreen('directory');
-        } else {
-          setScreen('lobby');
-        }
+        setScreen('lobby');
       }} submit={async (draft) => {
-        let action: RoomAction = 'create';
-        if (room !== null) {
-          action = 'configure';
-        }
-        await mutate(action, () => {
-          if (room !== null) {
-            return window.desktop.configureRoom({ ...draft, room_id: room.room_id, expected_config_version: room.config_version });
-          }
-          return window.desktop.createRoom(draft);
-        }, (reply) => openRoom(reply.body!.room_id as string));
+        await mutate('configure', () => window.desktop.configureRoom({ ...draft, room_id: editing.room_id,
+          expected_config_version: editing.config_version }), (reply) => openRoom(reply.body!.room_id as string));
       }} /></>;
   }
-
   let breadcrumbCurrent = 'Chi tiết phòng';
-  let refreshLabel = 'Làm mới phòng';
-  if (screen === 'directory') {
-    refreshLabel = 'Làm mới danh sách';
-  }
+  const refreshLabel = 'Làm mới phòng';
   if (roomId !== null) {
     breadcrumbCurrent = `Phòng #${roomId}`;
   }
@@ -919,86 +913,76 @@ export function Rooms({ userId, connected, activity, onState }: {
   if (message?.tone === 'error' || message?.tone === 'warning') {
     messageRole = 'alert';
   }
+  if (screen === 'directory') {
+    return <RoomDirectory userId={userId} activity={activity} catalog={catalog} page={page}
+      pageNo={directory?.number ?? pageNo} pageFilter={directory?.filter ?? filter} loading={listLoading}
+      limit={ROOM_PAGE_SIZE} first={directory?.offset ?? offset} elapsed={Math.max(0, clock - (directory?.receivedAt ?? 0))}
+      filter={filter} query={query}
+      start={directoryStart} blocked={blocked} busy={busy} error={listError}
+      feedback={<>{recoveryNotice}{message && <p role={messageRole} className="notice">{message.text}</p>}</>}
+      clearMessage={() => setMessage(null)}
+      change={(key, text) => {
+        if (filter === key && query === text && cursors.length === 1) {
+          return;
+        }
+        setFilter(key);
+        setQuery(text);
+        setCursors([{ id: null, offset: 0 }]);
+        setListLoading(true);
+        setListError('');
+        scrollAfterPage.current = false;
+      }}
+      previous={() => changePage('previous')} next={() => changePage('next')}
+      refresh={() => void refresh()} retry={() => setVersion(value => value + 1)}
+      open={id => {
+        setMessage(null);
+        openRoom(id);
+      }}
+      join={item => {
+        if (blocked || activity.kind !== 'NONE' || item.owner.user_id === userId ||
+            item.state !== 'WAITING' || item.member_count >= item.capacity) {
+          return;
+        }
+        void mutate('join', () => window.desktop.joinRoom({ room_id: item.room_id }), () => openRoom(item.room_id));
+      }}
+      create={draft => {
+        if (!blocked && activity.kind === 'NONE') {
+          void mutate('create', () => window.desktop.createRoom(draft), reply => openRoom(reply.body!.room_id as string));
+        }
+      }} />;
+  }
   let cancellationDescription = '';
   if (view?.room.cancel_reason !== null && view?.room.cancel_reason !== undefined) {
     cancellationDescription = cancellationReasons[view.room.cancel_reason];
   }
   let pageTitle = 'Phòng thi';
-  if (screen !== 'directory' && current && view !== null) {
+  if (current && view !== null) {
     pageTitle = view.room.name;
   }
-  const refreshButton = (screen !== 'directory' || listError === '') &&
+  const refreshButton =
     <button className="secondary" disabled={!connected || busy} onClick={refresh}>{refreshLabel}</button>;
-  const runningRoom = screen !== 'directory' && current && view?.room.state === 'RUNNING';
-  const waitingRoom = screen !== 'directory' && current && view?.room.state === 'WAITING';
+  const runningRoom = current && view?.room.state === 'RUNNING';
+  const waitingRoom = current && view?.room.state === 'WAITING';
   const activeLobby = runningRoom || waitingRoom;
   return <section className="rooms-workspace" data-screen={screen} data-active-room={activeLobby} aria-label="Phòng thi" ref={directoryStart}>
     <div className="room-heading"><div className="page-heading">
-      {screen !== 'directory' && <Breadcrumbs onHome={() => setScreen('directory')}
+      {<Breadcrumbs onHome={() => setScreen('directory')}
         current={breadcrumbCurrent} disabled={busy} />}
       {!activeLobby && <div className="lobby-title"><h1>{pageTitle}</h1>
-        {screen !== 'directory' && current && view !== null &&
+        {current && view !== null &&
           <span className="room-badge" data-state={view.room.state}>{labels[view.room.state]}</span>}
       </div>}
-      {!activeLobby && screen !== 'directory' && current && view !== null && <p className="lobby-meta">
+      {!activeLobby && current && view !== null && <p className="lobby-meta">
         Phòng #{view.room.room_id} · Cấu hình v{view.room.config_version}
       </p>}
       {activeLobby && view !== null && <ActiveRoomHeader room={view.room} remaining={remaining} />}
-      {screen === 'directory' && activity.kind === 'NONE' && <p className="room-intro">Chọn phòng bên dưới hoặc bắt đầu luyện tập.</p>}
-    </div>{screen !== 'directory' && refreshButton}</div>
+    </div>{refreshButton}</div>
     {!connected && <p className="notice" role="status">Mất kết nối. Không thể thao tác; mất mạng không làm bạn rời phòng.</p>}
     {recoveryNotice}
     {message && <p className={`notice room-feedback ${message.tone ?? 'warning'}`} role={messageRole}>
       {message.tone === 'success' && <span aria-hidden="true">✓ </span>}{message.text}
     </p>}
-    {screen === 'directory' && <div className="room-toolbar room-directory-toolbar">
-      {screen === 'directory' && <label>Trạng thái <select name="room_state" aria-label="Trạng thái phòng" value={filter} onChange={(event) => {
-        setFilter(event.target.value as RoomState | '');
-        setCursors([null]);
-        setPage(null);
-        setListError('');
-        scrollAfterPage.current = false;
-      }}><option value="">Tất cả</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
-      <div className="room-toolbar-actions">
-        {refreshButton}
-        {screen === 'directory' && <>
-          <button className="primary" disabled={blocked || activity.kind !== 'NONE'} onClick={() => {
-            setMessage(null);
-            setScreen('create');
-          }}>Tạo phòng</button>
-          {activity.kind === 'ROOM' && activity.room_id !== null && <button className="secondary" onClick={() => {
-            setMessage(null);
-            openRoom(activity.room_id!);
-          }}>Về phòng hiện tại</button>}
-        </>}
-      </div>
-    </div>}
-    {screen === 'directory' && <>
-      {listError && <div className="room-toolbar"><p role="alert">{listError}</p>
-        <button className="secondary" disabled={!connected || busy} onClick={() => {
-          setPage(null);
-          setListError('');
-          setVersion((value) => value + 1);
-        }}>Thử lại</button></div>}
-      {page === null && !listError && connected && <p role="status">Đang tải danh sách phòng…</p>}
-      {page?.items.length === 0 && <p>Chưa có phòng phù hợp.</p>}
-      <div className="room-grid">{page?.items.map((room) => <article className="room-card" key={room.room_id}>
-        <div className="room-cover"><span className="room-badge" data-state={room.state}>{labels[room.state]}</span><span>◈</span></div>
-        <div className="room-card-body"><small>PHÒNG #{room.room_id}</small><h2>{room.name}</h2>
-          <p>{room.config.easy_count + room.config.medium_count + room.config.hard_count} câu · {duration(room.config.duration_seconds * 1000)} · {room.member_count}/{room.capacity} người</p>
-          <p className="muted">Chủ phòng: {room.owner.display_name} · @{room.owner.username}</p>
-          {(activity.room_id === room.room_id || room.owner.user_id === userId) && <button className="secondary" onClick={() => {
-            setMessage(null);
-            openRoom(room.room_id);
-          }}>Mở phòng</button>}
-          {activity.room_id !== room.room_id && room.owner.user_id !== userId && <button className="primary"
-            disabled={blocked || activity.kind !== 'NONE' || room.state !== 'WAITING' || room.member_count >= room.capacity}
-            onClick={() => void mutate('join', () => window.desktop.joinRoom({ room_id: room.room_id }), () => openRoom(room.room_id))}>Tham gia</button>}
-        </div>
-      </article>)}</div>
-      {pagination}
-    </>}
-    {screen !== 'directory' && <>
+    <>
       {error && <p className="notice error" role="alert">{error}</p>}
       {!current && connected && !error && <p role="status">Đang tải phòng…</p>}
       {current && view !== null && <div className="lobby-layout" data-state={view.room.state} data-active={activeLobby}>
@@ -1064,7 +1048,7 @@ export function Rooms({ userId, connected, activity, onState }: {
           </ol>
         </section>}
       </div>}
-    </>}
+    </>
     {activeLobby && view !== null && <footer className="lobby-controls">
       {runningRoom && <p><strong>Bài thi đang diễn ra</strong><br />Nộp bài cá nhân trong màn làm bài.</p>}
       {waitingRoom && host && <p><strong>Điều khiển phòng</strong><br />Bắt đầu thi sẽ phát đề cho toàn bộ thành viên.</p>}

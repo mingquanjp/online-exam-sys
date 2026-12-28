@@ -1,7 +1,7 @@
 /** @file Kiểm cấu hình đề dùng chung cho phòng thi và bài luyện tập. */
 
 import type { RoomConfig } from '../storage/storage-types.js';
-import { exactKeys, integer, invalid, nullableId } from './schema.js';
+import { boolean, enumeration, exactKeys, integer, invalid, nullableId, optionalInteger, text } from './schema.js';
 
 /** @brief Kiểm đủ năm trường cấu hình; không tự bù câu hoặc chọn chủ đề khác. */
 export function parseRoomConfig(value: unknown): RoomConfig {
@@ -16,4 +16,20 @@ export function parseRoomConfig(value: unknown): RoomConfig {
     invalid('config');
   }
   return config;
+}
+
+/** @brief Cả main và server kiểm cùng bộ lọc tùy chọn. Dạng cũ giữ nguyên DTO. */
+export function parseRoomList(value: unknown) {
+  const row = exactKeys(value, ['state', 'after_id'], ['limit', 'directory']);
+  const state = row.state === null ? null : enumeration(row.state, ['WAITING', 'RUNNING', 'ENDED', 'CANCELLED'] as const, 'state');
+  const page = { after_id: nullableId(row.after_id, 'after_id'), limit: optionalInteger(row, 'limit', 20, 1, 20), state };
+  if (!Object.hasOwn(row, 'directory')) {
+    return page;
+  }
+  const options = exactKeys(row.directory, ['query', 'open_only']);
+  const openOnly = boolean(options.open_only, 'open_only');
+  if (openOnly && state !== null) {
+    invalid('state');
+  }
+  return { ...page, directory: { query: text(options.query, 'query', 0, 400), open_only: openOnly } };
 }

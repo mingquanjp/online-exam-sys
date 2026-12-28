@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { createContext, type ReactNode } from 'react';
 import type { ClientStatus } from '../../shared/desktop-api';
 import brandImage from './assets/online-exam-brand.png';
 
@@ -20,11 +20,17 @@ export function AppBrand() {
  * @brief Bố cục tài khoản dùng chung. Quyền điều hướng và thao tác vẫn do màn tài khoản quyết định.
  * @param props Tài khoản, trạng thái kết nối, mục đang mở và các thao tác điều hướng.
  */
-export function AccountShell({ user, connected, connection, active, disabled, logoutDisabled, onSelect, onLogout, children }: {
+export interface AccountOptions {
   user: ClientStatus['user']; connected: boolean; connection: string; active: AccountSection;
   disabled: Record<AccountSection, boolean>; logoutDisabled: boolean;
   onSelect: (section: AccountSection) => void; onLogout: () => void; children: ReactNode;
-}) {
+}
+
+export const AccountControls = createContext<Omit<AccountOptions, 'children'> | null>(null);
+
+export function AccountShell({ children, ...options }: AccountOptions) {
+  const { user, connected, connection, active, disabled, logoutDisabled, onSelect, onLogout } = options;
+
   return <div className="account-shell">
     <header className="account-header" data-role={user?.role}>
       <AppBrand />
@@ -55,6 +61,6 @@ export function AccountShell({ user, connected, connection, active, disabled, lo
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6 M10 12h11 M17 8l4 4-4 4" /></svg><span>Đăng xuất</span>
       </button>
     </aside>
-    <main className="account-page" id="main">{children}</main>
+    <main className="account-page" id="main"><AccountControls.Provider value={options}>{children}</AccountControls.Provider></main>
   </div>;
 }

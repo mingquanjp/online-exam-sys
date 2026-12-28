@@ -1,7 +1,7 @@
 /** @file Kiểm body lệnh phòng và lọc phòng, roster, kết quả thành dữ liệu giao cho renderer. */
 
-import { boolean, enumeration, exactKeys, id, integer, invalid, nullableId, optionalInteger, text } from '../../../business/src/validation/schema.js';
-import { parseRoomConfig } from '../../../business/src/validation/room-config.js';
+import { boolean, enumeration, exactKeys, id, integer, invalid, nullableId, text } from '../../../business/src/validation/schema.js';
+import { parseRoomConfig, parseRoomList } from '../../../business/src/validation/room-config.js';
 import { catalogListBody } from '../../../business/src/validation/question-reads.js';
 import type { RoomSummary, User } from '../shared/desktop-api.js';
 
@@ -16,12 +16,7 @@ export function roomCommand(type: string, value: unknown): Record<string, unknow
     return catalogListBody(value);
   }
   if (type === 'room.list') {
-    const row = exactKeys(value, ['after_id', 'state'], ['limit']);
-    let state = null;
-    if (row.state !== null) {
-      state = enumeration(row.state, STATES, 'state');
-    }
-    return { after_id: nullableId(row.after_id, 'after_id'), limit: optionalInteger(row, 'limit', 20, 1, 20), state };
+    return parseRoomList(value);
   }
   if (type === 'room.create' || type === 'room.configure') {
     const fields = ['name', 'config'];
@@ -111,14 +106,35 @@ export function roomReply(type: string, value: unknown, user: (value: unknown) =
     if (type === 'catalog.list') {
       fields.push('all_available');
     }
-    const row = exactKeys(value, fields);
+    const row = exactKeys(value, fields, type === 'room.list' ? ['directory'] : []);
     let key: 'room_id' | 'topic_id' = 'room_id';
     if (type === 'catalog.list') {
       key = 'topic_id';
     }
     const page = pageRows(row, key);
     if (type === 'room.list') {
-      return { ...page, items: page.items.map((item) => publicRoom(item, user)) };
+      const items = page.items.map((item) => publicRoom(item, user));
+      if (!Object.hasOwn(row, 'directory')) {
+        return { ...page, items };
+      }
+      const meta = exactKeys(row.directory, ['counts', 'remaining_ms']);
+      const keys = ['ALL', 'OPEN', ...STATES];
+      const raw = exactKeys(meta.counts, keys);
+      const counts = Object.fromEntries(keys.map((key) => [key, integer(raw[key], 0, MAX_TIME, key)]));
+      if (counts.ALL !== STATES.reduce((n, key) => n + counts[key], 0) || counts.OPEN > counts.WAITING ||
+          counts.ALL < items.length || !Array.isArray(meta.remaining_ms) || meta.remaining_ms.length !== items.length) {
+        invalid('directory');
+      }
+      const times = meta.remaining_ms.map((value, index) => {
+        if (items[index].state === 'WAITING' || items[index].state === 'RUNNING') {
+          return integer(value, 0, MAX_TIME, 'remaining_ms');
+        }
+        if (value !== null) {
+          invalid('remaining_ms');
+        }
+        return null;
+      });
+      return { ...page, items, directory: { counts, remaining_ms: times } };
     }
     return { ...page, items: page.items.map((item) => {
       const topic = exactKeys(item, ['topic_id', 'name', 'available']);

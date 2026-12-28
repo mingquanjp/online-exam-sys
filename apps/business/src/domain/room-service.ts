@@ -11,10 +11,10 @@ import { RoomsRepository, type RoomRow } from '../storage/rooms-repository.js';
 import { UsersRepository } from '../storage/users-repository.js';
 import { UserActivityRepository } from '../storage/user-activity-repository.js';
 import { bindId, prepareWrite, type CancelReason, type DbReadContext, type RoomConfig } from '../storage/storage-types.js';
-import { enumeration, exactKeys, hexId, id, integer, nullableId, optionalInteger, text,
+import { exactKeys, hexId, id, integer, text,
   ValidationError, type JsonObject } from '../validation/schema.js';
 import { channelLimits } from '../validation/strict-json.js';
-import { parseRoomConfig } from '../validation/room-config.js';
+import { parseRoomConfig, parseRoomList } from '../validation/room-config.js';
 import { ActivityReservations } from './activity.js';
 import { AttemptFinalizer } from './attempt-finalizer.js';
 import { admitBeforeDeadline, clockNow, restoreWaitingDeadline, type ClockNow, type ClockReading } from './clock.js';
@@ -23,7 +23,7 @@ import { canonicalOperation } from './operation-fingerprint.js';
 
 export const ROOM_READ_TYPES = ['room.list', 'room.get', 'operation.get'] as const;
 export const ROOM_WRITE_TYPES = ['room.create', 'room.configure', 'room.join', 'room.leave', 'room.cancel', 'room.start', 'room.end'] as const;
-const ROOM_STATES = ['WAITING', 'RUNNING', 'ENDED', 'CANCELLED'] as const;
+
 const MAX_VERSION = 2147483647;
 const WAITING_MS = 1800000;
 const EXPIRY_RETRY_MS = 1000n;
@@ -403,17 +403,27 @@ export class RoomService {
       return { ok: true, value: { body: { found: found.value !== null, receipt: found.value }, replayed: false } };
     }
     if (type === 'room.list') {
-      const row = exactKeys(body, ['state', 'after_id'], ['limit']);
-      let state: (typeof ROOM_STATES)[number] | null = null;
-      if (row.state !== null) {
-        state = enumeration(row.state, ROOM_STATES, 'state');
+      const input = parseRoomList(body);
+      const remaining: (number | null)[] = [];
+      let page;
+      const extra: JsonObject = {};
+      if ('directory' in input && input.directory) {
+        const result = this.rooms.directory(input.after_id, input.limit, input.state, input.directory.query, input.directory.open_only);
+        extra.directory = { counts: result.counts, remaining_ms: remaining };
+        page = result;
+      } else {
+        page = this.rooms.list(input.after_id, input.limit, input.state);
       }
-      const page = this.rooms.list(nullableId(row.after_id, 'after_id'), optionalInteger(row, 'limit', 20, 1, 20), state);
       const items: JsonObject[] = [];
       let hasMore = page.has_more;
       for (const room of page.items) {
         const next = this.buildRoomSummary(room);
-        if (Buffer.byteLength(JSON.stringify({ items: [...items, next], has_more: true, next_after: room.id })) > MAX_BODY_BYTES) {
+        if (extra.directory) {
+          const active = room.state === 'WAITING' || room.state === 'RUNNING';
+          remaining.push(active ? this.getRemainingRoomTimeMs(room) : null);
+        }
+        if (Buffer.byteLength(JSON.stringify({ ...extra, items: [...items, next], has_more: true, next_after: room.id })) > MAX_BODY_BYTES) {
+          remaining.pop();
           hasMore = true;
           break;
         }
@@ -423,7 +433,7 @@ export class RoomService {
       if (hasMore && items.length > 0) {
         nextAfter = items[items.length - 1].room_id as string;
       }
-      return { ok: true, value: { body: { items, has_more: hasMore, next_after: nextAfter }, replayed: false } };
+      return { ok: true, value: { body: { ...extra, items, has_more: hasMore, next_after: nextAfter }, replayed: false } };
     }
     const row = exactKeys(body, ['room_id']);
     const roomId = id(row.room_id, 'room_id');

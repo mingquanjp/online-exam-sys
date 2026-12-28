@@ -282,6 +282,7 @@ không dùng hàng DB thô. `Config` có đúng 5 trường ở mục 3.
 | Object | Trường |
 | --- | --- |
 | User | user_id, username (đã chuẩn hóa), display_name, role (USER/ADMIN). |
+| directory trong room.list | Đầu vào tùy chọn gồm query (0–400 byte UTF-8) và open_only (boolean, khi true cần state null). Tìm theo tên, mã, chủ phòng hoặc chủ đề trước phân trang. Phản hồi khi có yêu cầu gồm counts (ALL, OPEN, WAITING, RUNNING, ENDED, CANCELLED) theo từ khóa trước lọc trạng thái và remaining_ms là mảng khớp thứ tự items, theo thời gian chờ hoặc thi còn lại, null khi đã đóng. OPEN đếm WAITING chưa đầy. Máy chủ kiểm tra lại khi join. |
 | RoomSummary | room_id, name, owner: User, state, member_count, capacity=50, config: Config, config_version, created_at, waiting_expires_at, cancelled_at nullable, cancel_reason nullable, started_at (null nếu chưa thi), deadline_at (null nếu chưa thi), ended_at (null trừ ENDED). |
 | Member | user: User, is_owner, connected (boolean). Không kèm bài/điểm của người khác. |
 | RoomView | room: RoomSummary, members: Member[], my_attempt_id (null khi chưa có), server_time_ms, remaining_ms (null khi chưa thi, 0 khi hết hạn thi), waiting_remaining_ms (null nếu không WAITING), accepts_members (boolean). |
@@ -423,7 +424,7 @@ Không đổi envelope, body, cursor hoặc mã lỗi. USER vẫn không đượ
 | --- | --- | --- | --- | --- |
 | state.get | R | {} | user: User, activity: Activity, server_time_ms | Chỉ chính người gọi; dùng ngay sau login/resume. |
 | operation.get | R | operation_id | found:boolean, receipt nullable | Chỉ thao tác của chính user/quyền tài nguyên hiện hành; chi tiết mục 10.5. |
-| room.list | R | state (WAITING/RUNNING/ENDED/CANCELLED hoặc null), after_id nullable, limit? | Page<RoomSummary> | Hiện cả phòng đang thi/đã kết thúc; UI chỉ join WAITING. |
+| room.list | R | state (WAITING/RUNNING/ENDED/CANCELLED hoặc null), after_id nullable, limit?, directory? | Page<RoomSummary> kèm directory nếu yêu cầu | UI chỉ join WAITING còn chỗ. |
 | room.create | W | name, config: Config | room_id, config_version:1 | Không reservation, đủ câu, chủ tự tham gia. |
 | room.configure | W | room_id, expected_config_version, name, config | room_id, config_version mới | Chủ phòng, WAITING, đủ câu; thay toàn bộ cấu hình, không patch ngầm. |
 | room.get | R | room_id | RoomView | Thành viên phòng; người ngoài chỉ đọc RoomSummary qua list. |
