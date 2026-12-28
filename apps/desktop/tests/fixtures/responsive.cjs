@@ -159,10 +159,15 @@ async function checkResponsive(window, name, selectors = []) {
           const heading = exam.querySelector('.exam-heading').getBoundingClientRect();
           const content = exam.querySelector('.exam-content').getBoundingClientRect();
           const nav = exam.querySelector('.exam-nav').getBoundingClientRect();
+          const question = exam.querySelector('.task').getBoundingClientRect();
+          const list = exam.querySelector('.exam-list').getBoundingClientRect();
           examLayout = {
             headingTop: heading.top, headingBottom: heading.bottom,
             contentTop: content.top, contentBottom: content.bottom,
             navTop: nav.top, navBottom: nav.bottom,
+            question: question.toJSON(), list: list.toJSON(),
+            current: exam.querySelectorAll('.tiles12 [aria-current=step]').length,
+            sidebar: visible(exam.querySelector('.side')),
             pageHeight: document.documentElement.scrollHeight,
             accountVisible: [...document.querySelectorAll('.account-header, .account-sidebar, .account-summary')].some(visible),
             statusInQuestion: Boolean(exam.querySelector('.exam-card > header .exam-status')),
@@ -331,10 +336,17 @@ async function checkResponsive(window, name, selectors = []) {
       if (layout.examLayout !== null) {
         const exam = layout.examLayout;
         assert.equal(exam.accountVisible, false, `${context}: account must not displace exam`);
-        assert.ok(Math.abs(exam.headingTop) <= 1, `${context}: exam starts at viewport top`);
-        assert.ok(exam.headingBottom <= exam.contentTop + 1, `${context}: header overlaps content`);
-        assert.ok(exam.contentBottom <= exam.navTop + 1, `${context}: navigation overlaps content`);
-        assert.ok(Math.abs(exam.navBottom - height) <= 1, `${context}: navigation stays in viewport`);
+        assert.ok(exam.headingTop >= 0 && exam.headingBottom <= exam.contentTop + 1, `${context}: timer above scroll area`);
+        assert.ok(exam.contentBottom <= height + 1 && exam.contentBottom > exam.contentTop, `${context}: usable scroll area`);
+        assert.ok(exam.list.top <= exam.navTop && exam.navBottom <= exam.list.bottom + 1, `${context}: submit in question list`);
+        assert.equal(exam.current, 1, `${context}: one current question`);
+        assert.equal(exam.sidebar, true, `${context}: Examdesk sidebar visible`);
+        if (width > 900) {
+          assert.ok(exam.question.right <= exam.list.left && Math.abs(exam.question.top - exam.list.top) <= 1,
+            `${context}: list aligned beside question`);
+        } else {
+          assert.ok(exam.question.bottom <= exam.list.top, `${context}: list below question`);
+        }
         assert.ok(exam.pageHeight <= height + 1, `${context}: exam has an extra page scrollbar`);
         assert.equal(exam.statusInQuestion, true, `${context}: save status belongs to current question`);
       }
@@ -345,6 +357,9 @@ async function checkResponsive(window, name, selectors = []) {
         assert.equal(layout.artVisible, width > 900, `${context}: illustration breakpoint`);
       }
       const reachableSelectors = [...selectors];
+      if (layout.examLayout && !layout.modalOpen) {
+        reachableSelectors.push('.qnav .blue', '.nextblank', '.tiles12 [aria-current=step]');
+      }
       // Dialog native khóa trang nền; chỉ hit-test breadcrumb khi không có modal.
       if (layout.breadcrumbs.length > 0 && !layout.modalOpen) {
         const linkCount = Math.max(...layout.breadcrumbs.map(breadcrumb => breadcrumb.labels.length));

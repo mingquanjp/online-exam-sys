@@ -149,8 +149,8 @@ app.whenReady().then(async () => {
       request_timeout_ms: 5000, max_payload_bytes: 65536, ipc_tx_max_bytes: 262144 };
     const configPath = resolve(directory, `client-${index}.json`);
     writeFileSync(configPath, JSON.stringify(config));
-    const window = new BrowserWindow({ width: 1120, height: 760, show: false,
-      webPreferences: { preload: resolve(__dirname, '../out/preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    const window = new BrowserWindow({ width: 1120, height: 760, show: process.argv.includes('--ozone-platform=headless'),
+      webPreferences: { backgroundThrottling: false, preload: resolve(__dirname, '../out/preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
     const client = { window, bridge: null, failStart: false, waitingExpired: false, unknownCreate: false, pendingFixture: null, holdSave: false, releaseSave: null, rejectState: false,
       dropDomain: false, resultPending: false, holdCancel: false, releaseCancel: null, unknownCancel: false,
       cancelReason: undefined };
@@ -722,7 +722,9 @@ app.whenReady().then(async () => {
   }
   step = 'back navigation stays locked while answer ACK is pending';
   host.holdSave = true;
-  await host.window.webContents.executeJavaScript(`document.querySelector('input[name="exam-choice"]').click(); true`);
+  host.window.focus();
+  host.window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'A' });
+  host.window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'A' });
   await waitFor(() => host.releaseSave !== null);
   const backButtons = await host.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')]
     .filter(x=>x.textContent.trim()==='Về phòng thi').map(x=>x.disabled)`);
@@ -738,10 +740,31 @@ app.whenReady().then(async () => {
   host.holdSave = false;
   await checkpoint(host, 'Đã lưu · A');
   await checkResponsive(host.window, 'exam-saved', ['.exam-status[data-state="saved"]', '.exam-choice:last-child input', '.exam-nav .primary']);
+  step = 'V12: bỏ qua câu đã lưu, không gửi thêm đáp án khi điều hướng';
+  const beforeJump = savesOnWire.length;
+  await click(host, 'Câu tiếp theo');
+  await click(host, 'Câu tiếp theo');
+  await checkpoint(host, 'Câu 3 / 3');
+  await click(host, 'Tới câu chưa chọn');
+  await checkpoint(host, 'Câu 2 / 3');
+  await click(host, 'Câu trước');
+  await checkpoint(host, 'Đã lưu · A');
+  assert.equal(savesOnWire.length, beforeJump);
   step = 'presentation: switching question resets only content scroll, preserving saved choice';
   const examSize = host.window.getContentSize();
   host.window.setContentSize(760, 520);
   await host.window.webContents.executeJavaScript('new Promise(done => requestAnimationFrame(done))');
+  await click(host, 'Danh sách câu', '.qnav');
+  assert.equal(await host.window.webContents.executeJavaScript(
+    'document.activeElement.matches(".tiles12 [aria-current=step]")'), true);
+  await waitFor(() => host.window.webContents.executeJavaScript(`(() => {
+    const content = document.querySelector('.exam-content').getBoundingClientRect();
+    const list = document.querySelector('.exam-list').getBoundingClientRect();
+    return list.top >= content.top && list.bottom <= content.bottom + 1;
+  })()`));
+  await host.window.webContents.executeJavaScript('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+  writeFileSync(resolve(tmpdir(), 'exam-responsive-exam-question-list-760.png'),
+    (await host.window.webContents.capturePage()).toPNG());
   assert.ok(await host.window.webContents.executeJavaScript(`(() => {
     const content = document.querySelector('.exam-content');
     content.scrollTop = content.scrollHeight;
@@ -836,6 +859,12 @@ app.whenReady().then(async () => {
   await click(member, 'Nộp bài của tôi');
   await checkpoint(member, 'Nộp bài của tôi?');
   await checkResponsive(member.window, 'submit-dialog', ['dialog[open]', '.submit-actions .primary']);
+  member.window.focus();
+  member.window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  member.window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await waitFor(() => member.window.webContents.executeJavaScript('!document.querySelector("dialog[open]")'));
+  assert.equal(submissions(), 0, 'Escape must not submit');
+  await click(member, 'Nộp bài của tôi');
   await click(member, 'Làm tiếp', 'dialog');
   assert.equal(submissions(), 0, 'closing submit dialog must not submit');
   await click(member, 'Nộp bài của tôi');
