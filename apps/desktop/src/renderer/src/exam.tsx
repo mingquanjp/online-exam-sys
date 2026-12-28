@@ -5,6 +5,9 @@ import { Breadcrumbs, type BreadcrumbLink } from './breadcrumbs';
 import type { AttemptItem, AttemptView, Choice, PendingOperation, RoomView, SavedAnswer } from '../../shared/desktop-api';
 import { Results } from './results';
 import { useNotice } from './use-notice';
+import { RoomSidebar } from './room-directory';
+import { Icon } from './room-icon';
+import './room-lobby.css';
 import './exam.css';
 
 const choices = ['A', 'B', 'C', 'D'] as const;
@@ -21,17 +24,20 @@ function SubmitDialog({ saved, unresolved, blank, total, timedOut, room, onCance
   useEffect(() => {
     const element = dialog.current;
     element?.showModal();
+    element?.querySelector<HTMLButtonElement>('.submit-actions button')?.focus({ preventScroll: true });
     return () => element?.close();
   }, []);
-  return <dialog className="submit-dialog" ref={dialog} onCancel={onCancel} aria-labelledby="submit-title" aria-describedby="submit-description">
-    <div className="submit-body">
-      <button type="button" className="secondary submit-close" aria-label="Đóng xác nhận" onClick={onCancel}>×</button>
+  return <dialog id="pop" className="submit-dialog" ref={dialog} onCancel={onCancel} aria-labelledby="submit-title" aria-describedby="submit-description">
+    <div className="pophead">
       <h2 id="submit-title">Nộp bài của tôi?</h2>
+      <button type="button" className="icon-button" aria-label="Đóng xác nhận" onClick={onCancel}><Icon name="x" /></button>
+    </div>
+    <div className="popbody">
       <p id="submit-description">
         Bạn chỉ kết thúc bài làm của mình. {room && 'Phòng thi vẫn tiếp tục. '}
         Sau khi xác nhận, ứng dụng chờ lưu các lựa chọn đang gửi rồi mới nộp bài.
       </p>
-      <div className="submit-counts">
+      <div className="popcounts">
         <div><strong>{saved}/{total}</strong><span>Có lựa chọn đã lưu</span></div>
         <div><strong>{unresolved}</strong><span>Lựa chọn cần xác nhận</span></div>
         <div><strong>{blank}</strong><span>Chưa chọn</span></div>
@@ -40,9 +46,9 @@ function SubmitDialog({ saved, unresolved, blank, total, timedOut, room, onCance
       {room && <p className="submit-info">Điểm chỉ được công bố khi phòng kết thúc, kể cả khi tất cả đã nộp.</p>}
       {timedOut && <p role="status">Đã hết thời gian. Máy chủ chốt các đáp án đã lưu.</p>}
     </div>
-    <div className="dialog-actions submit-actions">
-      <button className="secondary" autoFocus onClick={onCancel}>Làm tiếp</button>
-      <button className="primary" disabled={timedOut} onClick={onConfirm}>Xác nhận nộp bài của tôi</button>
+    <div className="popactions submit-actions">
+      <button className="vbtn" autoFocus onClick={onCancel}>Làm tiếp</button>
+      <button className="vbtn blue primary" aria-label="Xác nhận nộp bài của tôi" disabled={timedOut} onClick={onConfirm}>Xác nhận nộp bài</button>
     </div>
   </dialog>;
 }
@@ -116,7 +122,8 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
   const [error, setError] = useState(false);
   const [position, setPosition] = useState(1);
   const content = useRef<HTMLDivElement>(null);
-  const [showList, setShowList] = useState(false);
+  const [mobile, setMobile] = useState(false);
+  const map = useRef<HTMLElement>(null);
   const [clock, setClock] = useState(performance.now());
   const [saved, setSaved] = useState(new Map<number, SavedAnswer>());
   const savedNow = useRef(new Map<number, SavedAnswer>());
@@ -137,7 +144,17 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
   useEffect(() => {
     // Đổi câu phải đọc từ đầu, không giữ vị trí cuộn ở đáp án cuối của câu trước.
     content.current?.scrollTo(0, 0);
-  }, [position]);
+    // Giữ câu hiện hành trong phần lưới đang thấy mà không kéo cả trang theo.
+    const grid = map.current?.querySelector<HTMLElement>('.tiles12');
+    const current = grid?.querySelector<HTMLElement>('[aria-current="step"]');
+    if (grid && current) {
+      const bounds = grid.getBoundingClientRect();
+      const cell = current.getBoundingClientRect();
+      if (cell.bottom > bounds.bottom || cell.top < bounds.top) {
+        grid.scrollTop += cell.top - bounds.top - (bounds.height - cell.height) / 2;
+      }
+    }
+  }, [position, exam]);
 
   useEffect(() => {
     const version = ++generation.current;
@@ -438,6 +455,22 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
     setSubmitPhase('waiting');
   }
 
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.repeat || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
+          mobile || document.querySelector('dialog[open]') || !content.current) {
+        return;
+      }
+      const choice = choices.find(option => option === event.key.toUpperCase());
+      if (choice) {
+        event.preventDefault();
+        content.current.querySelector<HTMLInputElement>('input[name=exam-choice][value=' + choice + ']')?.click();
+      }
+    }
+    document.addEventListener('keydown', shortcut);
+    return () => document.removeEventListener('keydown', shortcut);
+  }, [mobile]);
+
   if (!publication && exam?.attempt.room_id === null && exam.attempt.state === 'FINALIZED' && exam.attempt.result_available) {
     return <Results room={null} attemptId={attemptId} released connected remaining={0}
       onBack={onBack} onHome={onHome} onRefresh={refresh} />;
@@ -504,78 +537,152 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
     status = `Đã lưu · ${confirmed.selected_option}`;
   }
 
-  return <section className="exam-page" aria-label="Làm bài">
-    <header className="exam-heading">
-      <div><Breadcrumbs onHome={onHome} current="Bài làm của bạn" disabled={retrying || saving || submitting}
-        parents={breadcrumbParents} />
-        {publication && <p className="exam-room-name">{publication.room.room.name}</p>}
-        <h1>Bài làm của bạn</h1></div>
-      <div className="exam-clock"><small>Thời gian còn lại</small><strong>{time}</strong></div>
-    </header>
-    <div className="exam-content" ref={content}>
-      {retryNotice && <p className="notice" role="status">{retryNotice}</p>}
-      {retryable.length > 0 && seconds > 0 && <section className="notice" aria-label="Thao tác chưa xác nhận">
-        {retryable.map((item) => {
-          let label = 'Xác nhận gửi lại lệnh nộp';
-          if (item.type === 'answer.save') {
-            label = 'Xác nhận lưu lại câu ' + item.position + ' · ' + item.selected_option;
-          }
-          return <button key={item.request_id} className="secondary" disabled={retrying || saving || submitting}
-            onClick={() => void retry(item)}>{label}</button>;
-        })}
-      </section>}
-      {submitStatus && <p className="notice" role="status">{submitStatus}</p>}
-      {seconds === 0 && exam.attempt.state === 'OPEN' && submitPhase !== 'submitted' &&
-        <p className="notice" role="status">Đã hết thời gian. Đồng bộ lại để kiểm tra trạng thái chốt bài.</p>}
-      <div className="exam-layout">
-        <section className="exam-card" aria-labelledby="exam-prompt">
-          <header><div><strong>Câu {position} / {exam.attempt.total_count}</strong><small>{item.topic_name} · {difficulties[item.difficulty]}</small></div>
-            <p className="exam-status" data-state={draft?.state ?? (confirmed ? 'saved' : '')} role="status">{status}</p></header>
-          <h2 id="exam-prompt">{item.prompt}</h2>
-          <fieldset disabled={locked || draft?.state === 'unknown' || draft?.state === 'rejected'}>
-            <legend>Chọn một đáp án</legend>
-            {choices.map((option) => <label className="exam-choice" key={option}>
-              <input type="radio" name="exam-choice" value={option} checked={selected === option}
-                onChange={() => void choose(position, option)} />
-              <strong>{option}</strong><span>{item.options[option]}</span>
-            </label>)}
-          </fieldset>
-        </section>
-        <aside className="exam-card exam-list" data-open={showList} aria-label="Danh sách câu">
-          <h2>Danh sách câu</h2>
-          <p><strong>{saved.size} / {exam.attempt.total_count}</strong> câu đã lưu</p>
-          <progress aria-label="Số câu đã lưu" value={saved.size} max={exam.attempt.total_count} />
-          <div>{exam.items.map((question) => {
-            const state = drafts.get(question.position)?.state;
-            let label = `Câu ${question.position}`;
-            if (state === 'saving') {
-              label += ', đang lưu';
-            } else if (state === 'unknown' || state === 'rejected') {
-              label += ', cần đồng bộ';
-            } else if (saved.has(question.position)) {
-              label += ', đã lưu';
+  const navigatingLocked = retrying || saving || submitting;
+  const room = publication?.room.room;
+  const duration = room?.config.duration_seconds;
+  const total = exam.attempt.total_count;
+  const percent = Math.round(saved.size * 100 / total);
+  const needsSync = [...drafts.values()].some(row => row.state !== 'saving') || seconds === 0 ||
+    submitPhase === 'save-blocked' || submitPhase === 'unknown' || submitPhase === 'rejected';
+
+  /** @brief Tới câu chưa chọn tiếp theo, quay về đầu đề khi cần. */
+  function nextBlank() {
+    for (let i = 1; i <= total; i++) {
+      const at = (position - 1 + i) % total + 1;
+      if (!saved.has(at) && !drafts.has(at)) {
+        jump(at);
+        return;
+      }
+    }
+  }
+
+  /** @brief Giữ vùng đọc ổn định khi chuyển câu từ lưới hoặc nút điều hướng. */
+  function jump(at: number) {
+    setPosition(at);
+    content.current?.scrollTo(0, 0);
+    content.current?.querySelector<HTMLElement>('#exam-prompt')?.focus({ preventScroll: true });
+  }
+
+  return <section id="examdesk" data-theme="light" data-screen="exam" aria-label="Làm bài"
+    className={mobile ? 'exam-page show-side' : 'exam-page'}>
+    <RoomSidebar home={onHome} busy={navigatingLocked} setMobile={setMobile} practice={!room} />
+    <div id="attempt" className="wrap desk-main">
+      <header className="exam-heading">
+        <div className="l-top">
+          <div className="l-flex">
+            <button className="mobile" onClick={() => setMobile(true)} aria-label="Mở điều hướng"><Icon name="menu" /></button>
+            <Breadcrumbs onHome={onHome} current="Bài làm của bạn" disabled={navigatingLocked} parents={breadcrumbParents} />
+          </div>
+          {room && <button className="exam-back" disabled={navigatingLocked} onClick={onBack}>
+            <Icon name="back" />{backLabel}</button>}
+        </div>
+        <div className="l-hero">
+          <div><h1 className="exam-room-name" title={room?.name}>{room?.name ?? 'Luyện tập cá nhân'}</h1>
+            <div className="l-flex l-meta">
+              {room && <span>Phòng #{room.room_id}</span>}
+              <span className="status WAITING"><b />{room ? 'Đang thi' : 'Đang làm bài'}</span>
+              <span>{total} câu hỏi{duration && ' · ' + Math.floor(duration / 60) + ' phút'}
+                {duration && duration % 60 !== 0 && ' ' + duration % 60 + ' giây'}</span>
+            </div>
+          </div>
+          <div className={'exam-clock l-time' + (seconds <= 60 ? ' urgent' : '')}>
+            <div className="l-ring" aria-hidden="true">
+              {duration && <svg viewBox="0 0 52 52" width="100%" height="100%" fill="none" strokeWidth="3.5">
+                <circle cx="26" cy="26" r="23" stroke="#dce6f6" />
+                <circle cx="26" cy="26" r="23" stroke="currentColor" pathLength="100" strokeLinecap="round"
+                  strokeDasharray={Math.min(100, seconds * 100 / duration) + ' 100'} />
+              </svg>}
+              <Icon name="clock" />
+            </div>
+            <div>Thời gian còn lại<strong role="timer">{time}</strong></div>
+          </div>
+        </div>
+      </header>
+      <div className="exam-content" ref={content}>
+        {retryNotice && <p className="notice" role="status">{retryNotice}</p>}
+        {retryable.length > 0 && seconds > 0 && <section className="notice" aria-label="Thao tác chưa xác nhận">
+          {retryable.map((item) => {
+            let label = 'Xác nhận gửi lại lệnh nộp';
+            if (item.type === 'answer.save') {
+              label = 'Xác nhận lưu lại câu ' + item.position + ' · ' + item.selected_option;
             }
-            return <button className="secondary" key={question.position}
-              aria-current={question.position === position ? 'step' : undefined} aria-label={label}
-              data-saved={saved.has(question.position)} data-state={state}
-              onClick={() => {
-                setPosition(question.position);
-                setShowList(false);
-              }}>{question.position}</button>;
-          })}</div>
-        </aside>
+            return <button key={item.request_id} className="vbtn" disabled={retrying || saving || submitting}
+              onClick={() => void retry(item)}>{label}</button>;
+          })}
+        </section>}
+        {submitStatus && <p className="notice" role="status">{submitStatus}</p>}
+        {seconds === 0 && exam.attempt.state === 'OPEN' && submitPhase !== 'submitted' &&
+          <p className="notice" role="status">Đã hết thời gian. Đồng bộ lại để kiểm tra trạng thái chốt bài.</p>}
+        {needsSync && <div className="sync-actions"><button className="vbtn" disabled={navigatingLocked}
+          onClick={refresh}><Icon name="refresh" />Đồng bộ lại</button></div>}
+        <div className="paper">
+          <section className="l-box task exam-card" aria-labelledby="exam-prompt">
+            <header className="qbar">
+              <div title={item.topic_name + ' · ' + difficulties[item.difficulty]}><b>Câu {position}</b> / {total}</div>
+              <p id="saved" className={'exam-status ' + (draft ? 'warn' : confirmed ? 'ok' : '')}
+                data-state={draft?.state ?? (confirmed ? 'saved' : '')} role="status">
+                {draft && <Icon name={draft.state === 'saving' ? 'clock' : 'info'} />}
+                {!draft && confirmed && <Icon name="checkCircle" />}{status}
+              </p>
+            </header>
+            <div className="content">
+              <h2 id="exam-prompt" tabIndex={-1}>{item.prompt}</h2>
+              <fieldset id="choices" disabled={locked || draft?.state === 'unknown' || draft?.state === 'rejected'}>
+                <legend>Chọn một đáp án</legend>
+                {choices.map((option) => <label className="opt exam-choice" key={option}>
+                  <input type="radio" name="exam-choice" value={option} checked={selected === option}
+                    onChange={() => void choose(position, option)} />
+                  <strong>{option}</strong><span>{item.options[option]}</span><em><Icon name="check" /></em>
+                </label>)}
+              </fieldset>
+            </div>
+            <nav className="qnav" aria-label="Điều hướng bài làm">
+              <button className="vbtn" disabled={position === 1} onClick={() => jump(position - 1)}><Icon name="prev" />Câu trước</button>
+              <button id="jump" className="vbtn" aria-label="Danh sách câu" onClick={() => {
+                map.current?.scrollIntoView({ block: 'end' });
+                map.current?.querySelector<HTMLElement>('[aria-current="step"]')?.focus({ preventScroll: true });
+              }}><Icon name="rooms" /><span>Danh sách câu</span></button>
+              <button className="vbtn blue" aria-label="Câu tiếp theo" disabled={position === total}
+                onClick={() => jump(position + 1)}>Câu tiếp<Icon name="next" /></button>
+            </nav>
+          </section>
+          <aside className="l-box map exam-list" ref={map} aria-label="Danh sách câu">
+            <div className="stats">
+              <div className="qbar"><h2>Danh sách câu</h2><span id="pct">{percent}%</span></div>
+              <div className="track" role="progressbar" aria-label="Số câu đã lưu" aria-valuenow={saved.size} aria-valuemax={total}>
+                <div id="bar" style={{ width: percent + '%' }} />
+              </div>
+              <div className="summary"><span><b>{saved.size}/{total}</b> câu đã lưu</span><span>{blank} chưa chọn</span></div>
+            </div>
+            <div className="tiles12">{exam.items.map((question) => {
+              const state = drafts.get(question.position)?.state;
+              let label = `Câu ${question.position}`;
+              if (state === 'saving') {
+                label += ', đang lưu';
+              } else if (state === 'unknown' || state === 'rejected') {
+                label += ', cần đồng bộ';
+              } else if (saved.has(question.position)) {
+                label += ', đã lưu';
+              }
+              return <button className={(saved.has(question.position) ? 'done ' : '') + (state ? 'pending' : '')} key={question.position}
+                aria-current={question.position === position ? 'step' : undefined} aria-label={label}
+                data-saved={saved.has(question.position)} data-state={state}
+                onClick={() => jump(question.position)}>{question.position}</button>;
+            })}</div>
+            <div className="key12">
+              <span><i />Đã lưu</span><span><i />Đang xem</span><span><i />Chưa chọn</span>
+            </div>
+            <div className="sendArea exam-nav">
+              <button className="nextblank" disabled={!blank} onClick={nextBlank}>
+                {blank ? <>Tới câu chưa chọn<Icon name="next" /></> : 'Đã chọn đủ ' + total + ' câu'}
+              </button>
+              <button className="vbtn navy primary" disabled={locked} onClick={() => setShowSubmit(true)}>
+                <Icon name="send" />Nộp bài của tôi</button>
+            </div>
+          </aside>
+        </div>
       </div>
     </div>
-    <nav className="exam-nav" aria-label="Điều hướng bài làm">
-      <button className="secondary" disabled={position === 1} onClick={() => setPosition(position - 1)}>Câu trước</button>
-      <button className="secondary exam-toggle" aria-expanded={showList} onClick={() => setShowList(!showList)}>Danh sách câu</button>
-      <button className="secondary" disabled={position === exam.attempt.total_count}
-        onClick={() => setPosition(position + 1)}>Câu tiếp theo</button>
-      {(drafts.size > 0 || seconds === 0 || submitPhase === 'save-blocked' || submitPhase === 'unknown' || submitPhase === 'rejected') &&
-        <button className="secondary" disabled={retrying || saving || submitting} onClick={refresh}>Đồng bộ lại</button>}
-      <button className="secondary exam-back" disabled={retrying || saving || submitting} onClick={onBack}>{backLabel}</button>
-      <button className="primary" disabled={locked} onClick={() => setShowSubmit(true)}>Nộp bài của tôi</button>
-    </nav>
     {showSubmit && <SubmitDialog saved={saved.size} unresolved={drafts.size} blank={blank} total={exam.attempt.total_count}
       timedOut={seconds === 0} room={exam.attempt.room_id !== null} onCancel={() => setShowSubmit(false)} onConfirm={confirmSubmit} />}
   </section>;
