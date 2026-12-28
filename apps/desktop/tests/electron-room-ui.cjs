@@ -284,7 +284,7 @@ app.whenReady().then(async () => {
       // Dùng USER seed riêng để lượt register không chiếm quota resume của ca mất ACK.
       await fill(client, { username: `seed_user_0${index + 1}`, password: 'fixture-student-pass' });
       await click(client, 'Đăng nhập');
-      await checkpoint(client, 'Chưa có phòng phù hợp.');
+      await checkpoint(client, 'Chưa có phòng thi');
       continue;
     }
     await click(client, 'Tạo tài khoản');
@@ -297,7 +297,7 @@ app.whenReady().then(async () => {
     await checkpoint(client, 'Tài khoản đã được tạo');
     await fill(client, { password: 'fixture-room-pass' });
     await click(client, 'Đăng nhập');
-    await checkpoint(client, 'Chưa có phòng phù hợp.');
+    await checkpoint(client, 'Chưa có phòng thi');
   }
   if (process.env.EXAM_ROOM_RECOVERY_UI === '1') {
     const { checkRoomRecovery } = require('./fixtures/room-recovery.cjs');
@@ -433,7 +433,7 @@ app.whenReady().then(async () => {
     await click(member, 'Xem kết quả #' + id, '.history-list');
     await waitFor(() => member.window.webContents.executeJavaScript('document.querySelector("[data-testid=personal-score]") !== null'));
     await click(member, 'Phòng thi', '.results-page:has([data-testid="personal-score"]) .breadcrumbs');
-    await checkpoint(member, 'Trạng thái');
+    await waitFor(() => member.window.webContents.executeJavaScript("Boolean(document.querySelector('#examdesk[data-screen=directory] #filters'))"));
     assert.equal(await member.window.webContents.executeJavaScript('document.querySelector("#results-title, #history-title")'), null);
     console.log('PASS SCRUM-57 practice history through real TCP: cursor, displayed chart count, selected attempt and detail.');
     console.log('PASS SCRUM-56: practice start retry and start/save ACK loss and reconnect, activity exclusion, early submit and real 60-second expiry through Electron/C/TCP/Node/SQLite.');
@@ -490,7 +490,7 @@ app.whenReady().then(async () => {
   assert.equal(createdConfig.duration_seconds, durationMinutes * 60);
   assert.deepEqual([createdConfig.easy_count, createdConfig.medium_count, createdConfig.hard_count], [2, 0, 0]);
   if (process.env.EXAM_LOBBY_UI === '1') {
-    await checkResponsive(host.window, 'room-lobby-owner-alone', ['.room-heading > button', '.room-actions .primary', '.room-actions .danger']);
+    await checkResponsive(host.window, 'room-lobby-owner-alone', ['.l-reload', '.l-action .primary', '.l-action .l-danger']);
   }
   await click(member, 'Làm mới danh sách');
   await checkpoint(member, 'Lớp lập trình mạng');
@@ -499,7 +499,7 @@ app.whenReady().then(async () => {
   await click(member, 'Tham gia phòng', '#modal');
   await checkpoint(member, 'Thành viên · 2/50');
   await checkpoint(host, 'Thành viên · 2/50');
-  await checkResponsive(host.window, 'room-lobby', ['.roster', '.room-actions']);
+  await checkResponsive(host.window, 'room-lobby', ['#roster', '.l-action']);
   assert.equal(await member.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].some(x=>x.textContent==='Bắt đầu thi')`), false);
   assert.equal(await host.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')].some(x=>x.textContent==='Rời phòng')`), false);
   if (process.env.EXAM_LOBBY_UI === '1') {
@@ -508,19 +508,31 @@ app.whenReady().then(async () => {
     assert.equal(await has(host, 'Phòng tự hủy khi hết thời gian chờ.'), true);
     assert.equal(await has(host, 'Thời lượng làm bài'), true);
     assert.equal(await host.window.webContents.executeJavaScript(
-      "[...document.querySelectorAll('.lobby-controls button')].some(button => button.textContent === 'Rời phòng')"), false);
-    assert.equal(await member.window.webContents.executeJavaScript('document.querySelector(".room-overview-heading button")'), null);
+      "[...document.querySelectorAll('.l-action button')].some(button => button.textContent === 'Rời phòng')"), false);
+    assert.equal(await member.window.webContents.executeJavaScript('document.querySelector(".l-edit")'), null);
     assert.equal(await host.window.webContents.executeJavaScript(
-      'document.querySelector(".lobby-timeline [aria-current=step]")?.textContent'), '1Phòng chờ');
-    assert.equal(await host.window.webContents.executeJavaScript('document.querySelector(".room-heading h1").textContent'),
+      'document.querySelector("#lobby [aria-current=page]")?.textContent'), 'Phòng chờ');
+    assert.equal(await host.window.webContents.executeJavaScript('document.querySelector("#lobby h1").textContent'),
       'Lớp lập trình mạng ' + 'Q'.repeat(60));
-    await checkResponsive(member.window, 'room-lobby-member', ['.lobby-clock', '.lobby-controls button']);
+    await checkResponsive(member.window, 'room-lobby-member', ['.l-time', '.l-action button']);
+    // Tìm cục bộ không thay sĩ số và không làm mất thành viên ngoài kết quả.
+    await fill(host, { member_search: '@room_ui_1' });
+    await waitFor(() => host.window.webContents.executeJavaScript(
+      "document.querySelectorAll('#roster .l-member').length === 1 && document.querySelector('#roster').textContent.includes('@room_ui_1')"));
+    await checkpoint(host, 'Thành viên · 2/50');
+    await fill(host, { member_search: 'nguoi' });
+    await waitFor(() => host.window.webContents.executeJavaScript("document.querySelectorAll('#roster .l-member').length === 2"));
+    await fill(host, { member_search: 'khong-co-thanh-vien-nay' });
+    await checkpoint(host, 'Không tìm thấy thành viên');
+    await checkpoint(host, 'Thành viên · 2/50');
+    await click(host, 'Xóa tìm kiếm', '#roster');
+    await waitFor(() => host.window.webContents.executeJavaScript("document.querySelectorAll('#roster .l-member').length === 2"));
     // Chỉ thay DOM để duyệt bố cục 1/6/50 người; API vẫn có hai thành viên thật.
     for (const count of [1, 6, 50]) {
       for (const longNames of [false, true]) {
         await host.window.webContents.executeJavaScript(`(() => {
-          document.querySelector('.room-heading h1').textContent = 'Phòng ôn tập TCP';
-          const roster = document.querySelector('.roster');
+          document.querySelector('#lobby h1').textContent = 'Phòng ôn tập TCP';
+          const roster = document.querySelector('#roster');
           const template = roster.firstElementChild.cloneNode(true);
           roster.replaceChildren();
           for (let index = 0; index < ${count}; index++) {
@@ -532,8 +544,8 @@ app.whenReady().then(async () => {
             tile.querySelector('strong').textContent = name;
             tile.querySelector('small').textContent = '@member' + (index + 1);
             if (index > 0) {
-              tile.querySelector('.member-owner')?.remove();
-              for (const label of tile.querySelectorAll('.member-meta small')) {
+              tile.querySelector('.l-host')?.remove();
+              for (const label of tile.querySelectorAll('.l-you')) {
                 if (label.textContent.includes('Bạn')) {
                   label.remove();
                 }
@@ -542,13 +554,15 @@ app.whenReady().then(async () => {
             roster.append(tile);
           }
           document.querySelector('#room-members-title').textContent = 'Thành viên · ${count}/50';
+          // Giữ chú thích ảnh fixture khớp số tile đang dựng; không thay snapshot/API.
+          document.querySelector('.l-foot > span').innerHTML = '<i class="l-dot"></i>${count} đã kết nối';
         })()`);
         let nameKind = 'normal';
         if (longNames) {
           nameKind = 'long';
         }
         await checkResponsive(host.window, `room-lobby-${count}-${nameKind}`,
-          ['.roster .member-tile:last-child', '.room-overview-heading button', '.lobby-controls .primary', '.lobby-controls .danger']);
+          ['#roster .l-member:last-child', '.l-edit', '.l-action .primary', '.l-action .l-danger']);
       }
     }
     console.log('PASS waiting-room UI: owner/member actions, single refresh, countdown context and responsive 1/6/50-member grids with normal/long names; member counts above two are presentation fixtures.');
@@ -580,9 +594,16 @@ app.whenReady().then(async () => {
   await click(member, 'Đăng nhập');
   await checkpoint(member, 'Thành viên · 2/50');
   assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.waiting_expires_at, waitingUntil);
+  step = 'leave confirmation does not send a command before consent';
+  const leaveCount = requests.filter(item => item.type === 'room.leave').length;
+  await click(member, 'Rời phòng');
+  assert.equal(requests.filter(item => item.type === 'room.leave').length, leaveCount);
+  await click(member, 'Quay lại', 'dialog');
+  assert.equal((await member.bridge.request('state.get', {})).body.activity.room_id, roomId);
   step = 'leave and rejoin';
   await click(member, 'Rời phòng');
-  await checkpoint(member, 'Trạng thái');
+  await click(member, 'Rời phòng', 'dialog');
+  await waitFor(() => member.window.webContents.executeJavaScript("Boolean(document.querySelector('#examdesk[data-screen=directory] #filters'))"));
   await checkpoint(host, 'Thành viên · 1/50');
   await click(member, 'Tham gia');
   await click(member, 'Tham gia phòng', '#modal');
@@ -601,14 +622,15 @@ app.whenReady().then(async () => {
   await click(host, 'Lưu cấu hình');
   await checkpoint(host, 'Cấu hình đã thay đổi');
   assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.name, 'Cấu hình mới từ phiên hiện tại');
-  await checkResponsive(host.window, 'room-edit', ['.room-studio .breadcrumbs', '#room-name']);
-  await click(host, 'Phòng #' + roomId, '.breadcrumbs');
+  await checkResponsive(host.window, 'room-edit', ['#room-form .dialog-x', '#room-name', '#room-form [type=submit]']);
+  await click(host, 'Đóng hộp thoại', '#room-form');
   await checkpoint(host, 'Cấu hình mới từ phiên hiện tại');
   await click(host, 'Sửa cấu hình');
   await fill(host, { room_name: 'Bản nháp chưa lưu' });
-  step = 'room edit breadcrumb returns home without changing server configuration';
-  await click(host, 'Phòng thi', '.room-studio .breadcrumbs');
-  await checkpoint(host, 'Về phòng hiện tại');
+  step = 'closing the room editor returns home without changing server configuration';
+  await click(host, 'Quay lại', '.room-setup-actions');
+  await click(host, 'Phòng thi', '#lobby nav');
+  await waitFor(() => host.window.webContents.executeJavaScript("Boolean(document.querySelector('#notice [aria-label=\"Về phòng hiện tại\"]'))"));
   assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.name, 'Cấu hình mới từ phiên hiện tại');
   assert.equal((await host.bridge.request('state.get', {})).body.activity.room_id, roomId);
   await click(host, 'Về phòng hiện tại');
@@ -620,7 +642,7 @@ app.whenReady().then(async () => {
   await click(host, 'Lưu cấu hình');
   for (const client of [member, host]) {
     await waitFor(() => client.window.webContents.executeJavaScript(
-      "document.querySelector('.room-difficulty dl [data-level=easy] dd')?.textContent === '3 câu'"));
+      "document.querySelector('.l-labels .k0 b')?.textContent === '3'"));
   }
   if (!deadlineCase) {
     const editedConfig = (await host.bridge.request('room.get', { room_id: roomId })).body.room.config;
@@ -629,13 +651,44 @@ app.whenReady().then(async () => {
     assert.equal(await host.window.webContents.executeJavaScript('document.querySelector("#room-seconds").value'), '7');
     await click(host, 'Quay lại', '.room-setup-actions');
   }
+  if (!deadlineCase && !runningRoomCase) {
+    step = 'start confirmation keeps the configuration version that the host reviewed';
+    const startCount = requests.filter(item => item.type === 'room.start').length;
+    await click(host, 'Bắt đầu thi');
+    assert.equal(requests.filter(item => item.type === 'room.start').length, startCount);
+    await click(host, 'Quay lại', 'dialog');
+    assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'WAITING');
+    await click(host, 'Bắt đầu thi');
+    const beforeConfirm = (await host.bridge.request('room.get', { room_id: roomId })).body.room;
+    const changed = await host.bridge.request('room.configure', {
+      room_id: roomId, name: 'Cấu hình đổi khi đang xác nhận', config: beforeConfirm.config,
+      expected_config_version: beforeConfirm.config_version,
+    });
+    assert.equal(changed.ok, true);
+    await click(host, 'Bắt đầu thi', 'dialog');
+    await checkpoint(host, 'Cấu hình đã thay đổi');
+    const afterConfirm = (await host.bridge.request('room.get', { room_id: roomId })).body.room;
+    assert.equal(afterConfirm.state, 'WAITING');
+    assert.equal(afterConfirm.config_version, beforeConfirm.config_version + 1);
+    // Người dùng phải đọc snapshot mới sau conflict rồi mới xác nhận lại.
+    await click(host, 'Làm mới phòng');
+    await waitFor(() => host.window.webContents.executeJavaScript(
+      "document.querySelector('#lobby h1')?.textContent === 'Cấu hình đổi khi đang xác nhận'"));
+    await click(host, 'Sửa cấu hình');
+    await fill(host, { room_name: beforeConfirm.name });
+    await click(host, 'Lưu cấu hình');
+    await waitFor(() => host.window.webContents.executeJavaScript(
+      `document.querySelector('#lobby h1')?.textContent === ${JSON.stringify(beforeConfirm.name)}`));
+  }
   step = 'UI error fixture: insufficient bank does not claim start success';
   host.failStart = true;
   await click(host, 'Bắt đầu thi');
+  await click(host, 'Bắt đầu thi', 'dialog');
   await checkpoint(host, 'Ngân hàng không đủ câu hỏi');
   assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'WAITING');
   step = 'real start -> own attempts -> exam; roster refresh keeps Exam';
   await click(host, 'Bắt đầu thi');
+  await click(host, 'Bắt đầu thi', 'dialog');
   await checkpoint(host, 'Câu 1 / 3');
   await checkpoint(member, 'Câu 1 / 3');
   await checkResponsive(host.window, 'exam', ['.exam-clock', '.exam-room-name', '#exam-prompt', '.exam-nav .primary', '.exam-choice:last-child input']);
@@ -647,19 +700,19 @@ app.whenReady().then(async () => {
     for (const client of [host, member]) {
       await click(client, 'Về phòng thi');
       await checkpoint(client, 'Thời gian thi còn lại');
-      await checkpoint(client, 'Phân bổ độ khó');
+      await checkpoint(client, 'Phân bố câu hỏi');
     }
     assert.equal(await has(member, 'Kết thúc phòng cho mọi người'), false);
     assert.equal(await has(host, 'Sửa cấu hình'), false);
     await checkResponsive(host.window, 'room-running-owner',
-      ['.lobby-clock', '.lobby-controls .danger', '.lobby-controls .primary']);
-    await click(member, 'Mở bài của tôi', '.lobby-controls');
+      ['.l-time', '.l-action .l-danger', '.l-action .primary']);
+    await click(member, 'Mở bài của tôi', '.l-action');
     await checkpoint(member, 'Câu 1 / 3');
-    await click(host, 'Kết thúc phòng cho mọi người', '.lobby-controls');
+    await click(host, 'Kết thúc phòng cho mọi người', '.l-action');
     await checkpoint(host, 'Kết thúc phòng thi?');
     await click(host, 'Quay lại', 'dialog');
     assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'RUNNING');
-    await click(host, 'Kết thúc phòng cho mọi người', '.lobby-controls');
+    await click(host, 'Kết thúc phòng cho mọi người', '.l-action');
     await click(host, 'Xác nhận', 'dialog');
     await checkpoint(member, 'Kết quả cá nhân');
     assert.equal((await host.bridge.request('room.get', { room_id: roomId })).body.room.state, 'ENDED');
@@ -829,7 +882,7 @@ app.whenReady().then(async () => {
   assert.equal(await member.window.webContents.executeJavaScript(`document.querySelector('.exam-page fieldset')`), null);
   assert.equal(requests.some((row) => row.index === 1 && row.type === 'result.get'), false);
   await click(member, 'Về danh sách phòng', '.submission-footer');
-  await checkpoint(member, 'Về phòng hiện tại');
+  await waitFor(() => member.window.webContents.executeJavaScript("Boolean(document.querySelector('#notice [aria-label=\"Về phòng hiện tại\"]'))"));
   assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'ROOM');
   assert.equal(requests.some((row) => row.index === 1 && row.type === 'result.get'), false);
   await click(member, 'Về phòng hiện tại');
@@ -953,7 +1006,7 @@ app.whenReady().then(async () => {
   await waitFor(() => member.window.webContents.executeJavaScript('document.querySelector("[data-testid=personal-score]") !== null'));
   step = 'breadcrumb skips nested result/history and returns directly to directory';
   await click(member, 'Phòng thi', '.results-page:has([data-testid="personal-score"]) .breadcrumbs');
-  await checkpoint(member, 'Trạng thái');
+  await waitFor(() => member.window.webContents.executeJavaScript("Boolean(document.querySelector('#examdesk[data-screen=directory] #filters'))"));
   assert.equal(await member.window.webContents.executeJavaScript('document.querySelector("#results-title, #history-title")'), null);
   assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'NONE');
   await click(host, 'Bảng kết quả phòng');
@@ -977,7 +1030,7 @@ app.whenReady().then(async () => {
   step = 'UI expiry fixture: remaining zero disables controls without claiming CANCELLED';
   host.waitingExpired = true;
   await click(host, 'Làm mới phòng');
-  await waitFor(() => host.window.webContents.executeJavaScript(`document.querySelector('.lobby-clock .room-countdown')?.textContent === '00:00'`));
+  await waitFor(() => host.window.webContents.executeJavaScript(`document.querySelector('.l-time [role=timer]')?.textContent === '00:00'`));
   const expiredControls = await host.window.webContents.executeJavaScript(`[...document.querySelectorAll('button')]
     .filter(x => ['Bắt đầu thi','Sửa cấu hình','Hủy phòng'].includes(x.textContent.trim())).map(x=>x.disabled)`);
   assert.deepEqual(expiredControls, [true, true, true]);

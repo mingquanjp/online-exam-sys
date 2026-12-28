@@ -1036,3 +1036,12 @@ body:has(#examdesk dialog[open]){overflow:hidden}
 #examdesk #rooms .room-open{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #examdesk .page-buttons[hidden]{display:none}
 #examdesk .notice button{font-weight:650;text-decoration:underline}
+
+/* Khi shell dùng display:contents, thông báo đối soát phải nằm bên phải sidebar. */
+.account-page:has(#examdesk) > .account-summary {
+  margin-left: var(--sidebar-width);
+  padding-inline: var(--page-gutter);
+}
+@media (max-width: 675px) {
+  .account-page:has(#examdesk) > .account-summary { margin-left: 0; }
+}
