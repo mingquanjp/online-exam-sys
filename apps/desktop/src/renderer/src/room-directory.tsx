@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Available, CurrentState, RoomDraft, RoomPage, RoomSummary, Topic } from '../../shared/desktop-api';
 import { AccountControls } from './account-shell';
 import { Icon } from './room-icon';
@@ -16,21 +16,17 @@ interface Props {
   join: (room: RoomSummary) => void; open: (id: string) => void;
   create: (draft: RoomDraft) => void; clearMessage: () => void;
   feedback: ReactNode; error: string; retry: () => void;
-  start: RefObject<HTMLElement | null>;
 }
 
 export function RoomDirectory(props: Props) {
   const { userId, activity, page, pageNo, limit, catalog, blocked, busy, filter, query, change, loading } = props;
-  const shell = useContext(AccountControls);
   const [list, setList] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [draft, setDraft] = useState<RoomInputs | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [menu, setMenu] = useState<'profile'|null>(null);
   const [mobile, setMobile] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const filters = useRef<HTMLDivElement>(null);
-  const tools = useRef<HTMLDivElement>(null);
   const modal = drawer || selected !== null;
   const rows = page?.items ?? [];
   const counts = page?.directory?.counts;
@@ -39,9 +35,6 @@ export function RoomDirectory(props: Props) {
   const first = props.first;
   const pages = page?.has_more ? pageNo + Math.max(1,Math.ceil((total-first-rows.length)/limit)) : pageNo;
   const cannotCreate = blocked || activity.kind !== 'NONE';
-  const account = shell?.user;
-  const displayName = account?.display_name ?? '';
-  const profileName = account?.username ?? '';
   const caption = 'Hiển thị ' + (first+1) + '–' + (first+rows.length) + ' trong ' + total + ' phòng';
 
   useEffect(() => {
@@ -50,11 +43,6 @@ export function RoomDirectory(props: Props) {
     }
   }, [page,selected]);
   useEffect(() => {
-    function outside(e: PointerEvent) {
-      if (!tools.current?.contains(e.target as Node)) {
-        setMenu(null);
-      }
-    }
     function shortcut(e: KeyboardEvent) {
       if (modal || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) {
         return;
@@ -64,7 +52,6 @@ export function RoomDirectory(props: Props) {
         search.current?.focus();
       }
       if (e.key === 'Escape') {
-        setMenu(null);
         setMobile(false);
         if (document.activeElement === search.current) {
           change(filter,'');
@@ -72,17 +59,14 @@ export function RoomDirectory(props: Props) {
       }
     }
     document.addEventListener('keydown', shortcut);
-    document.addEventListener('pointerdown',outside);
     return () => {
       document.removeEventListener('keydown',shortcut);
-      document.removeEventListener('pointerdown',outside);
     };
   }, [modal,change,filter]);
 
   function home() {
     change('ALL','');
     setMobile(false);
-    setMenu(null);
     filters.current?.scrollTo(0,0);
     window.scrollTo(0,0);
   }
@@ -91,35 +75,10 @@ export function RoomDirectory(props: Props) {
     setDrawer(true);
   }
   const entries = Object.entries(states) as [Filter,string][];
-  return <section ref={props.start} id="examdesk" data-theme="light"
+  return <section id="examdesk" data-theme="light"
     className={'rooms-workspace' + (mobile ? ' show-side' : '')} data-screen="directory" aria-label="Phòng thi">
     <a className="skip" href="#rooms">Tới danh sách phòng thi</a>
-    <aside className="side" aria-label="Điều hướng tài khoản"><div className="wrap top-inner">
-      <button className="brand" onClick={home} aria-label="Examdesk · Về danh sách phòng thi">
-        <svg aria-hidden="true" width="33" height="33" viewBox="0 0 36 36"><path fill="var(--action)" d="M9 3h27l-6 8H3zM8 14h22l-6 8H2zM7 25h23l-6 8H1z"/></svg><strong>Examdesk</strong>
-      </button>
-      <button className="mobile exit-side" onClick={()=>setMobile(false)} aria-label="Đóng"><Icon name="x" /></button>
-      <nav className="nav" aria-label="Điều hướng chính">
-        <button className="nav-btn current" title="Phòng thi" aria-current="page" onClick={home} aria-label="Phòng thi"><Icon name="rooms" /><span>Phòng thi</span></button>
-        <button className="nav-btn" title="Luyện tập" aria-label="Luyện tập cá nhân" disabled={busy || shell?.disabled.practice}
-          onClick={()=>shell?.onSelect('practice')}><Icon name="pencil" /><span>Luyện tập</span></button>
-        <button className="nav-btn" title="Lịch sử" aria-label="Lịch sử cá nhân" disabled={busy || shell?.disabled.history}
-          onClick={()=>shell?.onSelect('history')}><Icon name="history" /><span>Lịch sử</span></button>
-      </nav>
-      <div className="utilities" ref={tools}>
-        <button className="side-action" title="Đăng xuất" aria-label="Đăng xuất" disabled={busy || shell?.logoutDisabled} onClick={shell?.onLogout}><Icon name="exit" /><span>Đăng xuất</span></button>
-        <div className="divider" />
-        <span className={'connection'+(shell?.connected?'':' offline')} role="status" title={shell?.connection}><span className="beacon" /><span>{shell?.connection}</span></span>
-        <span className="utility-line" />
-        <button className="profile" aria-expanded={menu==='profile'} aria-label={'Tài khoản '+displayName}
-          onClick={()=>setMenu(menu==='profile'?null:'profile')}><span className="avatar me">{initials(displayName)}</span>
-          <span className="who"><strong>{displayName}</strong><small>@{profileName}</small></span><Icon name="down" /></button>
-        {menu && <div className="popover" role="group" aria-label="Tài khoản">
-          <div className="mini-account"><span className="avatar me">{initials(displayName)}</span><div><strong>{displayName}</strong><small>@{profileName} · Thí sinh</small></div></div>
-        </div>}
-      </div>
-    </div></aside>
-    <button className="shade" aria-label="Đóng điều hướng" onClick={()=>setMobile(false)} />
+    <RoomSidebar home={home} busy={busy} setMobile={setMobile} />
     <div className="wrap desk-main">
       <div className="heading">
         <div className="title-block">
@@ -205,4 +164,67 @@ export function RoomDirectory(props: Props) {
     {drawer && <CreateRoom catalog={catalog} blocked={blocked} busy={busy} feedback={props.feedback}
       saved={draft} submit={props.create} dismiss={saved=>{setDrawer(false);setDraft(saved);props.clearMessage();}} />}
   </section>;
+}
+
+/**
+ * @brief Dùng chung điều hướng tài khoản cho danh sách và phòng đang mở.
+ * @param props Điều hướng về danh sách và khóa thao tác khi chờ phản hồi.
+ * @return Sidebar dùng AccountControls hiện có, không tạo phiên hoặc API mới.
+ */
+export function RoomSidebar({ home, busy, setMobile }: {
+  home: () => void; busy: boolean; setMobile: (open: boolean) => void;
+}) {
+  const shell = useContext(AccountControls);
+  const [menu, setMenu] = useState<'profile' | null>(null);
+  const tools = useRef<HTMLDivElement>(null);
+  const displayName = shell?.user?.display_name ?? '';
+  const profileName = shell?.user?.username ?? '';
+
+  useEffect(() => {
+    function outside(event: PointerEvent) {
+      if (!tools.current?.contains(event.target as Node)) {
+        setMenu(null);
+      }
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setMenu(null);
+      }
+    }
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, []);
+
+  return <>
+    <aside className="side" aria-label="Điều hướng tài khoản"><div className="wrap top-inner">
+      <button className="brand" disabled={busy} onClick={home} aria-label="Examdesk · Về danh sách phòng thi">
+        <svg aria-hidden="true" width="33" height="33" viewBox="0 0 36 36"><path fill="var(--action)" d="M9 3h27l-6 8H3zM8 14h22l-6 8H2zM7 25h23l-6 8H1z"/></svg><strong>Examdesk</strong>
+      </button>
+      <button className="mobile exit-side" onClick={()=>setMobile(false)} aria-label="Đóng"><Icon name="x" /></button>
+      <nav className="nav" aria-label="Điều hướng chính">
+        <button className="nav-btn current" title="Phòng thi" aria-current="page" disabled={busy} onClick={home} aria-label="Phòng thi"><Icon name="rooms" /><span>Phòng thi</span></button>
+        <button className="nav-btn" title="Luyện tập" aria-label="Luyện tập cá nhân" disabled={busy || shell?.disabled.practice}
+          onClick={()=>shell?.onSelect('practice')}><Icon name="pencil" /><span>Luyện tập</span></button>
+        <button className="nav-btn" title="Lịch sử" aria-label="Lịch sử cá nhân" disabled={busy || shell?.disabled.history}
+          onClick={()=>shell?.onSelect('history')}><Icon name="history" /><span>Lịch sử</span></button>
+      </nav>
+      <div className="utilities" ref={tools}>
+        <button className="side-action" title="Đăng xuất" aria-label="Đăng xuất" disabled={busy || shell?.logoutDisabled} onClick={shell?.onLogout}><Icon name="exit" /><span>Đăng xuất</span></button>
+        <div className="divider" />
+        <span className={'connection'+(shell?.connected?'':' offline')} role="status" title={shell?.connection}><span className="beacon" /><span>{shell?.connection}</span></span>
+        <span className="utility-line" />
+        <button className="profile" aria-expanded={menu==='profile'} aria-label={'Tài khoản '+displayName}
+          onClick={()=>setMenu(menu==='profile'?null:'profile')}><span className="avatar me">{initials(displayName)}</span>
+          <span className="who"><strong>{displayName}</strong><small>@{profileName}</small></span><Icon name="down" /></button>
+        {menu && <div className="popover" role="group" aria-label="Tài khoản">
+          <div className="mini-account"><span className="avatar me">{initials(displayName)}</span><div><strong>{displayName}</strong><small>@{profileName} · Thí sinh</small></div></div>
+        </div>}
+      </div>
+    </div></aside>
+    <button className="shade" aria-label="Đóng điều hướng" onClick={()=>setMobile(false)} />
+  </>;
 }

@@ -1,8 +1,9 @@
 /** @file Điều phối danh sách phòng, cấu hình, phòng chờ và lệnh của thành viên/chủ phòng. */
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { Available, CurrentState, RoomPage, Reply, RoomConfig, RoomDraft, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
-import roomArt from './assets/submission-room.png';
+import type { Available, CurrentState, RoomPage, Reply, RoomConfig, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
+import { RoomLobby } from './room-lobby';
+import { CreateRoom } from './directory-create';
 import { Exam } from './exam';
 import { Results } from './results';
 import { Breadcrumbs } from './breadcrumbs';
@@ -18,50 +19,8 @@ const DIFFICULTIES = [
   { level: 'medium', label: 'Trung bình' },
   { level: 'hard', label: 'Khó' },
 ];
-const DURATION_PRESETS = [5, 10, 15, 20, 30, 60];
-
 const labels: Record<RoomState, string> = { WAITING: 'Chờ bắt đầu', RUNNING: 'Đang thi', ENDED: 'Đã kết thúc', CANCELLED: 'Đã hủy' };
-const deadlineTime = new Intl.DateTimeFormat('vi-VN', { timeStyle: 'medium', hourCycle: 'h23' });
-
-/**
- * @brief Hiển thị tên phòng và đồng hồ từ snapshot phòng đang chờ hoặc đang thi.
- * @param props Snapshot phòng và thời gian còn lại tính từ lần đọc máy chủ.
- */
-function ActiveRoomHeader({ room, remaining }: { room: RoomSummary; remaining: number }) {
-  let durationMs = room.config.duration_seconds * 1000;
-  let clockLabel = 'Thời gian thi còn lại';
-  let deadlineLabel = 'Hạn thi chung';
-  let deadline = room.deadline_at;
-  let expiredLabel = 'Đang chờ xác nhận kết thúc';
-  if (room.state === 'WAITING') {
-    durationMs = room.waiting_expires_at - room.created_at;
-    clockLabel = 'Thời gian chờ còn lại';
-    deadlineLabel = 'Hết hạn chờ lúc';
-    deadline = room.waiting_expires_at;
-    expiredLabel = 'Đang chờ xác nhận hết hạn';
-  }
-  const clockPercent = Math.min(100, (remaining / durationMs) * 100);
-  return <div className="room-panel lobby-hero">
-    <img src={roomArt} alt="" width="720" height="252" />
-    <div className="lobby-hero-title">
-      <div className="lobby-title">
-        <span className="room-badge" data-state={room.state}>{labels[room.state]}</span>
-        <span className="muted">Phòng #{room.room_id}</span>
-      </div>
-      <h1>{room.name}</h1>
-    </div>
-    <div className="lobby-clock" data-urgent={remaining <= 60000}>
-      <span className="lobby-clock-ring" aria-hidden="true"
-        style={{ background: `conic-gradient(var(--room-clock-color) ${clockPercent}%, var(--line) 0)` }}>◷</span>
-      <div>
-        <span>{clockLabel}</span>
-        <strong className="room-countdown">{duration(remaining).padStart(5, '0')}</strong>
-        {remaining === 0 && <small role="status">{expiredLabel}</small>}
-        {remaining > 0 && deadline !== null && <small>{deadlineLabel} {deadlineTime.format(deadline)}</small>}
-      </div>
-    </div>
-  </div>;
-}
+type Confirmation = 'start' | 'leave' | 'cancel' | 'end';
 
 type RoomAction = 'create' | 'configure' | 'join' | 'leave' | 'start' | 'cancel' | 'end';
 interface DirectorySnapshot {
@@ -200,9 +159,13 @@ function useRoom(roomId: string | null, connected: boolean, changed: number) {
   return { snapshot, error };
 }
 
-/** @brief Dialog native dùng focus/Tab/Escape của trình duyệt; không tự dựng modal framework. */
+/**
+ * @brief Xác nhận thao tác phòng bằng dialog native; khóa đóng khi đang chờ ACK.
+ * @param props Nội dung thao tác và callback của Rooms; không gửi API trực tiếp.
+ * @return Dialog dùng focus/Tab/Escape của trình duyệt, không tạo modal framework.
+ */
 function ConfirmRoom({ action, roomName, busy, disabled, onCancel, onConfirm }: {
-  action: 'cancel' | 'end'; roomName: string; busy: boolean; disabled: boolean; onCancel: () => void; onConfirm: () => void;
+  action: Confirmation; roomName: string; busy: boolean; disabled: boolean; onCancel: () => void; onConfirm: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   let title = `Hủy phòng “${roomName}”?`;
@@ -210,7 +173,18 @@ function ConfirmRoom({ action, roomName, busy, disabled, onCancel, onConfirm }: 
   let cancelLabel = 'Giữ phòng';
   let confirmLabel = 'Hủy phòng';
   let confirmClass = 'primary danger';
-  if (action === 'end') {
+  if (action === 'start') {
+    title = 'Bắt đầu thi?';
+    description = 'Mọi thành viên sẽ nhận đề, kể cả người đang mất kết nối. Bạn không thể sửa cấu hình sau khi bắt đầu.';
+    cancelLabel = 'Quay lại';
+    confirmLabel = 'Bắt đầu thi';
+    confirmClass = 'primary';
+  } else if (action === 'leave') {
+    title = 'Rời phòng thi?';
+    description = 'Chỗ của bạn sẽ được nhường cho người khác. Bạn có thể tham gia lại nếu phòng còn chỗ.';
+    cancelLabel = 'Quay lại';
+    confirmLabel = 'Rời phòng';
+  } else if (action === 'end') {
     title = 'Kết thúc phòng thi?';
     description = 'Máy chủ sẽ chốt bài của tất cả thành viên và công bố kết quả. Không thể tiếp tục sửa đáp án.';
     cancelLabel = 'Quay lại';
@@ -221,7 +195,7 @@ function ConfirmRoom({ action, roomName, busy, disabled, onCancel, onConfirm }: 
     dialog.current?.showModal();
     return () => dialog.current?.close();
   }, []);
-  return <dialog ref={dialog} onCancel={(event) => {
+  return <dialog className="l-confirm" ref={dialog} onCancel={(event) => {
     if (busy) {
       event.preventDefault();
     } else {
@@ -282,84 +256,33 @@ function useCatalog(connected: boolean) {
   return { topics, all, catalogError, reload: () => setRevision((value) => value + 1) };
 }
 
-/**
- * @brief Hiển thị phân bố các mức độ khó từ cấu hình phòng hoặc bản nháp.
- * @param props Số câu dễ, trung bình và khó theo thứ tự.
- */
-function RoomDifficulty({ counts }: { counts: number[] }) {
-  return <div className="room-difficulty">
-    <h3>Phân bổ độ khó</h3>
-    <div className="difficulty-breakdown" aria-hidden="true">
-      {DIFFICULTIES.map(({ level }, index) => <span key={level} data-level={level} style={{ flexGrow: Math.max(0, counts[index]) }} />)}
-    </div>
-    <dl>
-      {DIFFICULTIES.map(({ level, label }, index) => <div key={level} data-level={level}>
-        <dt>{label}</dt><dd>{counts[index]} câu</dd>
-      </div>)}
-    </dl>
-  </div>;
-}
-
-/** @brief Form chỉ dự báo khả dụng; server kiểm lại kho và version khi ghi/start. */
-function RoomForm({ room, disabled, busy, message, submit, back, onHome, catalog, practice = false }: {
-  room: RoomSummary | null; disabled: boolean; busy: boolean; message: string; practice?: boolean;
-  submit: (draft: RoomDraft) => Promise<void>; back: () => void; onHome?: () => void; catalog: ReturnType<typeof useCatalog>;
+/** @brief Giữ nguyên luồng luyện tập độc lập với bảng sửa phòng. */
+function RoomForm({ busy, message, submit, back, catalog }: {
+  busy: boolean; message: string; submit: (config: RoomConfig) => Promise<void>;
+  back: () => void; catalog: ReturnType<typeof useCatalog>;
 }) {
   const { topics, all, catalogError, reload } = catalog;
-  const [name, setName] = useState(room?.name ?? '');
-  const [topic, setTopic] = useState(room?.config.topic_id ?? '');
-  const [countInputs, setCountInputs] = useState<(number | '')[]>([
-    room?.config.easy_count || '', room?.config.medium_count || '', room?.config.hard_count || '',
-  ]);
-  const initialDuration = room?.config.duration_seconds ?? 600;
-  const [minutes, setMinutes] = useState<number | ''>(Math.floor(initialDuration / 60));
-  const [extraSeconds, setExtraSeconds] = useState<number | ''>(initialDuration % 60);
+  const [topic, setTopic] = useState('');
+  const [countInputs, setCountInputs] = useState<(number | '')[]>(['', '', '']);
   const [practiceSeconds, setPracticeSeconds] = useState(900);
-  const minuteCount = Number(minutes);
-  const secondCount = Number(extraSeconds);
-  let seconds = minuteCount * 60 + secondCount;
-  if (practice) {
-    seconds = practiceSeconds;
-  }
-  const validDuration = Number.isInteger(seconds) && seconds >= 60 && seconds <= 7200 &&
-    (practice || (Number.isInteger(minuteCount) && minuteCount >= 0 && Number.isInteger(secondCount) && secondCount >= 0 && secondCount <= 59));
+  const seconds = practiceSeconds;
+  const validDuration = Number.isInteger(seconds) && seconds >= 60 && seconds <= 7200;
   let selectedTopic: Topic | undefined;
   if (topic !== '') {
     selectedTopic = topics.find((item) => item.topic_id === topic);
   }
   let available = all;
-  let topicLabel = 'Tất cả chủ đề';
   if (topic !== '') {
     available = selectedTopic?.available ?? null;
-    topicLabel = selectedTopic?.name ?? 'Chủ đề không còn khả dụng';
   }
   const counts = countInputs.map(Number);
   const total = counts.reduce((sum, count) => sum + count, 0);
   const amount = [available?.easy ?? 0, available?.medium ?? 0, available?.hard ?? 0];
-  const nameBytes = new TextEncoder().encode(name.trim()).length;
-  const valid = (practice || (nameBytes >= 1 && nameBytes <= 100)) &&
+  const valid =
     total >= 1 && total <= 100 && counts.every((count, index) => Number.isInteger(count) && count >= 0 && count <= amount[index]) &&
     validDuration && available !== null && all !== null;
-  let title = 'Tạo phòng thi';
-  let submitLabel = 'Tạo phòng';
-  if (practice) {
-    title = 'Cấu hình luyện tập';
-    submitLabel = 'Bắt đầu luyện tập';
-  } else if (room !== null) {
-    title = 'Sửa cấu hình phòng';
-    submitLabel = 'Lưu cấu hình';
-  }
-  let previewName = name.trim();
-  if (previewName === '') {
-    previewName = 'Tên phòng thi';
-  }
-  let durationLabel = 'Chưa có thời lượng hợp lệ';
-  if (validDuration) {
-    durationLabel = `${Math.floor(seconds / 60)} phút`;
-    if (seconds % 60 !== 0) {
-      durationLabel += ` ${seconds % 60} giây`;
-    }
-  }
+  const title = 'Cấu hình luyện tập';
+  const submitLabel = 'Bắt đầu luyện tập';
 
   /** @brief Cập nhật một mức độ khó từ ô nhập hoặc nút tăng giảm. */
   function setCount(index: number, value: number | ''): void {
@@ -373,19 +296,15 @@ function RoomForm({ room, disabled, busy, message, submit, back, onHome, catalog
   /** @brief Không báo thành công từ preview; chỉ gửi draft khi form hợp lệ và chưa có W đang bay. */
   async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (!valid || disabled || busy) {
+    if (!valid || busy) {
       return;
     }
     let topicId: string | null = null;
     if (topic !== '') {
       topicId = topic;
     }
-    await submit({ name, config: { topic_id: topicId, easy_count: counts[0], medium_count: counts[1],
-      hard_count: counts[2], duration_seconds: seconds } });
-  }
-  const parents = [];
-  if (room !== null) {
-    parents.push({ label: `Phòng #${room.room_id}`, onClick: back });
+    await submit({ topic_id: topicId, easy_count: counts[0], medium_count: counts[1],
+      hard_count: counts[2], duration_seconds: seconds });
   }
   const topicField = <div className="field"><label htmlFor="room-topic">Chủ đề</label>
     <select id="room-topic" name="topic_id" value={topic} onChange={(event) => setTopic(event.target.value)}>
@@ -402,30 +321,26 @@ function RoomForm({ room, disabled, busy, message, submit, back, onHome, catalog
       return <div className="field" data-level={level} key={level}>
         <label htmlFor={`count-${index}`}>{label}</label>
         <div className="difficulty-stepper">
-          {!practice && <button type="button" aria-label={`Giảm số câu ${label.toLowerCase()}`}
-            disabled={count <= 0 || !Number.isInteger(count)} onClick={() => setCount(index, count - 1)}>−</button>}
           <input id={`count-${index}`} name={`count_${index}`} type="number" min="0" max={max}
             placeholder="0" value={countInputs[index]} aria-invalid={invalidCount} aria-describedby={`available-${level}`}
             onChange={(event) => setCount(index, numberInput(event.currentTarget.valueAsNumber))} />
-          {!practice && <button type="button" aria-label={`Tăng số câu ${label.toLowerCase()}`}
-            disabled={total >= 100 || count >= max || invalidCount} onClick={() => setCount(index, count + 1)}>+</button>}
         </div>
         <small id={`available-${level}`}>Có sẵn: {amount[index]} câu</small>
       </div>;
     })}
   </div>;
-  return <section className="room-studio" data-room-setup={!practice}>
+  return <section className="room-studio" data-room-setup={false}>
     <header className="page-heading">
-      <Breadcrumbs onHome={onHome ?? back} parents={parents} current={title} disabled={busy} />
+      <Breadcrumbs onHome={back} current={title} disabled={busy} />
       <h1>{title}</h1>
     </header>
     <p className="muted">Chọn nguồn câu hỏi và phân bổ độ khó.</p>
     {message && <p role="alert" className="notice error">{message}</p>}
     {catalogError && <p role="alert">{catalogError} <button className="link" onClick={reload}>Tải lại ngân hàng</button></p>}
-    {practice && <button type="button" className="link" disabled={disabled || busy} onClick={reload}>Cập nhật ngân hàng</button>}
+    <button type="button" className="link" disabled={busy} onClick={reload}>Cập nhật ngân hàng</button>
     {all === null && !catalogError && <p role="status">Đang tải chủ đề và số câu khả dụng…</p>}
     <form onSubmit={(event) => void save(event)}>
-      {practice && <fieldset disabled={disabled || busy}>
+      <fieldset disabled={busy}>
         {topicField}
         <h2>Phân bổ câu hỏi</h2>{difficultyFields}
         <div className="field"><label htmlFor="room-duration">Thời lượng (giây)</label>
@@ -434,72 +349,7 @@ function RoomForm({ room, disabled, busy, message, submit, back, onHome, catalog
           <small>Từ 60 đến 7.200 giây. Ví dụ 900 giây = 15 phút.</small></div>
         <div className="config-summary"><strong>Tổng {total} câu</strong><span>Thời gian {duration(seconds * 1000)}</span></div>
         <button className="primary" type="submit" disabled={!valid}>{submitLabel}</button>
-      </fieldset>}
-      {!practice && <>
-        <fieldset className="room-setup-grid" disabled={disabled || busy}>
-          <div className="room-setup-fields">
-            <section className="room-panel" aria-labelledby="room-info-heading">
-              <h2 id="room-info-heading">Thông tin phòng</h2>
-              <div className="field"><label htmlFor="room-name">Tên phòng</label>
-                <input id="room-name" name="room_name" required value={name} onChange={(event) => setName(event.target.value)} /></div>
-            </section>
-            <section className="room-panel" aria-labelledby="room-content-heading">
-              <h2 id="room-content-heading">Nội dung đề thi</h2>
-              <div className="room-setup-topic">
-                {topicField}
-                <button type="button" className="secondary" onClick={reload}>Tải lại số lượng</button>
-              </div>
-              <div className="room-setup-count"><strong>Số câu theo độ khó</strong><span>Tổng <strong>{total}</strong> / 100 câu</span></div>
-              {difficultyFields}
-            </section>
-            <section className="room-panel" aria-labelledby="room-duration-heading">
-              <h2 id="room-duration-heading">Thời lượng làm bài</h2>
-              <div className="room-duration-fields">
-                <div className="field">
-                  <label htmlFor="room-minutes">Phút</label>
-                  <input id="room-minutes" name="duration_minutes" type="number" min="0" max="120" required value={minutes}
-                    onChange={(event) => setMinutes(numberInput(event.currentTarget.valueAsNumber))} />
-                </div>
-                <div className="field">
-                  <label htmlFor="room-seconds">Giây</label>
-                  <input id="room-seconds" name="duration_extra_seconds" type="number" min="0" max="59" value={extraSeconds}
-                    onChange={(event) => setExtraSeconds(numberInput(event.currentTarget.valueAsNumber))} />
-                </div>
-              </div>
-              <div className="room-duration-presets" role="group" aria-label="Chọn nhanh thời lượng">
-                {DURATION_PRESETS.map((value) => <button type="button" className="secondary" key={value}
-                  aria-pressed={seconds === value * 60} onClick={() => {
-                    setMinutes(value);
-                    setExtraSeconds(0);
-                  }}>{value} phút</button>)}
-              </div>
-            </section>
-          </div>
-          <aside className="room-setup-preview" aria-labelledby="room-preview-heading">
-            <section className="room-panel">
-              <h2 id="room-preview-heading">Xem trước phòng</h2>
-              <div className="room-preview-cover">
-                <img src={roomArt} alt="" width="720" height="252" />
-                <span>{topicLabel}</span>
-              </div>
-              <h3>{previewName}</h3>
-              <ul className="room-preview-details">
-                <li>{total} câu</li><li>{durationLabel}</li><li>{room?.member_count ?? 1}/{room?.capacity ?? 50} người</li>
-              </ul>
-              <p>Chủ phòng <strong>{room?.owner.display_name ?? 'Bạn'}</strong></p>
-            </section>
-            <section className="room-panel"><RoomDifficulty counts={counts} /></section>
-            <p className="room-setup-note">Phòng chờ hết hạn sau 30 phút kể từ lúc tạo. Mỗi thành viên nhận đề riêng theo cùng cấu hình.</p>
-          </aside>
-        </fieldset>
-        <footer className="room-setup-actions">
-          <strong>{total} câu · {durationLabel}</strong>
-          <div className="room-actions">
-            <button type="button" className="secondary" disabled={busy} onClick={back}>Quay lại</button>
-            <button className="primary" type="submit" disabled={!valid || disabled || busy}>{submitLabel}</button>
-          </div>
-        </footer>
-      </>}
+      </fieldset>
     </form>
   </section>;
 }
@@ -509,8 +359,7 @@ export function PracticeSetup({ busy, message, onStart, onBack }: {
   busy: boolean; message: string; onStart: (config: RoomConfig) => Promise<void>; onBack: () => void;
 }) {
   const catalog = useCatalog(true);
-  return <RoomForm room={null} disabled={false} busy={busy} message={message} catalog={catalog} practice
-    submit={({ config }) => onStart(config)} back={onBack} />;
+  return <RoomForm busy={busy} message={message} catalog={catalog} submit={onStart} back={onBack} />;
 }
 
 /** @brief Phòng UI chỉ dùng API public; dữ liệu bền, quyền và hạn vẫn do server quyết định. */
@@ -535,7 +384,6 @@ export function Rooms({ userId, connected, activity, onState }: {
   const { id: after, offset } = cursors[cursors.length - 1];
   const pageNo = cursors.length;
   const page = directory?.page ?? null;
-  const directoryStart = useRef<HTMLElement>(null);
   const scrollAfterPage = useRef(false);
   const [version, setVersion] = useState(0);
   const [message, setMessage] = useNotice();
@@ -545,7 +393,7 @@ export function Rooms({ userId, connected, activity, onState }: {
   const alive = useRef(true);
   const [unresolved, setUnresolved] = useState(false);
   const [needsRecoverySync, setNeedsRecoverySync] = useState(false);
-  const [confirm, setConfirm] = useState<'cancel' | 'end' | null>(null);
+  const [confirm, setConfirm] = useState<{ action: Confirmation; version: number } | null>(null);
   const [clock, setClock] = useState(performance.now());
   const opened = useRef<{ roomId: string; published: boolean } | null>(null);
   const { snapshot, error } = useRoom(roomId, connected, version);
@@ -630,7 +478,7 @@ export function Rooms({ userId, connected, activity, onState }: {
   useEffect(() => {
     if (page !== null && scrollAfterPage.current) {
       // Đợi React dựng thẻ phòng mới để cuộn không bị giới hạn bởi trang đang tải rỗng.
-      directoryStart.current?.scrollIntoView({ block: 'start' });
+      window.scrollTo({ top: 0, behavior: 'instant' });
       scrollAfterPage.current = false;
     }
   }, [page]);
@@ -647,6 +495,8 @@ export function Rooms({ userId, connected, activity, onState }: {
     const previous = opened.current;
     if (view.room.state === 'RUNNING' && view.my_attempt_id !== null && previous?.roomId !== roomId) {
       opened.current = { roomId: view.room.room_id, published: false };
+      setConfirm(null);
+      setEditing(null);
       setScreen('exam');
     } else if (view.room.state === 'ENDED' || view.room.state === 'CANCELLED') {
       // Chuyển từ sảnh sang điểm một lần để người dùng vẫn có thể quay về phòng.
@@ -891,19 +741,6 @@ export function Rooms({ userId, connected, activity, onState }: {
       onHome={() => setScreen('directory')}
       publication={{ room: view, topicName, remaining, onRefresh: refresh }} onBack={() => setScreen('lobby')} />;
   }
-  if (screen === 'edit' && editing !== null) {
-    return <>{recoveryNotice}<RoomForm catalog={catalog} room={editing} disabled={blocked || !waiting}
-      busy={busy} message={message?.text ?? ''} onHome={() => {
-        setMessage(null);
-        setScreen('directory');
-      }} back={() => {
-        setMessage(null);
-        setScreen('lobby');
-      }} submit={async (draft) => {
-        await mutate('configure', () => window.desktop.configureRoom({ ...draft, room_id: editing.room_id,
-          expected_config_version: editing.config_version }), (reply) => openRoom(reply.body!.room_id as string));
-      }} /></>;
-  }
   let breadcrumbCurrent = 'Chi tiết phòng';
   const refreshLabel = 'Làm mới phòng';
   if (roomId !== null) {
@@ -918,7 +755,7 @@ export function Rooms({ userId, connected, activity, onState }: {
       pageNo={directory?.number ?? pageNo} pageFilter={directory?.filter ?? filter} loading={listLoading}
       limit={ROOM_PAGE_SIZE} first={directory?.offset ?? offset} elapsed={Math.max(0, clock - (directory?.receivedAt ?? 0))}
       filter={filter} query={query}
-      start={directoryStart} blocked={blocked} busy={busy} error={listError}
+      blocked={blocked} busy={busy} error={listError}
       feedback={<>{recoveryNotice}{message && <p role={messageRole} className="notice">{message.text}</p>}</>}
       clearMessage={() => setMessage(null)}
       change={(key, text) => {
@@ -961,21 +798,95 @@ export function Rooms({ userId, connected, activity, onState }: {
   }
   const refreshButton =
     <button className="secondary" disabled={!connected || busy} onClick={refresh}>{refreshLabel}</button>;
-  const runningRoom = current && view?.room.state === 'RUNNING';
-  const waitingRoom = current && view?.room.state === 'WAITING';
-  const activeLobby = runningRoom || waitingRoom;
-  return <section className="rooms-workspace" data-screen={screen} data-active-room={activeLobby} aria-label="Phòng thi" ref={directoryStart}>
+  if (current && view && (view.room.state === 'WAITING' || view.room.state === 'RUNNING')) {
+    const { room } = view;
+    const locked = blocked || !trusted || remaining <= 0;
+    const feedback = <>
+      {!connected && <p className="notice" role="status">Mất kết nối. Bạn vẫn giữ chỗ trong phòng.</p>}
+      {recoveryNotice}
+      {message && <p role={messageRole} className={`notice room-feedback ${message.tone ?? 'warning'}`}>{message.text}</p>}
+      {error && <p className="notice error" role="alert">{error}</p>}
+    </>;
+    let edit: RoomSummary | null = null;
+    if (screen === 'edit' && host && room.state === 'WAITING') {
+      edit = editing;
+    }
+    const action = confirm?.action;
+    let canConfirm = waiting && host;
+    if (action === 'end') {
+      canConfirm = host && room.state === 'RUNNING';
+    } else if (action === 'leave') {
+      canConfirm = waiting && !host;
+    }
+
+    /**
+     * @brief Gửi thao tác đã xác nhận qua mutate hiện có, giữ nguyên receipt/UNKNOWN.
+     * @return Promise của thao tác, hoặc không gửi nếu phòng/phiên đang bị khóa.
+     * @note Start dùng config_version lúc mở xác nhận để phát hiện cấu hình đã đổi.
+     */
+    function applyAction() {
+      if (!confirm || locked || !canConfirm) {
+        return;
+      }
+      const room_id = room.room_id;
+      switch (confirm.action) {
+        case 'start':
+          return mutate('start', () => window.desktop.startRoom({ room_id, expected_config_version: confirm.version }));
+        case 'leave':
+          return mutate('leave', () => window.desktop.leaveRoom({ room_id }), () => {
+            setRoomId(null);
+            setScreen('directory');
+          });
+        case 'cancel':
+          return mutate('cancel', () => window.desktop.cancelRoom({ room_id }));
+        case 'end':
+          return mutate('end', () => window.desktop.endRoom({ room_id }));
+      }
+    }
+
+    return <RoomLobby key={room.room_id} view={view} userId={userId} topic={topicName} remaining={remaining}
+      host={host} busy={busy} connected={connected} trusted={trusted} locked={locked}
+      feedback={!edit && feedback} refresh={refresh} home={() => setScreen('directory')} exam={() => setScreen('exam')}
+      request={action => setConfirm({ action, version: room.config_version })}
+      edit={() => {
+        setEditing(room);
+        setMessage(null);
+        setScreen('edit');
+      }}>
+      {edit && <CreateRoom editing catalog={catalog} blocked={locked || !catalog.all} busy={busy} feedback={feedback}
+        saved={{
+          name: edit.name, topic: edit.config.topic_id ?? '',
+          minutes: String(Math.floor(edit.config.duration_seconds / 60)), seconds: String(edit.config.duration_seconds % 60),
+          amounts: [edit.config.easy_count, edit.config.medium_count, edit.config.hard_count].map(count => String(count || '')),
+        }}
+        dismiss={() => {
+          setEditing(null);
+          setScreen('lobby');
+        }}
+        submit={draft => {
+          if (!locked && waiting) {
+            void mutate('configure', () => window.desktop.configureRoom({ ...draft, room_id: edit.room_id,
+              expected_config_version: edit.config_version }), () => {
+              setEditing(null);
+              openRoom(edit.room_id);
+            });
+          }
+        }} />}
+      {action && <ConfirmRoom action={action} roomName={room.name} busy={busy} disabled={locked || !canConfirm}
+        onCancel={() => setConfirm(null)} onConfirm={applyAction} />}
+    </RoomLobby>;
+  }
+  return <section className="rooms-workspace" data-screen={screen} data-active-room={false} aria-label="Phòng thi">
     <div className="room-heading"><div className="page-heading">
       {<Breadcrumbs onHome={() => setScreen('directory')}
         current={breadcrumbCurrent} disabled={busy} />}
-      {!activeLobby && <div className="lobby-title"><h1>{pageTitle}</h1>
+      <div className="lobby-title"><h1>{pageTitle}</h1>
         {current && view !== null &&
           <span className="room-badge" data-state={view.room.state}>{labels[view.room.state]}</span>}
-      </div>}
-      {!activeLobby && current && view !== null && <p className="lobby-meta">
+      </div>
+      {current && view !== null && <p className="lobby-meta">
         Phòng #{view.room.room_id} · Cấu hình v{view.room.config_version}
       </p>}
-      {activeLobby && view !== null && <ActiveRoomHeader room={view.room} remaining={remaining} />}
     </div>{refreshButton}</div>
     {!connected && <p className="notice" role="status">Mất kết nối. Không thể thao tác; mất mạng không làm bạn rời phòng.</p>}
     {recoveryNotice}
@@ -985,28 +896,17 @@ export function Rooms({ userId, connected, activity, onState }: {
     <>
       {error && <p className="notice error" role="alert">{error}</p>}
       {!current && connected && !error && <p role="status">Đang tải phòng…</p>}
-      {current && view !== null && <div className="lobby-layout" data-state={view.room.state} data-active={activeLobby}>
+      {current && view !== null && <div className="lobby-layout" data-state={view.room.state} data-active={false}>
         <article className="room-panel">
           <div className="room-overview-heading">
-            {activeLobby && <h2>Cấu hình đề</h2>}
-            {!activeLobby && <h2>Thông tin bài thi</h2>}
-            {host && waitingRoom && <button className="secondary" disabled={blocked || !waiting} onClick={() => {
-              setEditing(view.room);
-              setMessage(null);
-              setScreen('edit');
-            }}>Sửa cấu hình</button>}
+            <h2>Thông tin bài thi</h2>
           </div>
           <dl className="room-metrics">
             <div><dt>Chủ đề</dt><dd>{topicName}</dd></div>
             <div><dt>Số câu hỏi</dt><dd>{view.room.config.easy_count + view.room.config.medium_count + view.room.config.hard_count} câu</dd>
-              {!activeLobby && <dd className="room-metric-detail">Dễ {view.room.config.easy_count} · Trung bình {view.room.config.medium_count} · Khó {view.room.config.hard_count}</dd>}</div>
+              <dd className="room-metric-detail">Dễ {view.room.config.easy_count} · Trung bình {view.room.config.medium_count} · Khó {view.room.config.hard_count}</dd></div>
             <div><dt>Thời lượng làm bài</dt><dd>{duration(view.room.config.duration_seconds * 1000)}</dd></div>
           </dl>
-          {activeLobby && <RoomDifficulty
-            counts={[view.room.config.easy_count, view.room.config.medium_count, view.room.config.hard_count]} />}
-          {waitingRoom && <p className="lobby-wait-note">Phòng tự hủy khi hết thời gian chờ.
-            {host && ' Sửa cấu hình không gia hạn thời gian chờ.'}
-          </p>}
           {view.room.state === 'CANCELLED' && <section className="room-cancelled" aria-labelledby="room-cancelled-title">
             <h3 id="room-cancelled-title">Phòng đã hủy</h3>
             <p>{cancellationDescription} Không có bài làm hoặc điểm được tạo.</p>
@@ -1025,9 +925,8 @@ export function Rooms({ userId, connected, activity, onState }: {
         <section className="room-members" aria-labelledby="room-members-title">
           <div className="room-members-heading">
             <h2 id="room-members-title">Thành viên · {view.members.length}/{view.room.capacity}</h2>
-            {!activeLobby && <p className="muted">Trạng thái kết nối có thể cập nhật chậm.</p>}
+            <p className="muted">Trạng thái kết nối có thể cập nhật chậm.</p>
           </div>
-          {activeLobby && <progress aria-label="Sĩ số phòng" value={view.members.length} max={view.room.capacity} />}
           <div className="roster" role="list" aria-label="Danh sách thành viên">{view.members.map((member) => <div className="member-tile" role="listitem" key={member.user.user_id}>
             <div className="member-avatar" aria-hidden="true">{member.user.display_name.slice(0, 1)}</div>
             <div><strong>{member.user.display_name}</strong><div className="member-meta"><small>@{member.user.username}</small>
@@ -1035,46 +934,8 @@ export function Rooms({ userId, connected, activity, onState }: {
               {member.user.user_id === userId && <small>· Bạn</small>}</div>
               <p className="member-presence" data-connected={member.connected}>{member.connected && 'Đã kết nối'}{!member.connected && 'Mất kết nối'}</p></div>
           </div>)}</div>
-          {waitingRoom && <p className="lobby-roster-note">Thành viên mất kết nối vẫn giữ chỗ và được gán đề khi bắt đầu.</p>}
         </section>
-        {activeLobby && view.members.length <= 6 && <section className="room-panel lobby-timeline" aria-labelledby="room-timeline-title">
-          <h2 id="room-timeline-title">Tiến trình buổi thi</h2>
-          <ol>
-            <li aria-current={waitingRoom ? 'step' : undefined}>
-              <span aria-hidden="true">{waitingRoom ? '1' : '✓'}</span>Phòng chờ
-            </li>
-            <li aria-current={runningRoom ? 'step' : undefined}><span aria-hidden="true">2</span>Làm bài</li>
-            <li><span aria-hidden="true">3</span>Công bố</li>
-          </ol>
-        </section>}
       </div>}
     </>
-    {activeLobby && view !== null && <footer className="lobby-controls">
-      {runningRoom && <p><strong>Bài thi đang diễn ra</strong><br />Nộp bài cá nhân trong màn làm bài.</p>}
-      {waitingRoom && host && <p><strong>Điều khiển phòng</strong><br />Bắt đầu thi sẽ phát đề cho toàn bộ thành viên.</p>}
-      {waitingRoom && !host && <p><strong>Đang chờ chủ phòng bắt đầu.</strong></p>}
-      <div className="room-actions">
-        {runningRoom && host && <button className="secondary danger" disabled={blocked || !trusted} onClick={() => setConfirm('end')}>Kết thúc phòng cho mọi người</button>}
-        {runningRoom && view.my_attempt_id !== null && <button className="primary" disabled={!trusted} onClick={() => setScreen('exam')}>Mở bài của tôi</button>}
-        {waitingRoom && host && <>
-          <button className="secondary danger" disabled={blocked || !waiting} onClick={() => setConfirm('cancel')}>Hủy phòng</button>
-          <button className="primary" disabled={blocked || !waiting} onClick={() => void mutate('start', () => window.desktop.startRoom({
-            room_id: view.room.room_id, expected_config_version: view.room.config_version,
-          }))}>Bắt đầu thi</button>
-        </>}
-        {waitingRoom && !host && <button className="secondary" disabled={blocked || !waiting}
-          onClick={() => void mutate('leave', () => window.desktop.leaveRoom({ room_id: view.room.room_id }), () => {
-            setRoomId(null);
-            setScreen('directory');
-          })}>Rời phòng</button>}
-      </div>
-    </footer>}
-    {confirm !== null && current && view !== null && <ConfirmRoom action={confirm} roomName={view.room.name} busy={busy} disabled={blocked || !trusted || (confirm === 'cancel' && !waiting) || (confirm === 'end' && view.room.state !== 'RUNNING')} onCancel={() => setConfirm(null)}
-      onConfirm={() => void mutate(confirm, () => {
-        if (confirm === 'cancel') {
-          return window.desktop.cancelRoom({ room_id: view.room.room_id });
-        }
-        return window.desktop.endRoom({ room_id: view.room.room_id });
-      })} />}
   </section>;
 }

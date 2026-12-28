@@ -9,7 +9,14 @@ export interface RoomInputs {
 }
 const defaults: RoomInputs = { name: '', topic: '', minutes: '30', seconds: '0', amounts: ['8','8','4'] };
 
-export function CreateRoom({ catalog, blocked, busy, feedback, saved, dismiss, submit }: {
+/**
+ * @brief Dùng chung form tạo/sửa phòng, chỉ kiểm dự báo trước khi gọi callback.
+ * @param props Catalog, bản nháp và trạng thái khóa từ bộ điều phối phòng.
+ * @return Dialog cấu hình; khi sửa, Rooms giữ version từ lúc mở để gửi kèm lệnh.
+ * @note Máy chủ vẫn quyết định kho khả dụng, quyền và version; form không ghi trực tiếp.
+ */
+export function CreateRoom({ editing = false, catalog, blocked, busy, feedback, saved, dismiss, submit }: {
+  editing?: boolean;
   catalog: { topics: Topic[]; all: Available | null; reload: () => void; catalogError: string };
   blocked: boolean; busy: boolean; feedback: ReactNode; saved: RoomInputs | null;
   dismiss: (data: RoomInputs | null) => void; submit: (draft: RoomDraft) => void;
@@ -22,6 +29,18 @@ export function CreateRoom({ catalog, blocked, busy, feedback, saved, dismiss, s
   const available = topic ? catalog.topics.find(t => t.topic_id === topic)?.available : catalog.all;
   const duration = Number(minutes)*60 + Number(seconds);
   const close = () => dismiss(input);
+  let title = 'Tạo phòng thi';
+  let backLabel = 'Hủy';
+  let saveLabel = 'Tạo phòng';
+  let saveIcon: 'save' | 'plus' = 'plus';
+  let waitingNote = '50 chỗ · Thời gian chờ tối đa 30 phút';
+  if (editing) {
+    title = 'Sửa cấu hình phòng';
+    backLabel = 'Quay lại';
+    saveLabel = 'Lưu cấu hình';
+    saveIcon = 'save';
+    waitingNote = 'Sửa cấu hình không gia hạn thời gian chờ.';
+  }
   function change(index: number, value: string) {
     setInput({ ...input, amounts: amounts.map((old, i) => i === index ? value : old) });
   }
@@ -51,7 +70,7 @@ export function CreateRoom({ catalog, blocked, busy, feedback, saved, dismiss, s
           easy_count: counts[0], medium_count: counts[1], hard_count: counts[2] } });
       }
     }}>
-      <div className="new-head"><CloseButton close={close} busy={busy} /><h2 id="modal-heading">Tạo phòng thi</h2></div>
+      <div className="new-head"><CloseButton close={close} busy={busy} /><h2 id="modal-heading">{title}</h2></div>
       <div className="form-content">
         {feedback}
         {catalog.catalogError && <p role="alert">{catalog.catalogError} <button type="button" onClick={catalog.reload}>Tải lại ngân hàng</button></p>}
@@ -88,8 +107,8 @@ export function CreateRoom({ catalog, blocked, busy, feedback, saved, dismiss, s
             })}
           </div>
           <div className="recap"><strong>{total} câu hỏi · {minutes || 0} phút{+seconds ? ' '+seconds+' giây' : ''}</strong>
-            <span>50 chỗ · Thời gian chờ tối đa 30 phút</span></div>
-          <details className="extra-options"><summary>Tuỳ chọn nâng cao</summary>
+            <span>{waitingNote}</span></div>
+          <details className="extra-options" open={editing || undefined}><summary>Tuỳ chọn nâng cao</summary>
             <label className="field">Giây bổ sung<input name="duration_extra_seconds" id="room-seconds" type="number" min={0} max={59}
               value={seconds} onChange={e=>setInput({...input,seconds:e.target.value})} /></label>
             <div className="room-duration-presets">{[5,10,15,20,30,60].map(m=>
@@ -101,9 +120,9 @@ export function CreateRoom({ catalog, blocked, busy, feedback, saved, dismiss, s
         {error && (attempted || name.trim()) && <div id="form-error" role="alert">{error}</div>}
       </div>
       <div className="dialog-foot room-setup-actions">
-        <button type="button" className="btn detail secondary" disabled={busy} onClick={()=>dismiss(null)}>Hủy</button>
+        <button type="button" className="btn detail secondary" disabled={busy} onClick={()=>dismiss(null)}>{backLabel}</button>
         <button className="btn primary" type="submit" disabled={blocked || busy || !available || Boolean(error && name.trim())}>
-          <Icon name="plus" />Tạo phòng</button>
+          <Icon name={saveIcon} />{saveLabel}</button>
       </div>
     </form>
   </Modal>;

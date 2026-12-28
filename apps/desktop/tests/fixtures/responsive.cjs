@@ -122,6 +122,21 @@ async function checkResponsive(window, name, selectors = []) {
               label.getBoundingClientRect().height > 1 && getComputedStyle(label).clipPath === 'none'),
           };
         }
+        const activeRoom = document.querySelector('#lobby');
+        let roomView = null;
+        if (activeRoom) {
+          const roster = activeRoom.querySelector('#roster');
+          const bounds = selector => activeRoom.querySelector(selector).getBoundingClientRect().toJSON();
+          roomView = {
+            members: bounds('.l-box:first-child'), config: bounds('.l-box:last-child'),
+            header: bounds('.l-hero'), controls: bounds('.l-action'),
+            refreshCount: activeRoom.querySelectorAll('[aria-label="Làm mới phòng"]').length,
+            columns: getComputedStyle(roster).gridTemplateColumns.split(' ').length,
+            overflow: roster.scrollWidth > roster.clientWidth + 1,
+            dense: roster.children.length >= 50,
+            scrollable: roster.scrollHeight > roster.clientHeight && getComputedStyle(roster).overflowY === 'auto',
+          };
+        }
         const lobby = document.querySelector('.lobby-layout');
         let lobbyLayout = null;
         if (lobby && visible(lobby)) {
@@ -167,7 +182,7 @@ async function checkResponsive(window, name, selectors = []) {
           probe.remove();
         }
         return { width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth,
-          contentWidth: pageBounds?.width ?? innerWidth, overflow, historyRows, breadcrumbs, modalOpen: Boolean(document.querySelector("dialog[open]")), roomColumns, lobbyLayout, examLayout, accountLayout, resultLayout, setupLayout, artVisible: Boolean(auth && visible(auth)) };
+          contentWidth: pageBounds?.width ?? innerWidth, overflow, historyRows, breadcrumbs, modalOpen: Boolean(document.querySelector("dialog[open]")), roomColumns, roomView, lobbyLayout, examLayout, accountLayout, resultLayout, setupLayout, artVisible: Boolean(auth && visible(auth)) };
       })()`);
       const context = `${name} ${width}x${height}`;
       if (layout.resultLayout !== null) {
@@ -199,6 +214,24 @@ async function checkResponsive(window, name, selectors = []) {
           assert.ok(fields.bottom <= preview.top + 1, `${context}: room preview follows the compact form`);
         }
         assert.ok(actions.bottom <= height + 1 && actions.bottom > 0, `${context}: room form actions stay in the viewport`);
+      }
+      if (layout.roomView) {
+        const { members, config, header, controls, refreshCount, columns, overflow, dense, scrollable } = layout.roomView;
+        assert.equal(refreshCount, 1, context);
+        assert.ok(header.bottom <= members.top && header.bottom <= config.top, context);
+        if (width > 760) {
+          assert.ok(members.right <= config.left + 1, context);
+        } else {
+          assert.ok(members.bottom <= config.top + 1, context);
+        }
+        assert.ok(controls.bottom <= config.bottom && controls.left >= config.left && controls.right <= config.right, context);
+        assert.equal(overflow, false, context);
+        if (dense) {
+          assert.ok(scrollable, context);
+        }
+        if (width > 920) {
+          assert.ok(columns >= 2, context);
+        }
       }
       if (layout.lobbyLayout !== null) {
         const lobby = layout.lobbyLayout;
@@ -338,6 +371,7 @@ async function checkResponsive(window, name, selectors = []) {
       }
       await window.webContents.executeJavaScript(`scrollTo(0, 0);
         document.querySelector('.exam-content')?.scrollTo(0, 0);
+        document.querySelector('#roster')?.scrollTo(0, 0);
         new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`);
       writeFileSync(join(tmpdir(), `exam-responsive-${name}-${width}.png`), (await window.webContents.capturePage()).toPNG());
     }

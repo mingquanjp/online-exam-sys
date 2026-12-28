@@ -74,7 +74,8 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
     await waitFor(async () => {
       const view = await snapshot();
       return !view.loading && !view.error && view.bars.length === 1 &&
-        view.bars[0].current === `Trang ${number}` && view.ids.length === expectedIds.length;
+        view.bars[0].current === `Trang ${number}` && view.ids.length === expectedIds.length &&
+        view.ids.every((id, index) => id === expectedIds[index]);
     });
     const view = await snapshot();
     assert.equal(view.refreshCount, 1, 'one page refresh action when the list is available');
@@ -144,9 +145,15 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
     })()`);
     await expectPage(2, ids.slice(6, 12), true);
     assert.equal(reads.length, beforeDouble + 1, 'same-turn clicks must not skip a page or duplicate a read');
-    const position = await window.webContents.executeJavaScript(`({ y: scrollY,
+    // Hiệu ứng cuộn chạy sau khi React đã dựng đủ thẻ của trang mới.
+    const readPosition = () => window.webContents.executeJavaScript(`({ y: scrollY,
       top: document.querySelector('.rooms-workspace').getBoundingClientRect().top,
       padding: parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0 })`);
+    await waitFor(async () => {
+      const { top, padding } = await readPosition();
+      return Math.abs(top - padding) <= 1;
+    });
+    const position = await readPosition();
     assert.ok(position.y >= 0 && Math.abs(position.top - position.padding) <= 1,
       'navigation respects the shared scroll padding: ' + JSON.stringify(position));
     await click(member, 'Trang tiếp', '.room-pagination');

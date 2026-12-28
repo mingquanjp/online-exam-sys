@@ -91,14 +91,20 @@ async function checkRoomRecovery({ host, member, hostRelay, relay, roomWritesOnW
   const joined = await loseAck(member, relay, 'room.join', () => click(member, 'Tham gia phòng', '#modal'));
   await recover(member, joined);
   await checkpoint(member, 'Thành viên · 2/50');
-  const left = await loseAck(member, relay, 'room.leave', () => click(member, 'Rời phòng'));
+  const left = await loseAck(member, relay, 'room.leave', async () => {
+    await click(member, 'Rời phòng');
+    await click(member, 'Rời phòng', 'dialog');
+  });
   await recover(member, left);
   assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'NONE');
   await click(member, 'Tham gia');
   await click(member, 'Tham gia phòng', '#modal');
   await checkpoint(member, 'Thành viên · 2/50');
 
-  const started = await loseAck(host, hostRelay, 'room.start', () => click(host, 'Bắt đầu thi'));
+  const started = await loseAck(host, hostRelay, 'room.start', async () => {
+    await click(host, 'Bắt đầu thi');
+    await click(host, 'Bắt đầu thi', 'dialog');
+  });
   await checkpoint(host, 'Về phòng thi');
   await click(host, 'Về phòng thi');
   await recover(host, started);

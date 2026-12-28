@@ -1,5 +1,11 @@
-/** @file Bộ biểu tượng nét V10. */
+/** @file Biểu tượng dùng chung cho các màn phòng thi. */
 const icons = {
+  back: <><path d="M20 12H4m7-7-7 7 7 7"/></>,
+  book: <><path d="M12 6c-3-2-6-2-10-2v14c4 0 7 .3 10 2 3-1.7 6-2 10-2V4c-4 0-7 0-10 2v14"/></>,
+  hour: <><path d="M5 3h14M5 21h14M7 3v4c0 2 2 3 5 5 3-2 5-3 5-5V3M7 21v-4c0-2 2-3 5-5 3 2 5 3 5 5v4"/></>,
+  crown: <><path d="M4 17 2 6l6 5 4-8 4 8 6-5-2 11H4Zm1 4h14"/></>,
+  play: <><path d="M7 4.7c0-1 1.1-1.6 1.9-1.1l11 7.3a1.35 1.35 0 0 1 0 2.2l-11 7.3c-.8.5-1.9-.1-1.9-1.1Z"/></>,
+  save: <><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7.5 3v6h9V3.5M7.5 21v-7h9v7"/></>,
   menu: <><path d="M3 6h18M3 12h18M3 18h18"/></>,
   exit: <><path d="M10 4H4v16h6 M10 12h11 M17 8l4 4-4 4"/></>,
   rooms: <><rect x="3" y="3" width="7.2" height="7.2" rx="1.7"/><rect x="13.8" y="3" width="7.2" height="7.2" rx="1.7"/><rect x="3" y="13.8" width="7.2" height="7.2" rx="1.7"/><rect x="13.8" y="13.8" width="7.2" height="7.2" rx="1.7"/></>,

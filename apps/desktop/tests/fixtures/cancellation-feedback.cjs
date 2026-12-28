@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
  */
 async function checkCancellationFeedback({ host, click, fill, waitFor, has, checkpoint, requests, checkResponsive, channels, setStep }) {
   setStep('cancel dialog names the room; keeping it sends no cancellation');
-  await checkpoint(host, 'Chọn phòng bên dưới hoặc bắt đầu luyện tập.');
+  await checkpoint(host, 'Chưa có phòng thi');
   await click(host, 'Tạo phòng');
   const cancelName = 'Phòng kiểm thông báo hủy với tên dài';
   await fill(host, { room_name: cancelName, count_0: 1, count_1: 0, count_2: 0 });
@@ -74,7 +74,7 @@ async function checkCancellationFeedback({ host, click, fill, waitFor, has, chec
   await click(host, 'Hủy phòng', 'dialog');
   await checkpoint(host, 'Chưa xác nhận được việc hủy phòng.');
   assert.equal(await host.window.webContents.executeJavaScript('document.querySelector(".room-feedback.success") !== null'), false);
-  await checkResponsive(host.window, 'room-cancel-unknown', ['.room-feedback.warning', '.room-heading > button']);
+  await checkResponsive(host.window, 'room-cancel-unknown', ['.room-feedback.warning', '.l-reload, .room-heading > button']);
   await new Promise((done) => setTimeout(done, 6300));
   assert.equal(await has(host, 'Chưa xác nhận được việc hủy phòng.'), true);
   await click(host, 'Làm mới phòng');
