@@ -37,7 +37,7 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
     if (shortNext) {
       shortNext = false;
       const items = reply.body.items.slice(0, 2);
-      return { ...reply, body: { items, has_more: true, next_after: items.at(-1).room_id } };
+      return { ...reply, body: { directory: { ...reply.body.directory, remaining_ms: reply.body.directory.remaining_ms.slice(0, 2) }, items, has_more: true, next_after: items.at(-1).room_id } };
     }
     return reply;
   };
@@ -48,7 +48,7 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
    */
   async function snapshot() {
     return window.webContents.executeJavaScript(`(() => ({
-      ids: [...document.querySelectorAll('.room-card small')].map(x => x.textContent.replace('PHÒNG #', '')),
+      ids: [...document.querySelectorAll('.room-card')].map(x => x.dataset.room),
       bars: [...document.querySelectorAll('.room-pagination')].map(nav => ({
         text: nav.textContent,
         current: nav.querySelector('[aria-current=page]').textContent,
@@ -57,9 +57,9 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
       })),
       loading: document.body.textContent.includes('Đang tải danh sách phòng'),
       error: Boolean(document.querySelector('.rooms-workspace [role=alert]')),
-      filter: document.querySelector('[name=room_state]').value,
+      filter: document.querySelector('#filters [aria-pressed=true]').dataset.filter,
       refreshCount: [...document.querySelectorAll('.room-toolbar-actions button')]
-        .filter(button => button.textContent === 'Làm mới danh sách').length,
+        .filter(button => button.getAttribute('aria-label') === 'Làm mới danh sách').length,
       paginationAfterGrid: document.querySelector('.room-grid').nextElementSibling?.classList.contains('room-pagination'),
     }))()`);
   }
@@ -83,7 +83,10 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
     assert.equal(view.paginationAfterGrid, true, 'pagination immediately follows the room grid');
     for (const bar of view.bars) {
       assert.equal(bar.current, `Trang ${number}`);
-      assert.ok(bar.text.includes(`${expectedIds.length} phòng`));
+      if (expectedIds.length) {
+        const range = bar.text.match(/(\d+)–(\d+) trong/);
+        assert.equal(Number(range[2]) - Number(range[1]) + 1, expectedIds.length);
+      }
       assert.equal(bar.previousDisabled, number === 1);
       assert.equal(bar.nextDisabled, !hasMore);
     }
@@ -110,7 +113,7 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
     }
     await click(member, 'Làm mới danh sách');
     await expectPage(1, ids.slice(0, 6), false);
-    assert.deepEqual(reads.at(-1), { state: null, after_id: null, limit: 6 });
+    assert.deepEqual(reads.at(-1), { state: null, after_id: null, limit: 6, directory: { query: '', open_only: false } });
     console.log('PASS pagination: 0/6 rooms, no invented next page when count equals limit.');
 
     await addRoom();
@@ -157,16 +160,16 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
 
     await click(member, 'Trang tiếp', '.room-pagination');
     await expectPage(2, ids.slice(6, 12), true);
-    await fill(member, { room_state: 'WAITING' });
+    await member.window.webContents.executeJavaScript("document.querySelector('[data-filter=WAITING]').click()");
     await expectPage(1, ids.slice(0, 1), false);
-    assert.deepEqual(reads.at(-1), { state: 'WAITING', after_id: null, limit: 6 });
-    await fill(member, { room_state: 'CANCELLED' });
+    assert.deepEqual(reads.at(-1), { state: 'WAITING', after_id: null, limit: 6, directory: { query: '', open_only: false } });
+    await member.window.webContents.executeJavaScript("document.querySelector('[data-filter=CANCELLED]').click()");
     await expectPage(1, ids.slice(1, 7), true);
     await click(member, 'Trang tiếp', '.room-pagination');
     await expectPage(2, ids.slice(7), false);
-    await fill(member, { room_state: 'RUNNING' });
+    await member.window.webContents.executeJavaScript("document.querySelector('[data-filter=RUNNING]').click()");
     await expectPage(1, [], false);
-    await fill(member, { room_state: '' });
+    await member.window.webContents.executeJavaScript("document.querySelector('[data-filter=ALL]').click()");
     await expectPage(1, ids.slice(0, 6), true);
     console.log('PASS pagination: server filters reset cursor history; full final and empty filtered pages.');
 
@@ -196,8 +199,10 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
     await waitFor(() => release !== null);
     view = await snapshot();
     assert.equal(view.loading, true);
+    assert.deepEqual(view.ids, ids.slice(0, 6), 'keep the last confirmed cards visible while waiting');
+    assert.equal(view.bars[0].current, 'Trang 1', 'keep the label of the displayed page until the reply arrives');
     assert.ok(view.bars.every(bar => bar.previousDisabled && bar.nextDisabled));
-    await fill(member, { room_state: 'WAITING' });
+    await member.window.webContents.executeJavaScript("document.querySelector('[data-filter=WAITING]').click()");
     await expectPage(1, ids.slice(0, 1), false);
     release();
     release = null;
@@ -209,7 +214,7 @@ async function checkRoomPagination({ host, member, click, fill, waitFor, checkRe
     console.log('PASS pagination fault fixtures: BUSY/retry retains cursor; late reply cannot overwrite a new filter.');
 
     shortNext = true;
-    await fill(member, { room_state: '' });
+    await member.window.webContents.executeJavaScript("document.querySelector('[data-filter=ALL]').click()");
     await expectPage(1, ids.slice(0, 2), true);
     await click(member, 'Trang tiếp', '.room-pagination');
     await expectPage(2, ids.slice(2, 8), true);

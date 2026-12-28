@@ -442,12 +442,14 @@ app.whenReady().then(async () => {
   }
   step = 'catalog and room create';
   await click(host, 'Tạo phòng');
-  await checkpoint(host, 'Có sẵn:');
+  await checkpoint(host, 'câu có sẵn');
   await waitFor(() => host.window.webContents.executeJavaScript(`document.querySelectorAll('#room-topic option').length > 1`));
   const topicId = await host.window.webContents.executeJavaScript(`document.querySelector('#room-topic option:nth-child(2)').value`);
   assert.deepEqual(await host.window.webContents.executeJavaScript(
     `[...document.querySelectorAll('.difficulty-grid input')].map(input => [input.value, input.placeholder])`,
-  ), [['', '0'], ['', '0'], ['', '0']]);
+  ), [['8', '0'], ['8', '0'], ['4', '0']]);
+  await fill(host, { count_0: '', count_1: '', count_2: '' });
+  await host.window.webContents.executeJavaScript("document.querySelector('.extra-options').open=true");
   let durationMinutes = 1;
   if (runningRoomCase) {
     durationMinutes = 5;
@@ -466,7 +468,7 @@ app.whenReady().then(async () => {
   await fill(host, { count_0: 2, duration_minutes: 120, duration_extra_seconds: 1 });
   assert.equal(await host.window.webContents.executeJavaScript(`document.querySelector('[type="submit"]').disabled`), true);
   await fill(host, { duration_minutes: durationMinutes, duration_extra_seconds: 0 });
-  assert.equal(await host.window.webContents.executeJavaScript('document.querySelector(".room-preview-details li")?.textContent'), '2 câu');
+  assert.equal(await host.window.webContents.executeJavaScript('document.querySelector(".recap strong")?.textContent.startsWith("2 câu hỏi")'), true);
   await checkResponsive(host.window, 'room-setup',
     ['#room-topic', '#room-minutes', '.room-duration-presets button', '.room-setup-actions .secondary', 'button[type="submit"]']);
   // Bấm hai lần trong cùng lượt React vẫn chỉ được gửi một mutation.
@@ -494,6 +496,7 @@ app.whenReady().then(async () => {
   await checkpoint(member, 'Lớp lập trình mạng');
   await checkResponsive(member.window, 'room-list', ['.room-card-body button', '.room-toolbar']);
   await click(member, 'Tham gia');
+  await click(member, 'Tham gia phòng', '#modal');
   await checkpoint(member, 'Thành viên · 2/50');
   await checkpoint(host, 'Thành viên · 2/50');
   await checkResponsive(host.window, 'room-lobby', ['.roster', '.room-actions']);
@@ -582,6 +585,7 @@ app.whenReady().then(async () => {
   await checkpoint(member, 'Trạng thái');
   await checkpoint(host, 'Thành viên · 1/50');
   await click(member, 'Tham gia');
+  await click(member, 'Tham gia phòng', '#modal');
   await checkpoint(host, 'Thành viên · 2/50');
   step = 'edit keeps version and reports real version conflict';
   await click(host, 'Sửa cấu hình');
@@ -967,7 +971,7 @@ app.whenReady().then(async () => {
   step = 'cancel second waiting room';
   await click(host, 'Phòng thi', '.breadcrumbs');
   await click(host, 'Tạo phòng');
-  await fill(host, { room_name: 'Phòng để hủy', count_0: 1 });
+  await fill(host, { room_name: 'Phòng để hủy', count_0: 1, count_1: 0, count_2: 0 });
   await click(host, 'Tạo phòng', '.room-setup-actions');
   await checkpoint(host, 'Thời gian chờ còn lại');
   step = 'UI expiry fixture: remaining zero disables controls without claiming CANCELLED';
@@ -997,11 +1001,11 @@ app.whenReady().then(async () => {
 
   step = 'UNKNOWN create: committed response lost, no duplicate mutation on sync/reload';
   await click(host, 'Phòng thi', '.breadcrumbs');
-  await fill(host, { room_state: 'ENDED' });
+  await host.window.webContents.executeJavaScript("document.querySelector('[data-filter=ENDED]').click()");
   await checkpoint(host, 'Lớp lập trình mạng');
   assert.equal(await host.window.webContents.executeJavaScript(`document.querySelectorAll('.room-card').length`), 1);
   await click(host, 'Tạo phòng');
-  await fill(host, { room_name: 'Phòng chưa rõ ACK', count_0: 1 });
+  await fill(host, { room_name: 'Phòng chưa rõ ACK', count_0: 1, count_1: 0, count_2: 0 });
   host.unknownCreate = true;
   const createCount = requests.filter((item) => item.type === 'room.create').length;
   await click(host, 'Tạo phòng', '.room-setup-actions');

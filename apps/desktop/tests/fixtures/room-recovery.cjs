@@ -44,7 +44,7 @@ async function checkRoomRecovery({ host, member, hostRelay, relay, roomWritesOnW
   }
 
   await click(host, 'Tạo phòng');
-  await fill(host, { room_name: 'Phòng mất ACK', count_0: 1, duration_minutes: 15 });
+  await fill(host, { room_name: 'Phòng mất ACK', count_0: 1, count_1: 0, count_2: 0, duration_minutes: 15 });
   const created = await loseAck(host, hostRelay, 'room.create', () => click(host, 'Tạo phòng', '.room-setup-actions'));
   const reload = new Promise((done) => host.window.webContents.once('did-finish-load', done));
   host.window.webContents.reload();
@@ -87,13 +87,15 @@ async function checkRoomRecovery({ host, member, hostRelay, relay, roomWritesOnW
 
   await click(member, 'Làm mới danh sách');
   await checkpoint(member, 'Phòng đã đồng bộ');
-  const joined = await loseAck(member, relay, 'room.join', () => click(member, 'Tham gia'));
+  await click(member, 'Tham gia');
+  const joined = await loseAck(member, relay, 'room.join', () => click(member, 'Tham gia phòng', '#modal'));
   await recover(member, joined);
   await checkpoint(member, 'Thành viên · 2/50');
   const left = await loseAck(member, relay, 'room.leave', () => click(member, 'Rời phòng'));
   await recover(member, left);
   assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'NONE');
   await click(member, 'Tham gia');
+  await click(member, 'Tham gia phòng', '#modal');
   await checkpoint(member, 'Thành viên · 2/50');
 
   const started = await loseAck(host, hostRelay, 'room.start', () => click(host, 'Bắt đầu thi'));
@@ -128,7 +130,7 @@ async function checkRoomRecovery({ host, member, hostRelay, relay, roomWritesOnW
   await waitFor(() => member.bridge.request('state.get', {}).then((reply) => reply.body.activity.kind === 'NONE'));
   await click(member, 'Phòng thi', '.breadcrumbs');
   await click(member, 'Tạo phòng');
-  await fill(member, { room_name: 'Phòng hủy mất ACK', count_0: 1 });
+  await fill(member, { room_name: 'Phòng hủy mất ACK', count_0: 1, count_1: 0, count_2: 0 });
   await click(member, 'Tạo phòng', '.room-setup-actions');
   await checkpoint(member, 'Thời gian chờ còn lại');
   const cancelled = await loseAck(member, relay, 'room.cancel', async () => {
@@ -141,7 +143,7 @@ async function checkRoomRecovery({ host, member, hostRelay, relay, roomWritesOnW
   await checkResponsive(member.window, 'room-receipt-recovered', ['.room-cancelled button']);
   await click(member, 'Phòng thi', '.breadcrumbs');
   await click(member, 'Tạo phòng');
-  await checkpoint(member, 'Thông tin phòng');
+  await checkpoint(member, 'Tạo phòng thi');
   console.log('PASS room receipt recovery: seven lost ACKs through real TCP; reload, missing receipt/state error, no duplicate mutation, same attempt and usable host/member controls; five responsive widths.');
 }
 module.exports = { checkRoomRecovery };

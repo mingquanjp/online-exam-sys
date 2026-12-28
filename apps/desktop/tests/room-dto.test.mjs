@@ -140,3 +140,14 @@ test('roster 50 và catalog nhiều trang vẫn giữ ID/thứ tự; không lẫ
   assert.deepEqual(publicReply(response('catalog.list', page)).body.all_available, page.all_available);
   assert.throws(() => publicReply(response('catalog.list', { ...page, items: [...page.items].reverse() })));
 });
+
+test('room.list directory kiểm bộ lọc, tổng và số mốc thời gian', () => {
+  const body = { state: null, after_id: null, limit: 6, directory: { query: 'tcp', open_only: true } };
+  assert.deepEqual(commandBody('room.list', body), body);
+  assert.throws(() => commandBody('room.list', { ...body, state: 'WAITING' }));
+  const counts = { ALL: 1, OPEN: 1, WAITING: 1, CANCELLED: 0, RUNNING: 0, ENDED: 0 };
+  const page = { items: [room], next_after: null, has_more: false, directory: { counts, remaining_ms: [123] } };
+  assert.deepEqual(publicReply(response('room.list', page)).body, page);
+  page.directory.remaining_ms = [];
+  assert.throws(() => publicReply(response('room.list', page)));
+});

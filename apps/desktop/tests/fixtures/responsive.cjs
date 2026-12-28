@@ -5,7 +5,7 @@ const { writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
-const sizes = [[760, 520, 1], [1024, 768, 2], [1366, 768, 3], [1440, 900, 3], [1920, 1080, 3]];
+const sizes = [[760, 520, 2], [1024, 768, 3], [1366, 768, 3], [1440, 900, 3], [1920, 1080, 3]];
 
 /**
  * @brief Đổi kích thước cửa sổ test thật, kiểm tràn ngang và khả năng tiếp cận nút.
@@ -60,7 +60,7 @@ async function checkResponsive(window, name, selectors = []) {
             heights: [...nav.querySelectorAll('button')].map(button => button.getBoundingClientRect().height) };
         });
         const account = document.querySelector('.account-header');
-        const page = document.querySelector('.account-shell > .account-page');
+        const page = document.querySelector('#examdesk .desk-main') ?? document.querySelector('.account-shell > .account-page');
         let pageBounds = null;
         if (page) {
           const rect = page.getBoundingClientRect();
@@ -155,14 +155,14 @@ async function checkResponsive(window, name, selectors = []) {
         }
         let roomColumns = null;
         const grid = document.querySelector('.room-grid');
-        if (grid?.firstElementChild) {
+        if (grid?.querySelector('.room-card')) {
           // Sáu bản sao chỉ để đo CSS khi DB test mới có một phòng; không gắn handler.
           const probe = grid.cloneNode(false);
           probe.style.cssText = 'position:fixed;visibility:hidden;top:0;left:0;width:' + grid.getBoundingClientRect().width + 'px';
           for (let index = 0; index < 6; index++) {
             probe.append(grid.firstElementChild.cloneNode(true));
           }
-          document.body.append(probe);
+          grid.parentElement.append(probe);
           roomColumns = getComputedStyle(probe).gridTemplateColumns.split(' ').length;
           probe.remove();
         }
