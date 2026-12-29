@@ -36,6 +36,9 @@ async function checkCsvImport({ window, bridge, relay, clickBank, select, fill, 
       const input = document.querySelector('.csv-file-input');
       input.files = data.files; input.dispatchEvent(new Event('change', {bubbles:true}));
     })()`);
+    if (name.endsWith('.csv')) {
+      await clickBank('Kiểm tra tệp');
+    }
     await waitFor(async () => !await has('Đang đọc và kiểm tra file…'));
   }
   /** @brief Tạo chủ đề fixture độc lập rồi mở màn CSV từ ngân hàng. */
@@ -56,6 +59,7 @@ async function checkCsvImport({ window, bridge, relay, clickBank, select, fill, 
     event.preventDefault();
     downloadName = item.getFilename();
   });
+  await checkResponsive(window, 'csv-choose', ['.cdrop', '.csv-config select']);
   await clickBank('Tải file mẫu');
   await waitFor(() => downloadName !== null);
   assert.equal(downloadName, 'mau-cau-hoi.csv');
@@ -64,7 +68,7 @@ async function checkCsvImport({ window, bridge, relay, clickBank, select, fill, 
   assert.equal(readQuestions(topicId).length, 0);
   assert.equal(await window.webContents.executeJavaScript('[...document.querySelectorAll("button")].find(b=>b.textContent==="Nhập 2 câu hỏi").disabled'), true);
   await clickBank('Chỉ xem câu lỗi');
-  assert.equal(await window.webContents.executeJavaScript('document.querySelectorAll(".csv-table tbody tr").length'), 1);
+  assert.equal(await window.webContents.executeJavaScript('document.querySelectorAll(".csv-table details").length'), 1);
   await checkResponsive(window, 'csv-errors', ['.csv-table summary', '.csv-config select', '.csv-submit button']);
   await upload('', 'sai.csv', [0xff, 0xfe, 0x61]);
   await waitFor(() => has('Không đọc được file UTF-8'));
@@ -154,7 +158,7 @@ async function checkCsvImport({ window, bridge, relay, clickBank, select, fill, 
   await waitFor(() => has('Đã kết nối máy chủ'));
   await fill({ username: 'seed_user_01', password: 'fixture-student-pass' });
   await clickBank('Đăng nhập');
-  await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".room-directory-toolbar") !== null'));
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#examdesk[data-screen=directory] .toolbar") !== null'));
   assert.equal(await window.webContents.executeJavaScript('document.querySelector(".csv-import")'), null);
   const denied = await window.webContents.executeJavaScript(`window.desktop.previewQuestionCsv({text:${JSON.stringify(header)},topic_id:'1',active:true}).then(()=>false,()=>true)`);
   assert.equal(denied, true, 'USER cannot call local CSV preview after logout');

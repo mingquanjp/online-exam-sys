@@ -183,7 +183,7 @@ async function checkBankForms() {
   await clickBank('Thêm câu hỏi');
   await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".bank-editor textarea") !== null'));
   const writesBeforeInvalid = bankWrites;
-  assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=active]").checked'), true);
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("select[name=active]").value === "true"'), true);
   assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=correct_option]:checked")'), null);
   await clickBank('Lưu câu hỏi');
   await waitFor(() => has('Chọn 1 đáp án đúng cho câu hỏi.'));
@@ -192,12 +192,25 @@ async function checkBankForms() {
   if (bankForm) {
     await checkResponsive(window, 'question-editor-errors', ['.bank-form-errors', '.bank-editor textarea', '.bank-correct-label', '.bank-usage']);
   }
-  await checkResponsive(window, 'question-editor', ['.bank-editor textarea', '.bank-editor button[type="submit"]']);
+  await checkResponsive(window, 'question-editor', ['.bank-editor textarea', 'button[form=editor]']);
   assert.equal(await window.webContents.executeJavaScript('document.documentElement.scrollWidth <= innerWidth'), true);
   await select('topic_id', topic.topic_id);
   await select('active', 'true');
   await fill({ prompt: 'Câu hỏi UI', A: 'A thử', B: 'B thử', C: 'C thử', D: 'D thử' });
   await window.webContents.executeJavaScript('document.querySelector("input[name=correct_option][value=B]").click()');
+  await window.webContents.executeJavaScript('document.querySelector("input[name=trial][value=D]").click()');
+  if (bankForm) {
+    await checkResponsive(window, 'bank-preview', ['.wpreview .bico', '.wbody label']);
+  }
+  await clickBank('Mở rộng bản xem trước');
+  assert.ok(await window.webContents.executeJavaScript('document.querySelector("input[name=expandedTrial][value=D]").checked'));
+  await window.webContents.executeJavaScript('document.querySelector("input[name=expandedTrial][value=A]").click()');
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=trial]:checked").value'), 'A');
+  await click('Bỏ chọn', '#pop');
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=expandedTrial]:checked")'), null);
+  await click('Đóng', '#pop');
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=trial]:checked")'), null);
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=correct_option]:checked").value'), 'B');
   await clickBank('Lưu câu hỏi');
   await waitFor(() => has('Đã lưu thay đổi.'));
   const question = await window.webContents.executeJavaScript('window.desktop.listAdminQuestions(' +
@@ -216,10 +229,10 @@ async function checkBankForms() {
   await waitFor(() => window.webContents.executeJavaScript('document.querySelector("textarea[name=prompt]").value === "Câu đã cập nhật"'));
   assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=correct_option]:checked").value'), 'C');
   assert.equal(await window.webContents.executeJavaScript('document.querySelectorAll(".bank-option[data-correct=true]").length'), 1);
-  assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=active]").checked'), true);
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("select[name=active]").value === "true"'), true);
   await fill({ prompt: 'Câu hỏi dài để kiểm bố cục. '.repeat(30), A: 'Phương án dài. '.repeat(30) });
   if (bankForm) {
-    await checkResponsive(window, 'question-editor-long', ['.bank-option textarea', '.bank-correct-label', '.bank-usage', '.bank-editor button[type="submit"]']);
+    await checkResponsive(window, 'question-editor-long', ['.bank-option textarea', '.bank-correct-label', '.bank-usage', 'button[form=editor]']);
   }
   await select('active', 'false');
   await clickBank('Lưu câu hỏi');
@@ -229,8 +242,8 @@ async function checkBankForms() {
   assert.equal(retiredQuestion.version, 3);
   assert.equal(retiredQuestion.active, false);
   await clickBank('Sửa câu hỏi ' + question.question_id);
-  await waitFor(() => window.webContents.executeJavaScript('document.querySelector("input[name=active]") !== null'));
-  assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=active]").checked'), false,
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector("select[name=active]") !== null'));
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("select[name=active]").value === "true"'), false,
     'mở sửa câu ngừng dùng không tự bật lại');
   await clickBank('Hủy');
 
@@ -248,6 +261,7 @@ async function checkBankForms() {
   await clickBank('Sửa chủ đề Chủ đề đã sửa');
   await fill({ name: 'Bản nháp không lưu' });
   await click('Ngân hàng câu hỏi', '.breadcrumbs');
+  await clickBank('Bỏ thay đổi');
   await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".bank-editor") === null'));
   assert.equal(await window.webContents.executeJavaScript('document.querySelector(".bank") !== null'), true);
   assert.equal(await window.webContents.executeJavaScript('document.querySelector("#examdesk[data-screen=directory] .toolbar")'), null);
@@ -290,7 +304,7 @@ async function checkBankPagination() {
     return window.webContents.executeJavaScript(`(() => ({
       ids: [...document.querySelectorAll('.bank-table tbody .bank-id')].map(row => String(BigInt(row.textContent.slice(1)))),
       page: document.querySelector('.bank-pagination [aria-current="page"]').textContent,
-      scroll: scrollY,
+      scroll: document.querySelector(".bank-list").scrollTop,
       listTop: document.querySelector('[aria-labelledby=question-list-title]').getBoundingClientRect().top,
       scrollPadding: parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0,
       innerScrollers: [...document.querySelectorAll('.bank div, .bank section')].filter(element =>
@@ -310,13 +324,13 @@ async function checkBankPagination() {
   let view = await snapshot();
   assert.deepEqual(view.ids, ids.questions.slice(0, 20));
   assert.equal(view.previousDisabled, true);
-  assert.equal(view.innerScrollers, 0, 'bảng không có cuộn dọc riêng');
+  assert.equal(view.innerScrollers, 1, 'V17 chỉ cuộn vùng danh sách trên desktop');
   assert.ok(bankListReads - readsBefore >= 3, 'câu dài phải ghép nhiều frame thật thành một trang 20 câu');
   assert.equal(await has('Xem thêm'), false);
   await checkResponsive(window, 'bank-pagination', ['.bank-filters select', '.bank-pagination button']);
 
   step = 'bank pagination failure retains complete previous page and retries target';
-  await window.webContents.executeJavaScript('window.scrollTo({ top: 650 })');
+  await window.webContents.executeJavaScript('document.querySelector(".bank-list").scrollTo({ top: 650 })');
   failBankRead = bankListReads + 2;
   await clickBank('Trang tiếp');
   await waitFor(() => has('Chưa tải được ngân hàng câu hỏi.'));
@@ -328,11 +342,11 @@ async function checkBankPagination() {
   await pageReady(2);
   view = await snapshot();
   assert.deepEqual(view.ids, ids.questions.slice(20, 40));
-  assert.ok(Math.abs(view.listTop - view.scrollPadding) <= 1, 'chuyển trang đưa về đầu danh sách, theo khoảng chừa chung của app');
+  assert.equal(view.scroll, 0, 'chuyển trang đưa về đầu danh sách');
   assert.equal(await has('Đang xem 21–40'), true);
 
   step = 'bank edit cancellation and save preserve page filters and scroll';
-  await window.webContents.executeJavaScript('window.scrollTo({ top: 650 })');
+  await window.webContents.executeJavaScript('document.querySelector(".bank-list").scrollTo({ top: 650 })');
   await clickBank('Sửa câu hỏi ' + ids.questions[20]);
   await waitFor(() => window.webContents.executeJavaScript('document.querySelector("textarea[name=prompt]") !== null'));
   await clickBank('Hủy');
@@ -416,12 +430,12 @@ async function checkAdminRecovery() {
   await waitFor(() => showsAccountName('Seed Admin'));
   await waitFor(() => window.webContents.executeJavaScript('document.querySelectorAll(".bank-table tbody tr").length > 0'));
   assert.deepEqual(await window.webContents.executeJavaScript(`(() => ({
-    navigation: [...document.querySelectorAll('.account-navigation button')].map(button => button.textContent.trim()),
+    navigation: [...document.querySelectorAll('#examdesk .side .nav button')].map(button => button.textContent.trim()),
     exams: document.querySelectorAll('#examdesk[data-screen=directory] .toolbar, .practice-page, #history-title, .exam-page').length,
     homeTargets: document.querySelectorAll('#main').length,
     title: document.querySelector('h1').textContent.trim()
-  }))()`), { navigation: ['Ngân hàng câu hỏi'], exams: 0, homeTargets: 1, title: 'Ngân hàng câu hỏi' });
-  await checkResponsive(window, 'admin-bank-home', ['.account-logout', '.bank-filters select']);
+  }))()`), { navigation: ['Câu hỏi', 'Chủ đề'], exams: 0, homeTargets: 1, title: 'Ngân hàng câu hỏi' });
+  await checkResponsive(window, 'admin-bank-home', ['#examdesk .side-action', '.bank-filters select']);
 
   step = 'ADMIN lost bank ACK survives renderer reload and reconnect';
   await clickBank('Quản lý chủ đề');
@@ -452,7 +466,7 @@ async function checkAdminRecovery() {
   assert.equal(await has('Phòng thi'), false);
 
   step = 'ADMIN logout and USER login keep their own workspaces';
-  await click('Đăng xuất');
+  await click('Đăng xuất', '#examdesk .side');
   await waitFor(() => window.webContents.executeJavaScript('document.querySelector("dialog")?.open === true'));
   assert.equal(await has('Đăng xuất không tự nộp bài hoặc rời phòng.'), false);
   await click('Xác nhận đăng xuất');
@@ -465,6 +479,9 @@ async function checkAdminRecovery() {
   await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#examdesk[data-screen=directory] .toolbar") !== null'));
   assert.equal(await window.webContents.executeJavaScript('document.querySelector(".bank")'), null);
   assert.equal(await has('Ngân hàng câu hỏi'), false);
+  assert.deepEqual(await window.webContents.executeJavaScript(
+    '[...document.querySelectorAll("#examdesk .side .nav button")].map(button => button.textContent.trim())'
+  ), ['Phòng thi', 'Luyện tập', 'Lịch sử']);
   console.log('PASS ADMIN bank only: direct landing, breadcrumbs, responsive, reload, lost ACK/resume/receipt, logout and USER switch');
 }
 
@@ -699,6 +716,7 @@ app.whenReady().then(async () => {
   removeIpc = bindDesktopIpc(ipcMain, bridge, () => ({ contents: window.webContents, url }));
   await window.loadFile(html);
   if (bankPagination || bankForm || bankCsv) {
+    window.setContentSize(1120, 760);
     await waitFor(() => has('Đã kết nối máy chủ'));
     if (bankForm) {
       const registered = await bridge.request('auth.register', {
@@ -709,6 +727,18 @@ app.whenReady().then(async () => {
     await fill({ username: 'seed_admin', password: 'fixture-admin-pass' });
     await click('Đăng nhập');
     await waitFor(() => window.webContents.executeJavaScript('document.querySelectorAll(".bank-table tbody tr").length > 0'));
+    if (bankForm) {
+      await checkResponsive(window, 'bank-home', ['.bank-filters select', '.bank-actions button']);
+      await window.webContents.executeJavaScript('document.querySelector(".bank-table .bp").click()');
+      await checkResponsive(window, 'bank-detail', ['#pop .bico', '#pop .vbtn']);
+      await click('Đóng', '#pop');
+      await clickBank('Quản lý chủ đề');
+      await checkResponsive(window, 'bank-topics', ['.bank-topic-list .bp', '.bank-filters select']);
+      await window.webContents.executeJavaScript('document.querySelector(".bank-topic-list .bp").click()');
+      await click('Xem câu hỏi', '#pop');
+      await waitFor(() => window.webContents.executeJavaScript('!!document.querySelector("select[name=bank_topic]")?.value'));
+      await clickBank('Xóa bộ lọc');
+    }
     if (bankCsv) {
       step = 'CSV import';
       const { checkCsvImport } = require('./fixtures/question-csv.cjs');
@@ -941,4 +971,4 @@ app.whenReady().then(async () => {
   rmSync(directory, { recursive: true, force: true });
   app.exit(Number(failure));
 });
-setTimeout(() => app.exit(1), 90000).unref();
+setTimeout(() => app.exit(1), bankCsv || bankForm ? 180000 : 90000).unref();

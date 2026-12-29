@@ -172,8 +172,8 @@ export function RoomDirectory(props: Props) {
  * @param props Điều hướng về danh sách và khóa thao tác khi chờ phản hồi.
  * @return Sidebar dùng AccountControls hiện có, không tạo phiên hoặc API mới.
  */
-export function RoomSidebar({ home, busy, setMobile, practice = false, history = false }: {
-  home: () => void; busy: boolean; practice?: boolean; history?: boolean; setMobile: (open: boolean) => void;
+export function RoomSidebar({ home, busy, setMobile, practice = false, history = false, admin }: {
+  home: () => void; busy: boolean; practice?: boolean; history?: boolean; admin?: { topics: boolean; open(topics: boolean): void }; setMobile: (open: boolean) => void;
 }) {
   const shell = useContext(AccountControls);
   const [menu, setMenu] = useState<'profile' | null>(null);
@@ -202,16 +202,23 @@ export function RoomSidebar({ home, busy, setMobile, practice = false, history =
 
   return <>
     <aside className="side" aria-label="Điều hướng tài khoản"><div className="wrap top-inner">
-      <button className="brand" disabled={busy} onClick={home} aria-label="Examdesk · Về danh sách phòng thi">
+      <button className="brand" disabled={busy} onClick={home} aria-label={admin ? 'Examdesk · Về ngân hàng câu hỏi' : 'Examdesk · Về danh sách phòng thi'}>
         <svg aria-hidden="true" width="33" height="33" viewBox="0 0 36 36"><path fill="var(--action)" d="M9 3h27l-6 8H3zM8 14h22l-6 8H2zM7 25h23l-6 8H1z"/></svg><strong>Examdesk</strong>
       </button>
       <button className="mobile exit-side" onClick={()=>setMobile(false)} aria-label="Đóng"><Icon name="x" /></button>
       <nav className="nav" aria-label="Điều hướng chính">
+        {admin ? <>
+          <button className={'nav-btn' + (!admin.topics ? ' current' : '')} disabled={busy} onClick={home}
+            aria-current={!admin.topics ? 'page' : undefined} aria-label="Ngân hàng câu hỏi" title="Câu hỏi"><Icon name="file"/><span>Câu hỏi</span></button>
+          <button className={'nav-btn' + (admin.topics ? ' current' : '')} disabled={busy} onClick={() => admin.open(true)}
+            aria-current={admin.topics ? 'page' : undefined} aria-label="Quản lý chủ đề" title="Chủ đề"><Icon name="books"/><span>Chủ đề</span></button>
+        </> : <>
         <button className={practice || history ? 'nav-btn' : 'nav-btn current'} title="Phòng thi" aria-current={practice || history ? undefined : 'page'} disabled={busy} onClick={home} aria-label="Phòng thi"><Icon name="rooms" /><span>Phòng thi</span></button>
         <button className={practice ? 'nav-btn current' : 'nav-btn'} aria-current={practice ? 'page' : undefined} title="Luyện tập" aria-label="Luyện tập cá nhân" disabled={busy || shell?.disabled.practice}
           onClick={()=>shell?.onSelect('practice')}><Icon name="pencil" /><span>Luyện tập</span></button>
         <button className={history ? 'nav-btn current' : 'nav-btn'} aria-current={history ? 'page' : undefined} title="Lịch sử" aria-label="Lịch sử cá nhân" disabled={busy || shell?.disabled.history}
           onClick={()=>shell?.onSelect('history')}><Icon name="history" /><span>Lịch sử</span></button>
+      </>}
       </nav>
       <div className="utilities" ref={tools}>
         <button className="side-action" title="Đăng xuất" aria-label="Đăng xuất" disabled={busy || shell?.logoutDisabled} onClick={shell?.onLogout}><Icon name="exit" /><span>Đăng xuất</span></button>
@@ -220,9 +227,9 @@ export function RoomSidebar({ home, busy, setMobile, practice = false, history =
         <span className="utility-line" />
         <button className="profile" aria-expanded={menu==='profile'} aria-label={'Tài khoản '+displayName}
           onClick={()=>setMenu(menu==='profile'?null:'profile')}><span className="avatar me">{initials(displayName)}</span>
-          <span className="who"><strong>{displayName}</strong><small>@{profileName}</small></span><Icon name="down" /></button>
+          <span className="who"><strong>{displayName}</strong><small>{admin ? 'Quản trị viên' : '@' + profileName}</small></span><Icon name="down" /></button>
         {menu && <div className="popover" role="group" aria-label="Tài khoản">
-          <div className="mini-account"><span className="avatar me">{initials(displayName)}</span><div><strong>{displayName}</strong><small>@{profileName} · Thí sinh</small></div></div>
+          <div className="mini-account"><span className="avatar me">{initials(displayName)}</span><div><strong>{displayName}</strong><small>@{profileName} · {admin ? 'Quản trị viên' : 'Thí sinh'}</small></div></div>
         </div>}
       </div>
     </div></aside>
