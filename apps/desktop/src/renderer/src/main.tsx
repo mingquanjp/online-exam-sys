@@ -9,6 +9,7 @@ import { Exam } from './exam';
 import { QuestionBank } from './question-bank';
 import { useCsvImport, type CsvImportController } from './use-csv-import';
 import { ResultsHistory } from './results';
+import { Icon } from './room-icon';
 import { PracticeSetup, Rooms } from './rooms';
 import { useNotice } from './use-notice';
 import campus from './assets/auth-campus.svg';
@@ -257,38 +258,43 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
     window.scrollTo(0, 0);
   }
 
-  const inRoom = snapshot?.activity.kind === 'ROOM';
-  let activity = 'Hiện không có hoạt động đang diễn ra.';
-  if (snapshot?.activity.kind === 'PRACTICE') {
-    activity = `Bạn đang có lượt luyện tập #${snapshot.activity.attempt_id}.`;
-  }
+  const practicing = snapshot?.activity.kind === 'PRACTICE';
+  const showPracticeActivity = connected && attemptId !== null && accountAttempt;
   // Sidebar giữ cùng khóa busy với nút quay lại trong form luyện tập.
   const navigationBusy = practiceOpen && practicePending;
   const canLeaveForPersonal = connected && snapshot?.activity.kind === 'NONE';
   let section: AccountSection = 'rooms';
-  let content = <>
-    {(!inRoom || loading || error !== '' || practicePending) && <section className="account-summary" aria-label="Hoạt động hiện tại">
+  const accountSummary = (loading || error !== '' || practicePending || showPracticeActivity) &&
+    <section className="account-summary" aria-label="Hoạt động hiện tại">
       <div className="account-activity">
         {loading && <p role="status">Đang đồng bộ hoạt động từ máy chủ…</p>}
         {error && <div className="notice error" role="alert">{error}</div>}
-        {snapshot && !inRoom && <div className="activity" data-kind={snapshot.activity.kind} data-testid="activity"><h2>Hoạt động hiện tại</h2><p>{activity}</p>
-          {connected && attemptId && accountAttempt && <button className="primary" onClick={() => setExamOpen(true)}>
-            {snapshot.activity.attempt_id === null ? 'Kiểm tra bài đã gửi' : 'Mở bài làm'}
-          </button>}
+        {showPracticeActivity && <div className="activity practice-activity" data-kind={snapshot?.activity.kind} data-testid="activity">
+          <span className="activity-icon"><Icon name={practicing ? 'pencil' : 'file'} /></span>
+          <div className="activity-text">
+            <strong>{practicing ? `Bạn đang có lượt luyện tập #${attemptId}` : 'Bài làm gần đây'}</strong>
+            <span>{practicing ? 'Tiếp tục lượt đang làm.' : 'Xem trạng thái nộp bài và kết quả.'}</span>
+          </div>
+          <button className="btn primary" onClick={() => setExamOpen(true)}>
+            {practicing ? 'Mở bài làm' : 'Kiểm tra bài đã gửi'}
+          </button>
         </div>}
         {practicePending && !practiceOpen && <p role="status">Chưa xác nhận lượt luyện tập mới. Chọn Kiểm tra trạng thái để đối chiếu với máy chủ.</p>}
       </div>
       <div className="account-summary-actions">
         {!practiceOpen && !historyOpen && !loading && connected && (error !== '' || practicePending) &&
-          <button className="secondary" onClick={() => setRevision(revision + 1)}>Kiểm tra trạng thái</button>}
+          <button className="btn detail secondary" onClick={() => setRevision(revision + 1)}>Kiểm tra trạng thái</button>}
         {snapshot?.activity.kind === 'NONE' && connected && !loading && retryPracticeId !== null &&
-          <button className="secondary" onClick={() => void startPractice({ operation_id: retryPracticeId })}>
+          <button className="btn detail secondary" onClick={() => void startPractice({ operation_id: retryPracticeId })}>
             Xác nhận gửi lại lượt luyện tập
           </button>}
       </div>
-    </section>}
-    {snapshot && connected && !loading && error === '' && <Rooms userId={snapshot.user.user_id} connected={connected} activity={snapshot.activity} onState={setSnapshot} />}
-  </>;
+    </section>;
+  let content = accountSummary || null;
+  if (snapshot && connected && !loading && error === '') {
+    content = <Rooms userId={snapshot.user.user_id} connected={connected} activity={snapshot.activity}
+      onState={setSnapshot} accountSummary={accountSummary} />;
+  }
   if (connected && !loading && error === '' && examOpen && attemptId && accountAttempt) {
     section = 'practice';
     content = <Exam key={attemptId} attemptId={attemptId} onBack={() => showSection('rooms')} />;

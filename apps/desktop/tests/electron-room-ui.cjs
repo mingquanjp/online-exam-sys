@@ -431,6 +431,12 @@ app.whenReady().then(async () => {
     assert.equal(result.body.result.finalize_reason, 'EARLY_SUBMIT');
     assert.equal((await member.bridge.request('state.get', {})).body.activity.kind, 'NONE');
     await click(member, 'Phòng thi', '.breadcrumbs');
+    await checkpoint(member, 'Bài làm gần đây');
+    await checkResponsive(member.window, 'practice-recent-activity', ['#notice .practice-activity button']);
+    await click(member, 'Kiểm tra bài đã gửi', '#notice .practice-activity');
+    await waitFor(() => member.window.webContents.executeJavaScript(
+      'document.querySelector(".results-page [data-testid=personal-score]") !== null'));
+    await click(member, 'Phòng thi', '.results-page .breadcrumbs');
 
     step = 'SCRUM-56 lượt luyện mới hết 60 giây và công bố trên UI';
     await click(member, 'Luyện tập cá nhân');

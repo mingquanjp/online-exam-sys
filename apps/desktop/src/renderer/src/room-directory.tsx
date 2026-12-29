@@ -15,7 +15,7 @@ interface Props {
   previous: () => void; next: () => void; refresh: () => void;
   join: (room: RoomSummary) => void; open: (id: string) => void;
   create: (draft: RoomDraft) => void; clearMessage: () => void;
-  feedback: ReactNode; error: string; retry: () => void;
+  accountSummary: ReactNode; feedback: ReactNode; error: string; retry: () => void;
 }
 
 export function RoomDirectory(props: Props) {
@@ -96,6 +96,7 @@ export function RoomDirectory(props: Props) {
         <button className="btn primary create" id="create" onClick={showCreate} disabled={cannotCreate}><Icon name="plus" />Tạo phòng</button></div>
       </div>
       <div id="notice" aria-live="polite">
+        {props.accountSummary}
         {!drawer && props.feedback}
         {activity.kind==='ROOM' && activity.room_id && <div className="activity">
           <span className="activity-icon"><Icon name="rooms" /></span>
