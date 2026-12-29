@@ -18,7 +18,7 @@ const bankPagination = process.env.EXAM_BANK_PAGINATION_TEST === '1';
 const bankForm = process.env.EXAM_BANK_FORM_TEST === '1';
 const bankCsv = process.env.EXAM_BANK_CSV_TEST === '1';
 const node = process.argv[2];
-let activityText = 'Chọn phòng bên dưới hoặc bắt đầu luyện tập.';
+let activityText = 'Tạo phòng';
 let logoutText = 'Máy chủ đã xác nhận thu hồi phiên';
 if (mode === 'fixture') {
   activityText = 'Phòng thử';
@@ -250,7 +250,7 @@ async function checkBankForms() {
   await click('Ngân hàng câu hỏi', '.breadcrumbs');
   await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".bank-editor") === null'));
   assert.equal(await window.webContents.executeJavaScript('document.querySelector(".bank") !== null'), true);
-  assert.equal(await window.webContents.executeJavaScript('document.querySelector(".room-directory-toolbar")'), null);
+  assert.equal(await window.webContents.executeJavaScript('document.querySelector("#examdesk[data-screen=directory] .toolbar")'), null);
   const unchanged = await window.webContents.executeJavaScript(
     'window.desktop.listAdminTopics({active:false,after_id:null}).then(r=>r.body.items.find(x=>x.name==="Chủ đề đã sửa"))');
   assert.deepEqual(unchanged, inactive, 'home navigation must not save the admin draft');
@@ -417,7 +417,7 @@ async function checkAdminRecovery() {
   await waitFor(() => window.webContents.executeJavaScript('document.querySelectorAll(".bank-table tbody tr").length > 0'));
   assert.deepEqual(await window.webContents.executeJavaScript(`(() => ({
     navigation: [...document.querySelectorAll('.account-navigation button')].map(button => button.textContent.trim()),
-    exams: document.querySelectorAll('.room-directory-toolbar, .room-studio, #history-title, .exam-page').length,
+    exams: document.querySelectorAll('#examdesk[data-screen=directory] .toolbar, .practice-page, #history-title, .exam-page').length,
     homeTargets: document.querySelectorAll('#main').length,
     title: document.querySelector('h1').textContent.trim()
   }))()`), { navigation: ['Ngân hàng câu hỏi'], exams: 0, homeTargets: 1, title: 'Ngân hàng câu hỏi' });
@@ -462,7 +462,7 @@ async function checkAdminRecovery() {
   await waitFor(() => has('Đã kết nối máy chủ'));
   await fill({ username: 'ui_other', password: 'ui-fixture-other' });
   await click('Đăng nhập');
-  await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".room-directory-toolbar") !== null'));
+  await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#examdesk[data-screen=directory] .toolbar") !== null'));
   assert.equal(await window.webContents.executeJavaScript('document.querySelector(".bank")'), null);
   assert.equal(await has('Ngân hàng câu hỏi'), false);
   console.log('PASS ADMIN bank only: direct landing, breadcrumbs, responsive, reload, lost ACK/resume/receipt, logout and USER switch');
@@ -801,7 +801,7 @@ app.whenReady().then(async () => {
   await reload();
   await waitFor(() => has(activityText));
   assert.equal(bridge.child.pid, pid);
-  await checkResponsive(window, 'account', ['.account-identity', '.account-navigation', '.account-connection .connection']);
+  await checkResponsive(window, 'account', ['#examdesk .side .profile', '#examdesk .side .nav', '#examdesk .side .connection']);
   window.setContentSize(1120, 760);
   writeFileSync(resolve(tmpdir(), `exam-scrum21-${mode}-account.png`), (await window.webContents.capturePage()).toPNG());
   step = 'logout';
@@ -813,7 +813,10 @@ app.whenReady().then(async () => {
   await waitFor(() => window.webContents.executeJavaScript(`document.querySelector('dialog')?.open === true`));
   await click('Xác nhận đăng xuất');
   await waitFor(() => has(logoutText));
-  await checkResponsive(window, 'auth-logout-notice', ['.notice', '.server-status']);
+  // Thông báo thành công chỉ tồn tại 6 giây. Chụp 5 cỡ màn hình có thể lâu hơn.
+  assert.ok(await window.webContents.executeJavaScript(`document.querySelector('.notice')?.checkVisibility()`));
+  const selectors = mode === 'fixture' ? ['.notice', '.server-status'] : ['.server-status', '#username'];
+  await checkResponsive(window, 'auth-logout-notice', selectors);
   if (mode === 'fixture') {
     await new Promise((done) => setTimeout(done, 6300));
     assert.equal(await has(logoutText), true);
@@ -838,7 +841,7 @@ app.whenReady().then(async () => {
     await fill({ password: 'ui-fixture-other' });
     await click('Đăng nhập');
     await waitFor(() => showsAccountName('Người dùng thứ hai'));
-    await waitFor(() => has('Chọn phòng bên dưới hoặc bắt đầu luyện tập.'));
+    await waitFor(() => has('Tạo phòng'));
     assert.equal(await has('Thí sinh UI'), false);
     if (!recovery) {
       step = 'S-013 quyền USER và ADMIN qua TCP thật';
@@ -886,24 +889,24 @@ app.whenReady().then(async () => {
     await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#history-title") !== null'));
     await checkResponsive(window, 'history-empty', ['#history-title', '.results-heading button']);
     await click('Phòng thi', '.breadcrumbs');
-    await waitFor(() => has('Chọn phòng bên dưới hoặc bắt đầu luyện tập.'));
+    await waitFor(() => has('Tạo phòng'));
     await click('Lịch sử cá nhân');
     await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#history-title") !== null'));
     await click('Luyện tập cá nhân');
-    await waitFor(() => has('Cấu hình luyện tập'));
-    await checkResponsive(window, 'practice-navigation', ['.account-navigation', '.room-studio', 'button[type="submit"]']);
+    await waitFor(() => has('Bài luyện tập của bạn'));
+    await checkResponsive(window, 'practice-navigation', ['.side .nav [aria-current="page"][aria-label="Luyện tập cá nhân"]', '.pform', '#practice-start button']);
     await click('Phòng thi', '.breadcrumbs');
-    await waitFor(() => has('Chọn phòng bên dưới hoặc bắt đầu luyện tập.'));
+    await waitFor(() => has('Tạo phòng'));
     await click('Lịch sử cá nhân');
     await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#history-title") !== null'));
     relay.disconnect(true);
     await waitFor(() => bridge.status.transport === 'RECONNECTING');
     await waitFor(() => has('Đăng xuất trên máy này'));
-    await checkResponsive(window, 'auth-reconnecting-history', ['.server-status', '.auth-panel button.secondary']);
+    await checkResponsive(window, 'auth-reconnecting-history', ['.server-status', '#access16 button.secondary']);
     assert.equal(await window.webContents.executeJavaScript('document.querySelector("#history-title")'), null);
     relay.resume();
     await waitFor(() => bridge.status.transport === 'CONNECTED' && bridge.status.auth === 'AUTHENTICATED');
-    await waitFor(() => has('Chọn phòng bên dưới hoặc bắt đầu luyện tập.'));
+    await waitFor(() => has('Tạo phòng'));
     await checkRecovery({ ClientBridge, executable, config });
   }
   let coverage = 'loading/double-submit/state retry/ROOM/logout UNKNOWN fixture';

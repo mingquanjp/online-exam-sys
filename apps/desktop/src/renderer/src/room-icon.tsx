@@ -1,5 +1,7 @@
 /** @file Biểu tượng dùng chung cho các màn phòng thi. */
 const icons = {
+  books: <path d="M4 4h5v16H4zM12 4h4l5 15-4 1z"/>,
+  chart: <path d="M4 20v-6m7 6V8m8 12V3"/>,
   send: <path d="M21 3L3 10l7 4 4 7 7-18ZM10 14L21 3" />,
   back: <><path d="M20 12H4m7-7-7 7 7 7"/></>,
   book: <><path d="M12 6c-3-2-6-2-10-2v14c4 0 7 .3 10 2 3-1.7 6-2 10-2V4c-4 0-7 0-10 2v14"/></>,

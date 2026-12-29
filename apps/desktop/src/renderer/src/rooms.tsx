@@ -1,7 +1,8 @@
 /** @file Điều phối danh sách phòng, cấu hình, phòng chờ và lệnh của thành viên/chủ phòng. */
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Available, CurrentState, RoomPage, Reply, RoomConfig, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
+import { PracticeForm } from './practice-form';
 import { RoomLobby } from './room-lobby';
 import { CreateRoom } from './directory-create';
 import { Exam } from './exam';
@@ -14,11 +15,6 @@ import { RoomDirectory } from './room-directory';
 import type { Filter } from './directory-parts';
 
 const ROOM_PAGE_SIZE = 6;
-const DIFFICULTIES = [
-  { level: 'easy', label: 'Dễ' },
-  { level: 'medium', label: 'Trung bình' },
-  { level: 'hard', label: 'Khó' },
-];
 const labels: Record<RoomState, string> = { WAITING: 'Chờ bắt đầu', RUNNING: 'Đang thi', ENDED: 'Đã kết thúc', CANCELLED: 'Đã hủy' };
 type Confirmation = 'start' | 'leave' | 'cancel' | 'end';
 
@@ -57,14 +53,6 @@ function roomError(reply: Pick<Reply, 'effect' | 'error'>): string {
     RESOURCE_LIMIT: 'Máy chủ đang giới hạn tài nguyên. Hãy thử lại sau.',
   };
   return messages[reply.error?.code ?? ''] ?? 'Yêu cầu chưa hoàn tất. Kiểm tra kết nối và đồng bộ lại.';
-}
-
-/** @brief Input number rỗng vẫn cho sửa tiếp, không truyền NaN vào thuộc tính value của React. */
-function numberInput(value: number): number | '' {
-  if (Number.isFinite(value)) {
-    return value;
-  }
-  return '';
 }
 
 /**
@@ -256,110 +244,12 @@ function useCatalog(connected: boolean) {
   return { topics, all, catalogError, reload: () => setRevision((value) => value + 1) };
 }
 
-/** @brief Giữ nguyên luồng luyện tập độc lập với bảng sửa phòng. */
-function RoomForm({ busy, message, submit, back, catalog }: {
-  busy: boolean; message: string; submit: (config: RoomConfig) => Promise<void>;
-  back: () => void; catalog: ReturnType<typeof useCatalog>;
-}) {
-  const { topics, all, catalogError, reload } = catalog;
-  const [topic, setTopic] = useState('');
-  const [countInputs, setCountInputs] = useState<(number | '')[]>(['', '', '']);
-  const [practiceSeconds, setPracticeSeconds] = useState(900);
-  const seconds = practiceSeconds;
-  const validDuration = Number.isInteger(seconds) && seconds >= 60 && seconds <= 7200;
-  let selectedTopic: Topic | undefined;
-  if (topic !== '') {
-    selectedTopic = topics.find((item) => item.topic_id === topic);
-  }
-  let available = all;
-  if (topic !== '') {
-    available = selectedTopic?.available ?? null;
-  }
-  const counts = countInputs.map(Number);
-  const total = counts.reduce((sum, count) => sum + count, 0);
-  const amount = [available?.easy ?? 0, available?.medium ?? 0, available?.hard ?? 0];
-  const valid =
-    total >= 1 && total <= 100 && counts.every((count, index) => Number.isInteger(count) && count >= 0 && count <= amount[index]) &&
-    validDuration && available !== null && all !== null;
-  const title = 'Cấu hình luyện tập';
-  const submitLabel = 'Bắt đầu luyện tập';
-
-  /** @brief Cập nhật một mức độ khó từ ô nhập hoặc nút tăng giảm. */
-  function setCount(index: number, value: number | ''): void {
-    setCountInputs((previous) => previous.map((current, at) => {
-      if (at === index) {
-        return value;
-      }
-      return current;
-    }));
-  }
-  /** @brief Không báo thành công từ preview; chỉ gửi draft khi form hợp lệ và chưa có W đang bay. */
-  async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    if (!valid || busy) {
-      return;
-    }
-    let topicId: string | null = null;
-    if (topic !== '') {
-      topicId = topic;
-    }
-    await submit({ topic_id: topicId, easy_count: counts[0], medium_count: counts[1],
-      hard_count: counts[2], duration_seconds: seconds });
-  }
-  const topicField = <div className="field"><label htmlFor="room-topic">Chủ đề</label>
-    <select id="room-topic" name="topic_id" value={topic} onChange={(event) => setTopic(event.target.value)}>
-      <option value="">Tất cả chủ đề</option>
-      {topic !== '' && selectedTopic === undefined && <option value={topic}>Chủ đề không còn khả dụng #{topic}</option>}
-      {topics.map((item) => <option key={item.topic_id} value={item.topic_id}>{item.name}</option>)}
-    </select>
-  </div>;
-  const difficultyFields = <div className="difficulty-grid">
-    {DIFFICULTIES.map(({ level, label }, index) => {
-      const count = counts[index];
-      const max = Math.min(100, amount[index]);
-      const invalidCount = available !== null && (!Number.isInteger(count) || count < 0 || count > max);
-      return <div className="field" data-level={level} key={level}>
-        <label htmlFor={`count-${index}`}>{label}</label>
-        <div className="difficulty-stepper">
-          <input id={`count-${index}`} name={`count_${index}`} type="number" min="0" max={max}
-            placeholder="0" value={countInputs[index]} aria-invalid={invalidCount} aria-describedby={`available-${level}`}
-            onChange={(event) => setCount(index, numberInput(event.currentTarget.valueAsNumber))} />
-        </div>
-        <small id={`available-${level}`}>Có sẵn: {amount[index]} câu</small>
-      </div>;
-    })}
-  </div>;
-  return <section className="room-studio" data-room-setup={false}>
-    <header className="page-heading">
-      <Breadcrumbs onHome={back} current={title} disabled={busy} />
-      <h1>{title}</h1>
-    </header>
-    <p className="muted">Chọn nguồn câu hỏi và phân bổ độ khó.</p>
-    {message && <p role="alert" className="notice error">{message}</p>}
-    {catalogError && <p role="alert">{catalogError} <button className="link" onClick={reload}>Tải lại ngân hàng</button></p>}
-    <button type="button" className="link" disabled={busy} onClick={reload}>Cập nhật ngân hàng</button>
-    {all === null && !catalogError && <p role="status">Đang tải chủ đề và số câu khả dụng…</p>}
-    <form onSubmit={(event) => void save(event)}>
-      <fieldset disabled={busy}>
-        {topicField}
-        <h2>Phân bổ câu hỏi</h2>{difficultyFields}
-        <div className="field"><label htmlFor="room-duration">Thời lượng (giây)</label>
-          <input id="room-duration" name="duration_seconds" type="number" required min="60" max="7200" value={numberInput(practiceSeconds)}
-            onChange={(event) => setPracticeSeconds(event.currentTarget.valueAsNumber)} />
-          <small>Từ 60 đến 7.200 giây. Ví dụ 900 giây = 15 phút.</small></div>
-        <div className="config-summary"><strong>Tổng {total} câu</strong><span>Thời gian {duration(seconds * 1000)}</span></div>
-        <button className="primary" type="submit" disabled={!valid}>{submitLabel}</button>
-      </fieldset>
-    </form>
-  </section>;
-}
-
 /** @brief Dùng lại bước cấu hình đề và catalog cho luyện tập cá nhân. */
 export function PracticeSetup({ busy, message, onStart, onBack }: {
   busy: boolean; message: string; onStart: (config: RoomConfig) => Promise<void>; onBack: () => void;
 }) {
   const catalog = useCatalog(true);
-  return <RoomForm busy={busy} message={message} catalog={catalog} submit={onStart} back={onBack} />;
+  return <PracticeForm busy={busy} message={message} catalog={catalog} submit={onStart} back={onBack} />;
 }
 
 /** @brief Phòng UI chỉ dùng API public; dữ liệu bền, quyền và hạn vẫn do server quyết định. */

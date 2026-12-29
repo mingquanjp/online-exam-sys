@@ -3,6 +3,20 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Reply } from '../../shared/desktop-api';
 
+const symbols = {
+  user: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 8 0 0 1 16 0',
+  id: 'M3 5h18v14H3zM12 10h6m-6 4h4M9 10a1 1 0 1 1-2 0 1 1 0 0 1 2 0M6 15a2 2 0 0 1 4 0',
+  lock: 'M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2M8 10V7a4 4 0 0 1 8 0v3M12 15v2',
+  eye: 'M2 12Q12-4 22 12Q12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  hide: 'M3 3l18 18M9 5q8-1 13 7l-3 4M6 7l-4 5q6 10 14 6M10 10a3 3 0 0 0 4 4',
+  go: 'M4 12h16m-6-6 6 6-6 6',
+};
+
+function AuthIcon({ name }: { name: keyof typeof symbols }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={symbols[name]}/></svg>;
+}
+
 interface AuthFormProps {
   mode: 'login' | 'register';
   connected: boolean;
@@ -110,6 +124,7 @@ export function AuthForm({ mode, connected, initialUsername, onSwitch, onRegiste
     } catch {
       if (active.current) {
         setPassword('');
+        setShown(false);
         setError('Không gửi được yêu cầu. Kiểm tra kết nối ứng dụng rồi thử lại.');
       }
     } finally {
@@ -121,14 +136,14 @@ export function AuthForm({ mode, connected, initialUsername, onSwitch, onRegiste
   }
 
   let title = 'Đăng nhập';
-  let description = 'Chào mừng bạn! Hãy đăng nhập để tiếp tục.';
+  let description = 'Chào mừng bạn trở lại Examdesk.';
   let button = 'Đăng nhập';
   let passwordType = 'password';
   let passwordAutocomplete = 'current-password';
   let toggle = 'Hiện mật khẩu';
   if (register) {
     title = 'Tạo tài khoản';
-    description = 'Tạo tài khoản để tham gia thi và luyện tập cùng lớp.';
+    description = 'Đăng ký để tham gia phòng thi và luyện tập.';
     button = 'Tạo tài khoản';
     passwordAutocomplete = 'new-password';
   }
@@ -140,37 +155,47 @@ export function AuthForm({ mode, connected, initialUsername, onSwitch, onRegiste
     toggle = 'Ẩn mật khẩu';
   }
   return <>
-    <div className="auth-intro"><h1>{title}</h1><p>{description}</p></div>
-    <form ref={form} data-mode={mode} onSubmit={(event) => void submit(event)} noValidate aria-label={title} aria-busy={busy}>
-      {register && <div className="field">
+    <div className="intro-form"><h1>{title}</h1><p>{description}</p></div>
+    <form ref={form} onChange={event => {
+      const input = event.target;
+      if (input instanceof HTMLInputElement) {
+        setErrors(previous => ({ ...previous, [input.name]: '' }));
+        setError('');
+      }
+    }} data-mode={mode} onSubmit={(event) => void submit(event)} noValidate aria-label={title} aria-busy={busy}>
+      {register && <div className="entry">
         <label htmlFor="display-name">Tên hiển thị</label>
-        <input id="display-name" name="display_name" value={displayName} onChange={(event) => setDisplayName(event.target.value)}
-          autoComplete="name" readOnly={busy} required aria-invalid={Boolean(errors.display_name)} aria-describedby="display-name-error" />
-        <span className="field-error" id="display-name-error">{errors.display_name}</span>
+        <div className="input"><AuthIcon name="id"/>
+          <input id="display-name" name="display_name" value={displayName} onChange={(event) => setDisplayName(event.target.value)}
+            placeholder="Nhập họ và tên" autoComplete="name" readOnly={busy} required aria-invalid={Boolean(errors.display_name)} aria-describedby="display-name-error" />
+        </div>
+        <span className="err" id="display-name-error">{errors.display_name}</span>
       </div>}
-      <div className="field">
+      <div className="entry">
         <label htmlFor="username">Tên đăng nhập</label>
-        <input id="username" name="username" value={username} onChange={(event) => setUsername(event.target.value)}
-          autoComplete="username" autoCapitalize="none" spellCheck={false} readOnly={busy} required
-          placeholder="Nhập tên đăng nhập" aria-invalid={Boolean(errors.username)} aria-describedby="username-error" />
-        <span className="field-error" id="username-error">{errors.username}</span>
+        <div className="input"><AuthIcon name="user"/>
+          <input id="username" name="username" value={username} onChange={(event) => setUsername(event.target.value)}
+            autoComplete="username" autoCapitalize="none" spellCheck={false} readOnly={busy} required
+            placeholder="Nhập tên đăng nhập" aria-invalid={Boolean(errors.username)} aria-describedby="username-error" />
+        </div>
+        <span className="err" id="username-error">{errors.username}</span>
       </div>
-      <div className="field">
+      <div className="entry">
         <label htmlFor="password">Mật khẩu</label>
-        <div className="password-input">
+        <div className="input"><AuthIcon name="lock"/>
           <input id="password" name="password" type={passwordType} value={password} onChange={(event) => setPassword(event.target.value)}
             autoComplete={passwordAutocomplete} readOnly={busy} required placeholder="Nhập mật khẩu"
             aria-invalid={Boolean(errors.password)} aria-describedby="password-error" />
-          <button type="button" className="password-toggle" onClick={() => setShown(!shown)} disabled={busy}
-            aria-label={toggle} aria-pressed={shown}>{toggle}</button>
+          <button type="button" onClick={() => setShown(!shown)} disabled={busy}
+            aria-label={toggle} aria-pressed={shown}><AuthIcon name={shown ? 'hide' : 'eye'}/></button>
         </div>
-        <span className="field-error" id="password-error">{errors.password}</span>
+        <span className="err" id="password-error">{errors.password}</span>
       </div>
       {error && <div className="notice error" ref={errorBox} tabIndex={-1} role="alert">{error}</div>}
-      <button className="primary submit" type="submit" aria-label={title} disabled={busy || !connected}>{button}<span aria-hidden="true">→</span></button>
+      <button className="primary" type="submit" aria-label={title} disabled={busy || !connected}>{button}<AuthIcon name="go"/></button>
       {busy && <p className="feedback" role="status">Máy chủ đang xử lý. Vui lòng chờ xác nhận.</p>}
     </form>
-    <div className="switch-auth">
+    <div className="foot">
       {register && <>Đã có tài khoản? <button className="link" disabled={busy} onClick={onSwitch}>Đăng nhập</button></>}
       {!register && <>Chưa có tài khoản? <button className="link" disabled={busy} onClick={onSwitch}>Tạo tài khoản</button></>}
     </div>

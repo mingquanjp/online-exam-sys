@@ -3,7 +3,7 @@
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ClientStatus, CurrentState, RoomConfig } from '../../shared/desktop-api';
-import { AccountShell, AppBrand, type AccountSection } from './account-shell';
+import { AccountShell, type AccountSection } from './account-shell';
 import { AuthForm, authError } from './auth-form';
 import { Exam } from './exam';
 import { QuestionBank } from './question-bank';
@@ -11,8 +11,9 @@ import { useCsvImport, type CsvImportController } from './use-csv-import';
 import { ResultsHistory } from './results';
 import { PracticeSetup, Rooms } from './rooms';
 import { useNotice } from './use-notice';
-import authArt from './assets/auth-art.svg';
+import campus from './assets/auth-campus.svg';
 import './styles.css';
+import './auth.css';
 
 /** @brief Cùng một cách mô tả transport tại màn tài khoản và màn đã xác thực. */
 function connectionText(status: ClientStatus | null): string {
@@ -431,16 +432,17 @@ function App() {
   const canLogoutLocally = status?.bridge === 'READY' &&
     (status.transport === 'RECONNECTING' || status.auth === 'PENDING' ||
       (status.transport === 'DISCONNECTED' && status.server_instance_id !== null));
-  return <div className="auth-page">
-    <header className="auth-header"><AppBrand /><span>THI TRẮC NGHIỆM · NHÓM 4</span></header>
-    <main className="auth-layout" id="main" data-register={mode === 'register'}>
-      <section className="auth-art" aria-label="Giới thiệu Online Exam">
-        <span className="art-tag">Online Exam · Học tập cùng nhau</span>
-        <img src={authArt} alt="" />
-        <h2>Thi và luyện tập<br />theo cách của bạn.</h2>
-        <p>Tham gia phòng thi cùng lớp hoặc tự luyện tập với ngân hàng câu hỏi trên mạng nội bộ.</p>
-      </section>
-      <section className="auth-panel" aria-label="Tài khoản"><div className="auth-inner">
+  const brand = <div className="brand"><svg aria-hidden="true" width="33" height="33" viewBox="0 0 36 36"><path fill="var(--action)" d="M9 3h27l-6 8H3zM8 14h22l-6 8H2zM7 25h23l-6 8H1z"/></svg><strong>Examdesk</strong></div>;
+  return <div id="access16">
+    <main id="main">
+      <aside className="auth-art">
+        {brand}
+        <div className="intro"><h2>Thi cùng lớp.<br/><span>Luyện tập mỗi ngày.</span></h2></div>
+        <img className="campus" src={campus} alt="" />
+      </aside>
+      <section aria-label="Tài khoản">
+        <div className="top">{brand}</div>
+        <div id="content">
         {notice && <div className="notice" role="status">{notice.text}</div>}
         {status?.auth === 'REAUTH_REQUIRED' && <div className="notice" role="status">Phiên cần xác thực lại. Hãy đăng nhập và đồng bộ trạng thái; thao tác chưa xác nhận cần được đối chiếu trước khi gửi lại.</div>}
         <AuthForm key={mode} mode={mode} initialUsername={username} connected={connected}
@@ -457,16 +459,16 @@ function App() {
             setMode('login');
             setNotice({ text: 'Tài khoản đã được tạo. Hãy đăng nhập để tiếp tục.', autoDismiss: true });
           }} />
-        <div className="server-status"><span className="status-dot" data-connected={connected} />
+        </div>
+        <div className={connected ? 'status server-status' : 'status server-status off'}><i aria-hidden="true"/>
           <p role="status">{connectionText(status)}</p>
           {!connected && <button className="link" disabled={!canConnect} onClick={() => void connect()}>{connectionButton}</button>}
         </div>
         {canLogoutLocally &&
           <button className="secondary" onClick={() => setConfirmLocalLogout(true)}>Đăng xuất trên máy này</button>}
         {confirmLocalLogout && <LogoutDialog onCancel={() => setConfirmLocalLogout(false)} onConfirm={() => void logout()} />}
-      </div></section>
+      </section>
     </main>
-    <footer>Thực hành lập trình mạng · Nguyễn Minh Quân &amp; Đặng Hoàng Quân</footer>
   </div>;
 }
 
