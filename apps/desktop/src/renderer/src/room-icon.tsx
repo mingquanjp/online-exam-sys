@@ -1,5 +1,10 @@
 /** @file Biểu tượng dùng chung cho các màn phòng thi. */
 const icons = {
+  eye: <><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></>,
+  upload: <path d="M12 16V3m-5 5 5-5 5 5M3 15v5h18v-5"/>,
+  download: <path d="M12 3v13m-5-5 5 5 5-5M3 15v5h18v-5"/>,
+  monitor: <><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></>,
+  expand: <path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/>,
   books: <path d="M4 4h5v16H4zM12 4h4l5 15-4 1z"/>,
   chart: <path d="M4 20v-6m7 6V8m8 12V3"/>,
   send: <path d="M21 3L3 10l7 4 4 7 7-18ZM10 14L21 3" />,

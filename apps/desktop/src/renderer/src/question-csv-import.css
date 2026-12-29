@@ -1,50 +1,627 @@
-/* Workspace CSV dùng nút, panel, checkbox và phân trang của ngân hàng hiện có. */
-.csv-import h1 { font-size: 29px; margin: 0 0 6px; letter-spacing: -.03em; }
-.csv-import { display: grid; gap: 18px; min-width: 0; }
-.csv-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0; margin: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: white; }
-.csv-steps li { display: flex; align-items: center; gap: 9px; padding: 13px; color: var(--muted); font-size: 13px; }
-.csv-steps li[aria-current], .csv-steps li[data-complete="true"] { color: var(--primary); background: #f1effb; }
-.csv-steps li > span { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; background: #e8e5f5; flex-shrink: 0; }
-.csv-steps li[aria-current] > span { background: var(--primary); color: white; }
-.csv-file { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; background: #f7f6fb; border-radius: 10px; padding: 16px; }
-.csv-file > div { min-width: 0; }
-.csv-file p { font-size: 12px; color: var(--muted); }
-.csv-file-input { display: none; }
-.csv-alert { border: 1px solid #e7d5a9; border-radius: 10px; padding: 14px 18px; background: #fff8e9; font-size: 13px; }
-.csv-alert[data-error="true"] { background: #fff2f2; border-color: #e7baba; color: #9b3146; }
-.csv-alert[data-error="false"] { background: #eaf5ee; border-color: #c9dfd1; color: #286247; }
-.csv-table-heading { padding: 17px 20px; }
-.csv-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.csv-table th, .csv-table td { text-align: left; font-size: 12px; padding: 13px 16px; border-top: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: top; }
-.csv-table th { background: #f3f2f8; color: var(--muted); }
-.csv-table th:first-child { width: 58px; }
-.csv-table th:nth-child(3) { width: 100px; }
-.csv-table th:last-child { width: 80px; }
-.csv-table tr[data-error="true"] { background: #fff8f8; }
-.csv-prompt, .csv-table dd { white-space: pre-wrap; }
-.csv-table details { margin-top: 8px; }
-.csv-table summary { cursor: pointer; color: var(--primary); }
-.csv-table dl { padding: 12px; background: #f6f5fb; border-radius: 8px; }
-.csv-table dl > div { display: flex; gap: 8px; margin-bottom: 6px; }
-.csv-table dd { margin: 0; min-width: 0; }
-.csv-submit { justify-content: flex-end; }
-.csv-submit p { flex: 1; font-size: 12px; color: var(--muted); }
-.csv-progress { gap: 20px; }
-.csv-progress progress { width: 100%; height: 10px; accent-color: var(--primary); }
-.csv-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.csv-metrics > div { border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 6px; }
-.csv-metrics strong { font-size: 28px; }
-.csv-metrics span { font-size: 12px; color: var(--muted); }
-@container account-content (max-width: 780px) {
-  .csv-steps { grid-template-columns: 1fr; }
-  .csv-steps li { padding: 8px 12px; }
-  .csv-table, .csv-table tbody { display: block; }
-  .csv-table thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
-  .csv-table tr { display: grid; grid-template-columns: 45px minmax(0, 1fr); padding: 10px 12px; border-top: 1px solid var(--line); }
-  .csv-table td { display: block; border: 0; padding: 5px; }
-  .csv-table td:nth-child(3), .csv-table td:last-child { grid-column: 2; }
-  .csv-table td:nth-child(3)::before { content: 'Độ khó: '; color: var(--muted); }
-  .csv-table td:last-child::before { content: 'Đáp án: '; color: var(--muted); }
-  .csv-metrics { gap: 8px; }
-  .csv-metrics > div { padding: 11px; }
+/* Giao diện quản trị Examdesk */
+#examdesk[data-screen="exam"] #published.bank {
+  &.import19 {
+    height: auto;
+    min-height: 100dvh;
+    max-width: 1370px;
+  }
+  &.import19 .bank-view {
+    display: block;
+    --cp: clamp(20px,2vw,32px);
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  &.import19 .l-top [data-do=home] {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+    width: auto;
+    font-size: 14px;
+  }
+  &.import19 .l-top [data-do=home] svg {
+    width: 17px;
+    height: 17px;
+  }
+  &.import19 .bank-view .l-hero {
+    margin: clamp(14px,2.3vh,26px) 0 clamp(18px,2.8vh,31px);
+  }
+  &.import19 .bank-view .vbtn {
+    min-height: 42px;
+  }
+  .cgrid {
+    display: grid;
+    grid-template-columns: minmax(0,1.62fr) minmax(325px,1fr);
+    gap: clamp(16px,1.7vw,26px);
+    align-items: start;
+  }
+  .csteps,.cstep,.crow,.cbuttons,.ccheck,.cactions,.cicon,.cfile,.ctabs,.csummary,.cinline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .csteps {
+    margin-bottom: clamp(18px,2.8vh,30px);
+    gap: 20px;
+  }
+  .csteps>i {
+    flex: 1;
+    height: 1px;
+    background: #cedbec;
+  }
+  .cstep {
+    font-size: 14px;
+    color: var(--muted);
+    font-weight: 530;
+    white-space: nowrap;
+  }
+  .cstep b,.cicon {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: #e7eef8;
+    color: var(--muted);
+    font-weight: 630;
+  }
+  .cstep.now {
+    color: var(--accent);
+    font-weight: 650;
+  }
+  .cstep.now b {
+    background: var(--action);
+    color: white;
+  }
+  .cstep.past b {
+    color: #077655;
+    background: #d8f4e9;
+  }
+  .cpad {
+    padding: var(--cp);
+  }
+  & .cbox h2 {
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -.027em;
+  }
+  .cbox .bselect {
+    margin: 9px 0 16px;
+  }
+  .cbox .bselect select {
+    min-height: 45px;
+    font-size: 15px;
+  }
+  .cbox label,.ctext {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.5;
+  }
+  .ccheck {
+    cursor: pointer;
+    font-size: 14px!important;
+    color: var(--sub);
+    font-weight: 480!important;
+    gap: 10px;
+  }
+  .ccheck input {
+    width: 17px;
+    height: 17px;
+    accent-color: var(--action);
+    margin: 0;
+    cursor: pointer;
+    flex: none;
+  }
+  .csection {
+    margin-top: var(--cp);
+    border-top: 1px solid var(--line);
+    padding-top: calc(var(--cp) - 4px);
+  }
+  .crow,.cactions,.csummary {
+    justify-content: space-between;
+  }
+  .clink {
+    font-size: 14px;
+    color: var(--action);
+    font-weight: 585;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .clink:hover {
+    text-decoration: underline;
+  }
+  .cdrop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    justify-content: center;
+    width: 100%;
+    gap: 6px;
+    border: 1.5px dashed #a6bee5;
+    background: #f6f9ff;
+    border-radius: 14px;
+    margin-top: 12px;
+    min-height: clamp(176px,24vh,245px);
+    padding: 20px 12px;
+    font-size: 15px;
+  }
+  .cdrop:hover,.cdrop.over {
+    background: var(--wash);
+    border-color: var(--action);
+  }
+  .cdrop strong {
+    font-size: 16px;
+    font-weight: 610;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+  .cdrop .cicon {
+    width: 46px;
+    height: 46px;
+    border-radius: 13px;
+    color: var(--action);
+    background: #e5eeff;
+    margin-bottom: 5px;
+  }
+  .bank-view .cdrop svg {
+    width: 24px;
+    height: 24px;
+  }
+  .cmuted,.cbox p {
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+  .cdrop .caction {
+    color: var(--action);
+    font-weight: 590;
+    font-size: 14px;
+    margin-top: 3px;
+  }
+  .cactions {
+    padding: 16px var(--cp);
+    background: var(--foot);
+    border-top: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  .cactions .vbtn {
+    min-width: 100px;
+  }
+  .cactions .vbtn.navy {
+    padding-inline: 20px;
+  }
+  .cbox .balert {
+    margin: 12px 0 0;
+    overflow-wrap: anywhere;
+  }
+  .cguide h2 {
+    margin-bottom: 10px;
+  }
+  .cguide .sample19 {
+    margin-top: 19px;
+    width: 100%;
+  }
+  .cshell {
+    border: 1px solid #cfdfed;
+    border-radius: 11px;
+    overflow: hidden;
+    margin: 19px 0;
+    background: white;
+  }
+  .cshell table {
+    width: 100%;
+    font-variant-numeric: tabular-nums;
+    color: var(--sub);
+    text-align: center;
+    font-size: 12px;
+    border-spacing: 0;
+  }
+  .cshell :is(th,td) {
+    padding: 9px 3px;
+    border-right: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    font-weight: 500;
+  }
+  .cshell tr:last-child td {
+    border-bottom: 0;
+  }
+  .cshell tr>:last-child {
+    border-right: 0;
+  }
+  .cshell th {
+    background: #e8f6f0;
+    color: #116b52;
+    font-weight: 650;
+  }
+  .cshell tr>:first-child {
+    text-align: left;
+    padding-left: 10px;
+  }
+  .cguide ul {
+    padding: 0;
+    list-style: none;
+    margin: 0;
+    display: grid;
+    gap: 11px;
+  }
+  .cguide li {
+    display: flex;
+    gap: 8px;
+    font-size: 14px;
+    color: var(--sub);
+    line-height: 1.5;
+  }
+  .cguide li svg {
+    color: #10826a;
+    margin-top: 2px;
+  }
+  .cguide .crow {
+    margin-bottom: 10px;
+    justify-content: flex-start;
+  }
+  .cguide .crow h2 {
+    margin: 0;
+  }
+  .cguide .cicon {
+    border-radius: 9px;
+    color: #08765d;
+    background: #e6f6f0;
+  }
+  .cinline {
+    display: inline-flex;
+    gap: 7px;
+    font-size: 13px;
+    color: var(--muted);
+    margin-top: 15px;
+  }
+  .csummary {
+    padding: 18px var(--cp);
+    flex-wrap: wrap;
+  }
+  .csummary strong {
+    font-size: 16px;
+    font-weight: 630;
+    overflow-wrap: anywhere;
+  }
+  .cfile {
+    min-width: 0;
+    max-width: 100%;
+    gap: 13px;
+  }
+  .cfile .cicon {
+    border-radius: 11px;
+    width: 42px;
+    height: 42px;
+    background: #e5f5ee;
+    color: #0c7659;
+    flex: none;
+  }
+  .ctabs {
+    gap: 4px;
+    background: #eff4fa;
+    border-radius: 11px;
+    padding: 4px;
+  }
+  .ctabs button {
+    font-size: 13px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    color: var(--muted);
+    font-weight: 560;
+  }
+  .ctabs button[aria-pressed=true] {
+    background: white;
+    box-shadow: 0 1px 4px #213f6415;
+    color: var(--accent);
+  }
+  .ctabs button.bad19 {
+    color: #b03b3b;
+  }
+  .cquestion {
+    border-top: 1px solid var(--line);
+  }
+  .cquestion summary {
+    display: grid;
+    grid-template-columns: 42px minmax(0,1fr) 105px 110px 20px;
+    gap: 13px;
+    padding: 15px var(--cp);
+    align-items: center;
+    cursor: pointer;
+    list-style: none;
+    font-weight: 530;
+    font-size: 14px;
+  }
+  .cquestion summary:hover,.cquestion[open] summary {
+    background: #f6f9fe;
+  }
+  .cquestion[open] summary>svg {
+    transform: rotate(180deg);
+  }
+  .cquestion summary::-webkit-details-marker {
+    display: none;
+  }
+  .cquestion summary .cbody {
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  .cquestion[open] summary .cbody {
+    display: block;
+    white-space: pre-wrap;
+  }
+  .cquestion summary .blevel {
+    justify-self: start;
+  }
+  .cquestion summary .cinline {
+    margin: 0;
+    color: #08775b;
+  }
+  .cquestion .banswer {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .cquestion .banswer span {
+    min-width: 0;
+    white-space: pre-wrap;
+  }
+  .coptions {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 10px;
+    padding: 14px var(--cp);
+    font-size: 14px;
+  }
+  .cerr,.cquestion summary .fail19 {
+    color: #b0333d;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .cerr {
+    display: block;
+    margin-top: 4px;
+  }
+  .cbox .bpage {
+    padding-inline: var(--cp);
+  }
+  &.import19 .bank-view .bpage .vbtn {
+    min-height: 34px;
+  }
+  .cbox .cactions .cmsg {
+    font-size: 13px;
+    color: var(--muted);
+    max-width: 510px;
+    flex: 1;
+    min-width: 165px;
+  }
+  .cresults {
+    max-width: 860px;
+    margin: auto;
+  }
+  .cresults progress {
+    display: block;
+    appearance: none;
+    width: 100%;
+    height: 10px;
+    border: none;
+    border-radius: 20px;
+    overflow: hidden;
+    background: #e3ecf8;
+    margin: 23px 0;
+  }
+  .cresults progress::-webkit-progress-bar {
+    background: #e3ecf8;
+  }
+  .cresults progress::-webkit-progress-value {
+    background: var(--action);
+  }
+  .cresults.done progress::-webkit-progress-value {
+    background: #0b8e6a;
+  }
+  .cmetrics {
+    display: grid;
+    grid-template-columns: repeat(3,1fr);
+    margin: 22px 0;
+    text-align: center;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .cmetrics b {
+    display: block;
+    font-size: 30px;
+    color: var(--ink);
+    letter-spacing: -.04em;
+  }
+  .cmetrics>div+div {
+    border-left: 1px solid var(--line);
+  }
+  .cresults .cactions {
+    justify-content: flex-end;
+  }
+  .cresults .cactions:empty {
+    display: none;
+  }
+  @media(max-width:1030px) {
+    .cgrid {
+      grid-template-columns: minmax(0,1.35fr) minmax(303px,1fr);
+    }
+    .cstep {
+      font-size: 13px;
+    }
+    .csteps {
+      gap: 12px;
+    }
+    .cshell table {
+      font-size: 11px;
+    }
+    .cguide li {
+      font-size: 13px;
+    }
+  }
+  @media(max-width:840px) {
+    .cgrid {
+      grid-template-columns: 1fr;
+    }
+    .csteps {
+      gap: 9px;
+    }
+    .cstep {
+      gap: 6px;
+    }
+    .cstep b {
+      width: 26px;
+      height: 26px;
+    }
+    .cquestion summary {
+      grid-template-columns: 30px minmax(0,1fr) 90px 19px;
+      gap: 8px;
+    }
+    .cquestion summary .blevel {
+      display: none;
+    }
+    &.import19 .bank-view .l-hero {
+      gap: 10px;
+    }
+    .coptions {
+      grid-template-columns: 1fr;
+    }
+    .cbox .bpage {
+      position: static;
+    }
+    &.import19 .l-top .l-flex>span {
+      display: none!important;
+    }
+  }
+  @media(max-width:620px) {
+    &.import19 .bank-view {
+      --cp: 16px;
+    }
+    .csteps {
+      gap: 7px;
+    }
+    .cstep {
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+    }
+    .csteps>i {
+      margin-top: -20px;
+    }
+    .cbuttons,.cactions,.csummary {
+      flex-wrap: wrap;
+    }
+    .cactions .vbtn {
+      min-width: auto;
+    }
+    .cactions .vbtn.navy {
+      padding-inline: 12px;
+    }
+    .cstep .long19 {
+      display: none;
+    }
+    .cquestion summary {
+      grid-template-columns: 28px 1fr 16px;
+    }
+    .cquestion summary .cinline {
+      grid-column: 2;
+      grid-row: 2;
+    }
+    .cquestion summary>svg {
+      grid-column: 3;
+      grid-row: 1;
+    }
+    .cmetrics {
+      font-size: 12px;
+    }
+    .cmetrics b {
+      font-size: 24px;
+    }
+    .cmetrics>div {
+      padding-inline: 5px;
+    }
+    .cbox .cactions .cmsg {
+      min-width: 100%;
+    }
+    .cguide .cshell table {
+      font-size: 11px;
+    }
+    .cbox .cactions .cmsg+button {
+      width: 100%;
+    }
+    .cbox .cactions .cmsg+.cbuttons {
+      width: 100%;
+      justify-content: space-between;
+    }
+    &.import19 .l-top [data-do=home] {
+      font-size: 12px;
+    }
+    &.import19 .bank-view .vbtn {
+      font-size: 13px;
+    }
+    .ctabs button {
+      padding: 7px 9px;
+    }
+  }
+  .coptions span {
+    overflow-wrap: anywhere;
+  }
+  .cquestion summary .cbody:has(.cerr) {
+    display: block;
+    overflow: visible;
+  }
+  .cquestion summary .cerr {
+    white-space: normal;
+  }
+  @media(max-width:620px) {
+    .cquestion summary>span:nth-child(3) {
+      display: none;
+    }
+    .cquestion summary {
+      gap: 5px;
+    }
+    .cstep {
+      gap: 6px;
+    }
+    .cactions .cbuttons {
+      gap: 5px;
+    }
+    .cbox .cactions .cbuttons .vbtn {
+      padding-inline: 9px;
+    }
+  }
+  .csv-alert {
+    margin: 12px 0;
+    overflow-wrap: anywhere;
+  }
+  .cbody {
+    overflow-wrap: anywhere;
+  }
+  .cresults strong {
+    font-size: 22px;
+    display: block;
+  }
+  .cresults .cactions {
+    margin-block: 18px;
+  }
+  .csummary .bselect {
+    max-width: 260px;
+    margin: 0;
+  }
+  .cactions {
+    gap: 12px;
+  }
+  .cactions .vbtn {
+    white-space: normal;
+  }
+  .cshell th {
+    overflow-wrap: anywhere;
+  }
+  .cbox .cdrop {
+    overflow-wrap: anywhere;
+  }
 }

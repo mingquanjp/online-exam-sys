@@ -53,7 +53,7 @@ async function checkResponsive(window, name, selectors = []) {
           const rect = nav.getBoundingClientRect();
           const title = nav.closest('header')?.querySelector('h1');
           const titleRect = title?.getBoundingClientRect();
-          return { labels: [...nav.querySelectorAll('button')].map(button => button.textContent.trim()),
+          return { admin: Boolean(nav.closest(".bank")), labels: [...nav.querySelectorAll('button')].map(button => button.textContent.trim()),
             current: [...nav.querySelectorAll('[aria-current="page"]')].map(element => element.textContent.trim()),
             label: nav.getAttribute('aria-label'), left: rect.left, bottom: rect.bottom,
             titleLeft: titleRect?.left, titleTop: titleRect?.top,
@@ -289,7 +289,7 @@ async function checkResponsive(window, name, selectors = []) {
       for (const breadcrumb of layout.breadcrumbs) {
         assert.equal(breadcrumb.label, 'Đường dẫn trang', `${context}: named navigation landmark`);
         let homeLabel = 'Phòng thi';
-        if (layout.accountLayout?.role === 'ADMIN') {
+        if (breadcrumb.admin || layout.accountLayout?.role === "ADMIN") {
           homeLabel = 'Ngân hàng câu hỏi';
         }
         assert.equal(breadcrumb.labels[0], homeLabel, `${context}: direct home shortcut follows the role`);

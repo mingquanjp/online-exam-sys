@@ -2,9 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { AdminTopic, DesktopAPI, Difficulty, Page, PendingOperation, QuestionDraft, QuestionFilter, QuestionListItem, Reply } from '../../shared/desktop-api';
-import { BankEditorForm, difficultyLabels, type BankEditor } from './bank-editor';
+import { BankEditorForm, type BankEditor } from './bank-editor';
 import { useNotice } from './use-notice';
-import { Breadcrumbs, type BreadcrumbLink } from './breadcrumbs';
+import { BankShell, BankList, BankDialog, difficultyLabels } from './bank-parts';
+import { Icon } from './room-icon';
+import type { BreadcrumbLink } from './breadcrumbs';
 import './question-bank.css';
 import { QuestionCsvImport } from './question-csv-import';
 import type { CsvImportController } from './use-csv-import';
@@ -34,7 +36,7 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
   const [topicError, setTopicError] = useState(false);
   const [showTopics, setShowTopics] = useState(false);
   const [topicStatus, setTopicStatus] = useState('');
-  const [topicLimit, setTopicLimit] = useState(20);
+  const [requestedTopicPage, setTopicPage] = useState(1);
   const [editor, setEditor] = useState<BankEditor | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -42,7 +44,9 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
   const [saveError, setSaveError] = useState('');
   const [pending, setPending] = useState<PendingOperation | null>(null);
   const revision = useRef(0);
-  const list = useRef<HTMLElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [discard, setDiscard] = useState<boolean | null>(null);
+  const dirty = useRef(false);
   const savedScroll = useRef<number | null>(0);
 
   useEffect(() => {
@@ -133,9 +137,14 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
   useEffect(() => {
     if (editor === null && !showTopics) {
       if (savedScroll.current === null) {
-        list.current?.scrollIntoView({ block: 'start' });
+        list.current?.scrollTo(0, 0);
+        window.scrollTo(0, 0);
       } else {
-        window.scrollTo({ top: savedScroll.current });
+        if (list.current && list.current.scrollHeight > list.current.clientHeight) {
+          list.current.scrollTop = savedScroll.current;
+        } else {
+          window.scrollTo({ top: savedScroll.current });
+        }
       }
     } else {
       window.scrollTo({ top: 0 });
@@ -207,8 +216,9 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
       return;
     }
     if (list.current !== null) {
-      savedScroll.current = window.scrollY;
+      savedScroll.current = list.current.scrollTop || window.scrollY;
     }
+    dirty.current = false;
     setEditor(next);
     setConflict(false);
     setSaveError('');
@@ -312,9 +322,27 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
   const rows = page?.items ?? [];
   const firstRow = (cursors.length - 1) * BANK_PAGE_SIZE + 1;
   const listedTopics = topics.filter((topic) => topicStatus === '' || String(topic.active) === topicStatus);
-  const names = new Map(topics.map(({ topic_id, name }) => [topic_id, name]));
+  const topicPage = Math.min(Math.max(1, Math.ceil(listedTopics.length / BANK_PAGE_SIZE)), requestedTopicPage);
+  const offset = (topicPage - 1) * BANK_PAGE_SIZE;
+  const visibleTopics = listedTopics.slice(offset, offset + BANK_PAGE_SIZE);
+  /** @brief Chặn rời form khi đang ghi, xác nhận trước khi bỏ nội dung đã thay đổi. */
+  function navigate(toTopics: boolean) {
+    if (saving) {
+      return;
+    }
+    if (editor && dirty.current) {
+      setDiscard(toTopics);
+      return;
+    }
+    openEditor(null);
+    setShowTopics(toTopics);
+  }
+  /** @brief Chuyển dòng sang đúng dạng bản nháp. */
+  function edit(item: AdminTopic | QuestionListItem) {
+    openEditor('prompt' in item ? { kind: 'question', item } : { kind: 'topic', item });
+  }
   const breadcrumbParents: BreadcrumbLink[] = [];
-  let breadcrumbCurrent = 'Ngân hàng câu hỏi';
+  let breadcrumbCurrent = 'Câu hỏi';
   if (showTopics || editor !== null) {
     breadcrumbCurrent = 'Chủ đề';
   }
@@ -323,7 +351,7 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
     let action = 'Thêm';
     if (editor.kind === 'topic') {
       target = 'chủ đề';
-      breadcrumbParents.push({ label: 'Chủ đề', onClick: () => openEditor(null) });
+      breadcrumbParents.push({ label: 'Chủ đề', onClick: () => navigate(true) });
     }
     if (editor.item !== null) {
       action = 'Sửa';
@@ -332,40 +360,37 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
   }
 
   if (csvImport.state !== null) {
-    return <section className="bank">
-      <QuestionCsvImport controller={csvImport} topics={topics} onClose={() => {
-        csvImport.reset();
-        reload();
-      }} />
-    </section>;
+    return <QuestionCsvImport controller={csvImport} topics={topics} onClose={toTopics => {
+      csvImport.reset();
+      setShowTopics(toTopics);
+      reload();
+    }}/>;
   }
 
   return (
-    <section className="bank" aria-labelledby="bank-title">
-      <header className="bank-heading">
-        {(showTopics || editor !== null) && <Breadcrumbs homeLabel="Ngân hàng câu hỏi" onHome={() => {
-          openEditor(null);
-          setShowTopics(false);
-        }} parents={breadcrumbParents} current={breadcrumbCurrent} disabled={saving} />}
-        <h1 id="bank-title">Ngân hàng câu hỏi</h1>
-        <p>Tra cứu nội dung và nguồn câu hỏi cho các bài thi.</p>
-      </header>
-      <div className="bank-notice">
-        <span className="bank-notice-icon" aria-hidden="true">▤</span>
-        <div><strong>Giữ nguyên đề đã phát</strong><p>Thay đổi ngân hàng chỉ áp dụng cho lần sinh đề tiếp theo. Đề đã phát và điểm đã chấm giữ nguyên.</p></div>
-      </div>
-
-      {notice && <p role="status">{notice.text}</p>}
+    <BankShell mode={editor ? 'writing' : ''} topics={showTopics} busy={saving} navigate={navigate}
+      parents={breadcrumbParents} current={breadcrumbCurrent}>
+      {discard !== null && <BankDialog title="Bỏ thay đổi?" variant="confirm" close={() => setDiscard(null)}>
+        <div className="popbody">Nội dung chưa lưu sẽ bị mất.</div>
+        <div className="popactions"><button className="vbtn" onClick={() => setDiscard(null)}>Ở lại</button>
+          <button className="vbtn navy" onClick={() => {
+            dirty.current = false;
+            navigate(discard);
+            setDiscard(null);
+          }}>Bỏ thay đổi</button></div>
+      </BankDialog>}
+      {notice && <p className="balert" role="status">{notice.text}</p>}
       {saveError && <p className="bank-topic-error" role="alert">{saveError}</p>}
       {pending?.status === 'UNKNOWN' && <div className="bank-actions">
         <p role="status">Có thao tác quản trị chưa xác nhận.</p>
-        <button className="bank-button" disabled={saving} onClick={() => void checkReceipt()}>Kiểm tra biên nhận</button>
+        <button className="vbtn" disabled={saving} onClick={() => void checkReceipt()}>Kiểm tra biên nhận</button>
       </div>}
       {editor !== null && <>
-        {conflict && <button className="bank-button" disabled={saving}
+        {conflict && <button className="vbtn" disabled={saving}
           onClick={() => void loadLatest()}>Tải bản mới</button>}
         <BankEditorForm key={editor.item?.version ?? 'new'} editor={editor} topics={topics}
-          locked={saving || conflict || pending !== null} onCancel={() => openEditor(null)}
+          locked={saving || conflict || pending !== null} onCancel={() => navigate(showTopics)} onDirty={value => { dirty.current = value; }}
+          initialTopic={query.topic_id ?? ''} initialDifficulty={query.difficulty ?? 'EASY'}
           onSaveTopic={(name, active) => {
             if (editor.kind !== 'topic') {
               return;
@@ -389,60 +414,38 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
             }
           }} />
       </>}
-      {editor === null && showTopics && <section className="bank-panel bank-editor" aria-labelledby="topics-title">
-        <div className="bank-controls-heading"><h2 id="topics-title">Danh sách chủ đề</h2>
-          <div className="bank-actions">
-            <button className="bank-button primary" disabled={pending !== null}
-              onClick={() => openEditor({ kind: 'topic', item: null })}>Thêm chủ đề</button>
+      {!editor && <>
+        <header className="l-hero">
+          <h1 id="question-list-title">{showTopics ? 'Quản lý chủ đề' : 'Ngân hàng câu hỏi'}</h1>
+          <div className="bank-actions bflex">
+            {!showTopics && <button className="vbtn" disabled={busy || pending !== null || topicError || !topics.length}
+              onClick={csvImport.open}><Icon name="upload"/>Nhập CSV</button>}
+            <button className="vbtn navy" disabled={busy || pending !== null || (!showTopics && !topics.length)}
+              onClick={() => openEditor(showTopics ? { kind: 'topic', item: null } : { kind: 'question', item: null })}>
+              <Icon name="plus"/>{showTopics ? 'Thêm chủ đề' : 'Thêm câu hỏi'}</button>
           </div>
-        </div>
-        <label>Trạng thái chủ đề<select value={topicStatus} onChange={(event) => {
-          setTopicStatus(event.target.value);
-          setTopicLimit(20);
-        }}>
-          <option value="">Tất cả trạng thái</option><option value="true">Đang dùng</option><option value="false">Ngừng dùng</option>
-        </select></label>
-        {topicError && <div role="alert">Chưa tải được chủ đề. <button className="bank-button" onClick={reload}>Thử lại</button></div>}
-        {!topicError && listedTopics.length === 0 && <p>Chưa có chủ đề phù hợp.</p>}
-        <ul className="bank-topic-list">{listedTopics.slice(0, topicLimit).map((item) => <li key={item.topic_id}>
-          <div><strong>{item.name}</strong><p>{item.active ? 'Đang dùng' : 'Ngừng dùng'}</p></div>
-          <button className="bank-button" disabled={pending !== null} aria-label={'Sửa chủ đề ' + item.name}
-            onClick={() => openEditor({ kind: 'topic', item })}>Sửa</button>
-        </li>)}</ul>
-        {listedTopics.length > topicLimit && <button className="bank-button"
-          onClick={() => setTopicLimit(topicLimit + 20)}>Xem thêm</button>}
-      </section>}
-      {editor === null && !showTopics && <section ref={list} className="bank-panel" aria-labelledby="question-list-title">
-        <div className="bank-controls">
-          <div className="bank-controls-heading">
-            <div><h2 id="question-list-title">Danh sách câu hỏi</h2><p>Lọc nội dung theo chủ đề, độ khó và trạng thái sử dụng.</p></div>
-            <div className="bank-actions">
-              <button className="bank-button" disabled={busy} onClick={() => {
-                savedScroll.current = window.scrollY;
-                setShowTopics(true);
-              }}>Quản lý chủ đề</button>
-              <button className="bank-button" disabled={busy || pending !== null || topicError || topics.length === 0}
-                onClick={csvImport.open}>Nhập CSV</button>
-              <button className="bank-button primary" disabled={busy || pending !== null || topics.length === 0}
-                onClick={() => openEditor({ kind: 'question', item: null })}>Thêm câu hỏi</button>
-              <button type="button" className="bank-button bank-refresh" aria-label="Làm mới" onClick={reload} disabled={busy}><span aria-hidden="true">↻</span> Làm mới</button>
-            </div>
-          </div>
-          <div className="bank-filters">
-            <label>Chủ đề
-              <select name="bank_topic" value={query.topic_id ?? ''} onChange={(event) => read({ ...query, topic_id: event.target.value || null })}>
+        </header>
+        <section className="l-box bbox" aria-labelledby="question-list-title">
+          <div className="bbar">
+            <div className="bank-filters btools">
+              {showTopics ? <>
+                <label className="bselect"><select aria-label="Trạng thái chủ đề" value={topicStatus}
+                  onChange={event => { setTopicStatus(event.target.value); setTopicPage(1); }}>
+                  <option value="">Tất cả trạng thái</option><option value="true">Đang dùng</option>
+                  <option value="false">Ngừng dùng</option>
+                </select><Icon name="down"/></label>
+                <button className="breset" disabled={!topicStatus} onClick={() => { setTopicStatus(''); setTopicPage(1); }}>
+                  <Icon name="x"/>Xóa bộ lọc</button>
+              </> : <>
+            <label className="bselect"><select aria-label="Chủ đề" name="bank_topic" value={query.topic_id ?? ''} onChange={(event) => read({ ...query, topic_id: event.target.value || null })}>
                 <option value="">Tất cả chủ đề</option>
                 {topics.map((topic) => <option key={topic.topic_id} value={topic.topic_id}>{topic.name}</option>)}
-              </select>
-            </label>
-            <label>Độ khó
-              <select name="bank_difficulty" value={query.difficulty ?? ''} onChange={(event) => read({ ...query, difficulty: (event.target.value || null) as Difficulty | null })}>
+              </select><Icon name="down"/></label>
+            <label className="bselect"><select aria-label="Độ khó" name="bank_difficulty" value={query.difficulty ?? ''} onChange={(event) => read({ ...query, difficulty: (event.target.value || null) as Difficulty | null })}>
                 <option value="">Tất cả độ khó</option>
                 {Object.entries(difficultyLabels).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-              </select>
-            </label>
-            <label>Trạng thái
-              <select name="bank_active" value={String(query.active ?? '')} onChange={(event) => {
+              </select><Icon name="down"/></label>
+            <label className="bselect"><select aria-label="Trạng thái" name="bank_active" value={String(query.active ?? '')} onChange={(event) => {
                 const value = event.target.value;
                 let active: boolean | null = null;
                 if (value !== '') {
@@ -453,47 +456,53 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
                 <option value="">Tất cả trạng thái</option>
                 <option value="true">Cho phép sử dụng</option>
                 <option value="false">Tạm ngừng sử dụng</option>
-              </select>
-            </label>
-            <button type="button" className="bank-button bank-clear" disabled={!filtered} onClick={() => read(allFilters)}>Xóa bộ lọc</button>
+              </select><Icon name="down"/></label>
+            <button type="button" className="breset" disabled={!filtered} onClick={() => read(allFilters)}><Icon name="x"/>Xóa bộ lọc</button>
+              </>}
+            </div>
+            <button className="bico" aria-label="Làm mới" title="Làm mới" disabled={busy} onClick={reload}><Icon name="refresh"/></button>
           </div>
-          {topicError && <p className="bank-topic-error" role="status">Chưa tải được danh sách chủ đề. Chọn Làm mới để thử lại.</p>}
+          {topicError && <p className="balert" role="alert">Chưa tải được chủ đề. <button onClick={reload}>Thử lại</button></p>}
+          {showTopics ? <>
+            <div className="bscroll" tabIndex={0} key={topicPage}>
+              {visibleTopics.length ? <BankList rows={[]} topics={topics} topicList={visibleTopics} locked={pending !== null} edit={edit}
+                filterTopic={id => {
+                  setShowTopics(false);
+                  read({ ...allFilters, topic_id: id });
+                }}/>
+                : <p className="bempty">Chưa có chủ đề phù hợp.</p>}
+            </div>
+            <div className="bpage"><span>{listedTopics.length} chủ đề</span><nav className="bflex">
+              <button className="vbtn" disabled={!offset} onClick={() => setTopicPage(topicPage - 1)}>Trang trước</button>
+              <b>Trang {topicPage}</b>
+              <button className="vbtn" disabled={offset + BANK_PAGE_SIZE >= listedTopics.length} onClick={() => setTopicPage(topicPage + 1)}>Trang tiếp</button>
+            </nav></div>
+          </> : <>
+        <div ref={list} className="bank-list bscroll" tabIndex={0} aria-busy={busy}>
+          {rows.length > 0 && <BankList rows={rows} topics={topics} locked={busy || pending !== null} edit={edit}/>}
+          {busy && rows.length === 0 && <p className="bempty" role="status">Đang tải câu hỏi…</p>}
+          {!busy && !error && rows.length === 0 && <p className="bempty">{filtered ? 'Không có câu hỏi khớp bộ lọc.' : 'Chưa có câu hỏi.'}</p>}
         </div>
-
-        <div className="bank-list" aria-busy={busy}>
-          {rows.length > 0 && <table className="bank-table" aria-label="Danh sách câu hỏi" role="table">
-            <thead role="rowgroup"><tr role="row"><th scope="col">Nội dung câu hỏi</th><th scope="col">Chủ đề</th><th scope="col">Độ khó</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
-            <tbody role="rowgroup">{rows.map((item) => (
-              <tr key={item.question_id} role="row">
-                <td role="cell" className="bank-question"><span className="bank-question-icon" aria-hidden="true">▤</span><div><span className="bank-id">#{item.question_id.padStart(3, '0')}</span><p>{item.prompt}</p></div></td>
-                <td role="cell" className="bank-topic"><span aria-hidden="true" />{names.get(item.topic_id) ?? `Chủ đề #${item.topic_id}`}</td>
-                <td role="cell" className="bank-difficulty"><span className={`bank-chip ${item.difficulty.toLowerCase()}`}>{difficultyLabels[item.difficulty]}</span></td>
-                <td role="cell" className="bank-activity"><span className={`bank-chip ${item.active ? 'active' : 'inactive'}`}>{item.active ? 'Cho phép sử dụng' : 'Tạm ngừng sử dụng'}</span></td>
-                <td role="cell"><button className="bank-button" disabled={busy || pending !== null}
-                  aria-label={'Sửa câu hỏi ' + item.question_id} onClick={() => openEditor({ kind: 'question', item })}>Sửa</button></td>
-              </tr>
-            ))}</tbody>
-          </table>}
-          {busy && rows.length === 0 && <p className="bank-message" role="status">Đang tải câu hỏi…</p>}
-          {!busy && !error && rows.length === 0 && <p className="bank-message">{filtered ? 'Không có câu hỏi khớp bộ lọc.' : 'Chưa có câu hỏi.'}</p>}
-        </div>
-        {error && <div className="bank-message" role="alert"><p>{error}</p><button type="button" className="bank-button" disabled={busy}
+        {error && <div className="balert bline" role="alert"><p>{error}</p><button type="button" className="vbtn" disabled={busy}
           onClick={() => read(query, request.cursors, request.scrollTop)}>Thử lại</button></div>}
-        <div className="bank-pagination">
+        <div className="bank-pagination bpage">
           <p role="status" aria-live="polite" aria-atomic="true">
             {busy && <span>Đang tải… · </span>}
             {page !== null && rows.length > 0 && <span>Đang xem {firstRow}–{firstRow + rows.length - 1} · </span>}
             {page !== null && rows.length === 0 && <span>0 câu · </span>}
             Tối đa {BANK_PAGE_SIZE} câu/trang
           </p>
-          <nav className="list-pagination" aria-label="Phân trang ngân hàng câu hỏi">
-            <button type="button" className="bank-button" disabled={busy || page === null || cursors.length === 1} onClick={() => changePage('previous')}>Trang trước</button>
+          <nav className="bflex" aria-label="Phân trang ngân hàng câu hỏi">
+            <button type="button" className="vbtn" disabled={busy || page === null || cursors.length === 1} onClick={() => changePage('previous')}>Trang trước</button>
             <span aria-current="page">Trang {cursors.length}</span>
-            <button type="button" className="bank-button" disabled={busy || !page?.has_more} onClick={() => changePage('next')}>Trang tiếp</button>
+            <button type="button" className="vbtn" disabled={busy || !page?.has_more} onClick={() => changePage('next')}>Trang tiếp</button>
           </nav>
         </div>
-      </section>}
-    </section>
+          </>}
+        </section>
+        <div className="bnote"><Icon name="info"/>Thay đổi chỉ áp dụng cho đề mới. Đề đã phát và điểm đã chấm được giữ nguyên.</div>
+      </>}
+    </BankShell>
   );
 }
 
