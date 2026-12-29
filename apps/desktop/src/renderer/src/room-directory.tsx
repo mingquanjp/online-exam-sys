@@ -172,8 +172,8 @@ export function RoomDirectory(props: Props) {
  * @param props Điều hướng về danh sách và khóa thao tác khi chờ phản hồi.
  * @return Sidebar dùng AccountControls hiện có, không tạo phiên hoặc API mới.
  */
-export function RoomSidebar({ home, busy, setMobile, practice = false, history = false, admin }: {
-  home: () => void; busy: boolean; practice?: boolean; history?: boolean; admin?: { topics: boolean; open(topics: boolean): void }; setMobile: (open: boolean) => void;
+export function RoomSidebar({ home, busy, logoutBusy = busy, setMobile, practice = false, history = false, admin }: {
+  home: () => void; busy: boolean; logoutBusy?: boolean; practice?: boolean; history?: boolean; admin?: { topics: boolean; open(topics: boolean): void }; setMobile: (open: boolean) => void;
 }) {
   const shell = useContext(AccountControls);
   const [menu, setMenu] = useState<'profile' | null>(null);
@@ -221,7 +221,7 @@ export function RoomSidebar({ home, busy, setMobile, practice = false, history =
       </>}
       </nav>
       <div className="utilities" ref={tools}>
-        <button className="side-action" title="Đăng xuất" aria-label="Đăng xuất" disabled={busy || shell?.logoutDisabled} onClick={shell?.onLogout}><Icon name="exit" /><span>Đăng xuất</span></button>
+        <button className="side-action" title="Đăng xuất" aria-label="Đăng xuất" disabled={logoutBusy || shell?.logoutDisabled} onClick={shell?.onLogout}><Icon name="exit" /><span>Đăng xuất</span></button>
         <div className="divider" />
         <span className={'connection'+(shell?.connected?'':' offline')} role="status" title={shell?.connection}><span className="beacon" /><span>{shell?.connection}</span></span>
         <span className="utility-line" />

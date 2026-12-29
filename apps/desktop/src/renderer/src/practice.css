@@ -296,8 +296,22 @@
   }
   .pfoot .vbtn {
     width: 100%;
-    min-height: 46px;
+    min-height: var(--ui-large);
     font-size: 15px;
+  }
+  .pcompact { display: none; }
+  @media (max-height: 680px) {
+    & .paper { grid-template-columns: 1fr; gap: 12px; }
+    .paside { order: -1; padding: 0; }
+    .paside > :not(.pfoot), .paside .pfoot small { display: none; }
+    .paside .pfoot {
+      flex-direction: row;
+      justify-content: space-between;
+      padding: 10px 16px;
+      border-top: 0;
+    }
+    .pcompact { display: block; font-weight: 600; }
+    .paside .pfoot .vbtn { width: auto; min-height: var(--ui-control); }
   }
   .pfoot small {
     line-height: 1.5;

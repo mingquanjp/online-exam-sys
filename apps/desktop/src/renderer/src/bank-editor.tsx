@@ -2,7 +2,7 @@
 
 import { Icon } from './room-icon';
 import { BankDialog, difficultyLabels } from './bank-parts';
-import { useState, useEffect, type FormEvent } from 'react';
+import { useState, useEffect, useLayoutEffect, type FormEvent } from 'react';
 import type { AdminTopic, Choice, QuestionDraft, QuestionListItem } from '../../shared/desktop-api';
 
 const choices: Choice[] = ['A', 'B', 'C', 'D'];
@@ -16,13 +16,44 @@ const requiredMessages: Record<string, string> = {
 export type BankEditor = { kind: 'topic'; item: AdminTopic | null }
   | { kind: 'question'; item: QuestionListItem | null };
 
+/** Dữ liệu nhập cục bộ, không chứa mật khẩu, token hoặc mã thao tác. */
+export interface BankDraft {
+  editor: BankEditor;
+  name: string;
+  topicId: string;
+  difficulty: QuestionDraft['difficulty'];
+  prompt: string;
+  options: QuestionDraft['options'];
+  correct: Choice | '';
+  active: string;
+  initialTopic: string;
+  initialDifficulty: QuestionDraft['difficulty'];
+}
+
+const encoder = new TextEncoder();
+
+/**
+ * @brief Đo đúng số byte UTF-8, không cắt ký tự hay thay đổi nội dung gửi.
+ * @param value Nội dung quản trị viên đang nhập.
+ * @param limit Giới hạn byte theo hợp đồng dữ liệu hiện có.
+ * @return Thông báo số byte vượt hoặc chuỗi rỗng khi hợp lệ.
+ */
+function byteError(value: string, limit: number): string {
+  const extra = encoder.encode(value).length - limit;
+  if (extra > 0) {
+    return 'Vượt ' + extra.toLocaleString('vi-VN') + ' byte. Tối đa ' + limit.toLocaleString('vi-VN') + ' byte UTF-8.';
+  }
+  return '';
+}
+
 interface EditorProps {
+  restored?: BankDraft;
   editor: BankEditor;
   topics: AdminTopic[];
   locked: boolean;
   initialTopic: string;
   initialDifficulty: QuestionDraft['difficulty'];
-  onDirty(value: boolean): void;
+  onDirty(value: BankDraft | null): void;
   onCancel(): void;
   onSaveTopic(name: string, active: boolean): void;
   onSaveQuestion(draft: QuestionDraft): void;
@@ -33,31 +64,49 @@ interface EditorProps {
  * @param props Bản hiện hành, chủ đề và callback lưu/hủy của màn ngân hàng.
  * @return Form quản trị dùng callback và kiểm dữ liệu của bridge/server hiện có.
  */
-export function BankEditorForm({ editor, topics, locked, initialTopic, initialDifficulty, onDirty, onCancel, onSaveTopic, onSaveQuestion }: EditorProps) {
+export function BankEditorForm({ restored, editor, topics, locked, initialTopic, initialDifficulty, onDirty, onCancel, onSaveTopic, onSaveQuestion }: EditorProps) {
   const question = editor.kind === 'question' ? editor.item : null;
   const topic = editor.kind === 'topic' ? editor.item : null;
-  const [name, setName] = useState(topic?.name ?? '');
-  const [topicId, setTopicId] = useState(question?.topic_id ?? initialTopic);
-  const [difficulty, setDifficulty] = useState(question?.difficulty ?? initialDifficulty);
-  const [prompt, setPrompt] = useState(question?.prompt ?? '');
-  const [options, setOptions] = useState(question?.options ?? { A: '', B: '', C: '', D: '' });
-  const [correct, setCorrect] = useState<Choice | ''>(question?.correct_option ?? '');
+  const [name, setName] = useState(restored?.name ?? topic?.name ?? '');
+  const [topicId, setTopicId] = useState(restored?.topicId ?? question?.topic_id ?? initialTopic);
+  const [difficulty, setDifficulty] = useState(restored?.difficulty ?? question?.difficulty ?? initialDifficulty);
+  const [prompt, setPrompt] = useState(restored?.prompt ?? question?.prompt ?? '');
+  const [options, setOptions] = useState(restored?.options ?? question?.options ?? { A: '', B: '', C: '', D: '' });
+  const [correct, setCorrect] = useState<Choice | ''>(restored?.correct ?? question?.correct_option ?? '');
   const [trial, setTrial] = useState<Choice | null>(null);
   const [zoom, setZoom] = useState(false);
   useEffect(() => { setTrial(null); }, [prompt, options]);
-  useEffect(() => {
-    const changed = editor.kind === 'topic' ? name !== (topic?.name ?? '') || active !== String(topic?.active ?? '')
-      : prompt !== (question?.prompt ?? '') || topicId !== (question?.topic_id ?? initialTopic) ||
-        difficulty !== (question?.difficulty ?? initialDifficulty) || active !== String(question?.active ?? true) ||
-        correct !== (question?.correct_option ?? '') || choices.some(c => options[c] !== (question?.options[c] ?? ''));
-    onDirty(changed);
-  });
   let initialActive = String(editor.item?.active ?? '');
   if (editor.kind === 'question' && editor.item === null) {
     initialActive = 'true';
   }
-  const [active, setActive] = useState(initialActive);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [active, setActive] = useState(restored?.active ?? initialActive);
+  useLayoutEffect(() => {
+    // Chụp nháp trước khi form bị tháo do mất kết nối; App giữ ownership theo phiên.
+    let changed: boolean;
+    if (editor.kind === 'topic') {
+      changed = name !== (topic?.name ?? '') || active !== String(topic?.active ?? '');
+    } else {
+      changed = prompt !== (question?.prompt ?? '') || topicId !== (question?.topic_id ?? initialTopic) ||
+        difficulty !== (question?.difficulty ?? initialDifficulty) || active !== String(question?.active ?? true) ||
+        correct !== (question?.correct_option ?? '') || choices.some(c => options[c] !== (question?.options[c] ?? ''));
+    }
+    if (changed) {
+      onDirty({ editor, name, topicId, difficulty, prompt, options, correct, active, initialTopic, initialDifficulty });
+    } else {
+      onDirty(null);
+    }
+  });
+  const [errors, setErrors] = useState<Record<string, string>>(() => {
+    if (!restored || editor.kind !== 'question') {
+      return {};
+    }
+    const initial: Record<string, string> = { prompt: byteError(prompt, 4096) };
+    for (const choice of choices) {
+      initial[choice] = byteError(options[choice], 1024);
+    }
+    return initial;
+  });
 
   /**
    * @brief Dùng constraint validation sẵn có cho lỗi bắt buộc, rồi gọi đúng callback lưu cũ.
@@ -78,9 +127,18 @@ export function BankEditorForm({ editor, topics, locked, initialTopic, initialDi
           missing[control.name] = requiredMessages[control.name] ?? control.validationMessage;
         }
       }
+      for (const field of ['prompt', ...choices] as const) {
+        const error = byteError(field === 'prompt' ? prompt : options[field], field === 'prompt' ? 4096 : 1024);
+        if (error) {
+          missing[field] = error;
+        }
+      }
       setErrors(missing);
-      if (!form.checkValidity()) {
-        form.querySelector<HTMLElement>('input:invalid, select:invalid, textarea:invalid')?.focus();
+      if (Object.keys(missing).length > 0) {
+        const first = Array.from(form.elements).find(control => Object.hasOwn(missing, control.getAttribute('name') ?? ''));
+        if (first instanceof HTMLElement) {
+          first.focus();
+        }
         return;
       }
     }
@@ -125,7 +183,7 @@ export function BankEditorForm({ editor, topics, locked, initialTopic, initialDi
     <div className="wbottom"><span>{trial ? 'Bạn đang chọn thử ' + trial : 'Chọn thử như khi làm bài'}</span>
       <button disabled={!trial} onClick={() => setTrial(null)}>Bỏ chọn</button></div>
   </>;
-  const bytes = new TextEncoder().encode(prompt).length;
+  const bytes = encoder.encode(prompt).length;
   return <>
     <header className="l-hero"><h1>{title}{question && ' #' + question.question_id}</h1>
       <div className="bflex">
@@ -138,8 +196,9 @@ export function BankEditorForm({ editor, topics, locked, initialTopic, initialDi
     <div className="wgrid">
       <form id="editor" className="l-box ed bank-editor" noValidate onSubmit={submit} onChange={event => {
         const field = event.target.getAttribute('name') ?? '';
-        if (errors[field]) {
-          setErrors(current => ({ ...current, [field]: '' }));
+        const error = event.target instanceof HTMLTextAreaElement ? byteError(event.target.value, field === 'prompt' ? 4096 : 1024) : '';
+        if (errors[field] || error) {
+          setErrors(current => ({ ...current, [field]: error }));
         }
       }}>
         {Object.values(errors).some(Boolean) && <div className="bank-form-errors balert" role="alert">Kiểm tra các mục được đánh dấu trước khi lưu.</div>}
@@ -162,7 +221,7 @@ export function BankEditorForm({ editor, topics, locked, initialTopic, initialDi
               aria-invalid={!!errors.prompt} aria-describedby="error-prompt" onChange={e => setPrompt(e.target.value)}/>
             <span id="error-prompt" className="err18">{errors.prompt}</span></div>
           <div className="wanswers">
-            <div className="bline"><b>Phương án trả lời</b><small>Chọn một đáp án đúng</small></div>
+            <div className="bline"><b>Phương án trả lời</b><small>Tối đa 1.024 byte mỗi phương án · Chọn một đáp án đúng</small></div>
             {choices.map(c => <div className="wopt bank-option" key={c} data-correct={correct === c}>
               <span className="tag18">{c}</span>
               <textarea name={c} required rows={1} aria-label={'Phương án ' + c} placeholder={'Nhập phương án ' + c + '…'}

@@ -27,7 +27,7 @@
     margin: clamp(14px,2.3vh,26px) 0 clamp(18px,2.8vh,31px);
   }
   &.import19 .bank-view .vbtn {
-    min-height: 42px;
+    min-height: var(--ui-control);
   }
   .cgrid {
     display: grid;
@@ -386,11 +386,17 @@
     display: block;
     margin-top: 4px;
   }
+  .csv-table {
+    max-height: clamp(150px, 100dvh - 510px, 500px);
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    scroll-padding-block: 8px;
+  }
   .cbox .bpage {
     padding-inline: var(--cp);
   }
   &.import19 .bank-view .bpage .vbtn {
-    min-height: 34px;
+    min-height: var(--ui-compact);
   }
   .cbox .cactions .cmsg {
     font-size: 13px;
@@ -440,6 +446,19 @@
   .cmetrics>div+div {
     border-left: 1px solid var(--line);
   }
+  @media (max-height: 620px) {
+    &.import19 .bank-view { --cp: 14px; }
+    &.import19 .bank-view .l-hero { margin-block: 8px; }
+    .csteps { margin-bottom: 8px; }
+    .cmetrics { margin-block: 8px; }
+    .cbox .cactions { padding-block: 9px; }
+    .cresults .cpad { padding-block: 12px; }
+    .cbox .bpage { position: static; padding-block: 6px; }
+    .csummary { padding-block: 8px; }
+    .cquestion summary { padding-block: 10px; }
+    .csv-table { max-height: clamp(116px, 100dvh - 410px, 210px); }
+    .cresults.csv-progress .cactions { margin-block: 8px; }
+  }
   .cresults .cactions {
     justify-content: flex-end;
   }
@@ -481,7 +500,7 @@
       grid-template-columns: 30px minmax(0,1fr) 90px 19px;
       gap: 8px;
     }
-    .cquestion summary .blevel {
+    .cquestion summary>span:nth-child(3) {
       display: none;
     }
     &.import19 .bank-view .l-hero {
@@ -578,9 +597,6 @@
     white-space: normal;
   }
   @media(max-width:620px) {
-    .cquestion summary>span:nth-child(3) {
-      display: none;
-    }
     .cquestion summary {
       gap: 5px;
     }

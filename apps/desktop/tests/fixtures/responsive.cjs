@@ -229,7 +229,12 @@ async function checkResponsive(window, name, selectors = []) {
         } else {
           assert.ok(members.bottom <= config.top + 1, context);
         }
-        assert.ok(controls.bottom <= config.bottom && controls.left >= config.left && controls.right <= config.right, context);
+        if (width <= 760 || height <= 640) {
+          assert.ok(controls.top >= header.bottom - 1 && controls.bottom <= members.top && controls.bottom <= height,
+            context + ': compact room actions between clock and roster');
+        } else {
+          assert.ok(controls.bottom <= config.bottom && controls.left >= config.left && controls.right <= config.right, context);
+        }
         assert.equal(overflow, false, context);
         if (dense) {
           assert.ok(scrollable, context);

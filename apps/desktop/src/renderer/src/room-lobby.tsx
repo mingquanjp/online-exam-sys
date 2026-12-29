@@ -77,6 +77,14 @@ export function RoomLobby(props: Props) {
   const waiting = room.state === 'WAITING';
   const [mobile, setMobile] = useState(false);
   const [query, setQuery] = useState('');
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 760px), (max-height: 640px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 760px), (max-height: 640px)');
+    const update = () => setCompact(media.matches);
+    media.addEventListener('change', update);
+    update();
+    return () => media.removeEventListener('change', update);
+  }, []);
   const [policy, setPolicy] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const roster = useRef<HTMLDivElement>(null);
@@ -118,6 +126,19 @@ export function RoomLobby(props: Props) {
     roster.current?.scrollTo(0, 0);
   }, [query]);
 
+  const actions = <div className="l-action">
+    {waiting && host && <>
+      <button className="btn l-danger" disabled={locked} onClick={() => request('cancel')}>Hủy phòng</button>
+      <button className="btn primary" disabled={locked} onClick={() => request('start')}><Icon name="play" />Bắt đầu thi</button>
+    </>}
+    {waiting && !host && <button className="btn l-danger" disabled={locked} onClick={() => request('leave')}>
+      <Icon name="exit" />Rời phòng</button>}
+    {!waiting && host && <button className="btn l-danger" disabled={locked} onClick={() => request('end')}>
+      Kết thúc phòng cho mọi người</button>}
+    {!waiting && view.my_attempt_id !== null && <button className="btn primary" disabled={!trusted || busy}
+      onClick={props.exam}><Icon name="file" />Mở bài của tôi</button>}
+  </div>;
+
   return <section id="examdesk" data-theme="light" data-screen="lobby" aria-label="Phòng thi"
     className={workspaceClass}>
     <a className="skip" href="#roster">Tới danh sách thành viên</a>
@@ -138,6 +159,7 @@ export function RoomLobby(props: Props) {
         </div>
         <LobbyClock room={room} remaining={props.remaining} />
       </div>
+      {compact && actions}
       {props.feedback}
       <div className="l-layout">
         <section className="l-box" aria-labelledby="room-members-title">
@@ -213,18 +235,7 @@ export function RoomLobby(props: Props) {
               {waiting && <span>{host && 'Khi bắt đầu, tất cả thành viên sẽ nhận đề. '}Phòng tự hủy khi hết thời gian chờ.</span>}
               {!waiting && <span>Thời gian làm bài được tính từ lúc chủ phòng bắt đầu thi.</span>}
             </div>
-            <div className="l-action">
-              {waiting && host && <>
-                <button className="btn l-danger" disabled={locked} onClick={() => request('cancel')}>Hủy phòng</button>
-                <button className="btn primary" disabled={locked} onClick={() => request('start')}><Icon name="play" />Bắt đầu thi</button>
-              </>}
-              {waiting && !host && <button className="btn l-danger" disabled={locked} onClick={() => request('leave')}>
-                <Icon name="exit" />Rời phòng</button>}
-              {!waiting && host && <button className="btn l-danger" disabled={locked} onClick={() => request('end')}>
-                Kết thúc phòng cho mọi người</button>}
-              {!waiting && view.my_attempt_id !== null && <button className="btn primary" disabled={!trusted || busy}
-                onClick={props.exam}><Icon name="file" />Mở bài của tôi</button>}
-            </div>
+            {!compact && actions}
           </footer>
         </section>
       </div>

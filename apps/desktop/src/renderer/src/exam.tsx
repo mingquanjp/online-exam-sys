@@ -638,15 +638,15 @@ function ExamSession({ attemptId, onBack, onHome = onBack, backLabel, publicatio
             </div>
             <nav className="qnav" aria-label="Điều hướng bài làm">
               <button className="vbtn" disabled={position === 1} onClick={() => jump(position - 1)}><Icon name="prev" />Câu trước</button>
-              <button id="jump" className="vbtn" aria-label="Danh sách câu" onClick={() => {
+              <button id="jump" className="vbtn" aria-label="Danh sách câu và nộp bài" onClick={() => {
                 map.current?.scrollIntoView({ block: 'end' });
                 map.current?.querySelector<HTMLElement>('[aria-current="step"]')?.focus({ preventScroll: true });
-              }}><Icon name="rooms" /><span>Danh sách câu</span></button>
+              }}><Icon name="rooms" /><span>Danh sách câu và nộp bài</span></button>
               <button className="vbtn blue" aria-label="Câu tiếp theo" disabled={position === total}
                 onClick={() => jump(position + 1)}>Câu tiếp<Icon name="next" /></button>
             </nav>
           </section>
-          <aside className="l-box map exam-list" ref={map} aria-label="Danh sách câu">
+          <aside className="l-box map exam-list" ref={map} aria-label="Danh sách câu và nộp bài">
             <div className="stats">
               <div className="qbar"><h2>Danh sách câu</h2><span id="pct">{percent}%</span></div>
               <div className="track" role="progressbar" aria-label="Số câu đã lưu" aria-valuenow={saved.size} aria-valuemax={total}>

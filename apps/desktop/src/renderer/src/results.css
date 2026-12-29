@@ -129,7 +129,10 @@
     outline-offset: 2px;
   }
   .rmap .sendArea {
-    padding-block: 16px;
+    margin-top: 0;
+    border-top: 0;
+    background: transparent;
+    padding-block: 12px 0;
   }
   .badge13 {
     font-size: 13px;
@@ -182,13 +185,17 @@
   .rtable table {
     width: 100%;
     text-align: left;
-    white-space: nowrap;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
     border-collapse: collapse;
     font-size: 14px;
     color: var(--sub);
   }
+  .rtable :is(th,td):first-child { width: 32%; }
+  .rtable :is(th,td):nth-child(2),.rtable :is(th,td):nth-child(3) { width: 13%; }
+  .rtable :is(th,td):nth-child(4) { width: 23%; }
   .rtable :is(th,td) {
-    padding: 13px 22px;
+    padding: 13px clamp(6px,1vw,18px);
     border-top: 1px solid var(--line);
   }
   .rtable th {
@@ -293,9 +300,7 @@
       justify-content: center;
       gap: 28px;
     }
-    .rmap .sendArea {
-      display: none;
-    }
+
     & .l-hero {
       flex-wrap: wrap;
       gap: 12px;
@@ -648,7 +653,8 @@
       display: none;
     }
     .hscore,.hcols span:nth-child(5) {
-      width: 52px;
+      white-space: nowrap;
+      width: 62px;
     }
   }
   @media(max-width:600px) {
@@ -833,7 +839,7 @@
   }
   @media(max-width:800px) {
     .rmap .sendArea {
-      display: flex;
+      padding-inline: var(--pad);
     }
     .l-hero {
       gap: 10px;

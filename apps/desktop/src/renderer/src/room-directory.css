@@ -49,7 +49,7 @@
 #examdesk{font-size:100%;-webkit-text-size-adjust:100%;scroll-padding-top:15px}
 #examdesk{margin:0;background:var(--bg);color:var(--ink);font:400 1rem/1.5 ExamdeskInter,"Segoe UI",sans-serif;letter-spacing:-.018em;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 #examdesk:has(dialog[open]){overflow:hidden}
-#examdesk ::selection{background:#795af078;color:white}
+#examdesk ::selection{background:var(--action);color:white}
 #examdesk button,#examdesk input,#examdesk select,#examdesk textarea{font:inherit;color:inherit;letter-spacing:inherit}
 #examdesk button{appearance:none;cursor:pointer;border:none;background:none;margin:0;padding:0;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;user-select:none;transition:color .16s,background-color .16s,border-color .16s,box-shadow .16s,opacity .16s,transform .16s,filter .16s}
 #examdesk button:disabled{cursor:not-allowed}
@@ -778,7 +778,7 @@
 /* Shared light surfaces and controls */
 #examdesk[data-theme=light]{
  --bg:#f5f8fc;--rail-bg:#ecf2fa;--panel:#fefeff;--foot:#f8faff;--ink:#142d50;--sub:#354f70;--muted:#506686;--border:#dfe6ef;--line:#e8edf4;--action:#2058cc;--pressed:#1245ac;--cta:#18365e;--wash:#eaf2ff;--accent:#174eae;--shade-rgb:33 65 110;
- --control:var(--rail-bg);--raised:var(--panel);--hover:var(--wash);--hover-border:var(--action);--focus:var(--action);--radius:10px
+ --control:var(--rail-bg);--raised:var(--panel);--hover:var(--wash);--hover-border:var(--action);--focus:var(--action);--radius:var(--ui-radius)
 }
 #examdesk,#examdesk{background:var(--bg);color:var(--ink)}
 #examdesk .side{background:var(--rail-bg);border-color:var(--border)}
@@ -831,8 +831,7 @@
 @media(max-width:360px){#examdesk .numbers span{font-size:.75rem}#examdesk .sheet-foot .timeleft{display:grid}#examdesk .numbers strong{font-size:.9rem}}
 
 /* Keep the filter bar anchored as the number of rooms changes. */
-#examdesk{scrollbar-gutter:stable}
-@supports not (scrollbar-gutter:stable){#examdesk{overflow-y:scroll}}
+/* Chỉ html dự phòng khoảng trống của thanh cuộn khi mở dialog. */
 #examdesk #filters button[data-filter]{font-weight:570;flex:none}
 #examdesk #filters button[data-filter] span{min-width:24px;padding:0 4px;font-variant-numeric:tabular-nums}
 #examdesk #rooms.rows{padding:0}

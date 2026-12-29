@@ -198,6 +198,49 @@ async function checkBankForms() {
   await select('active', 'true');
   await fill({ prompt: 'Câu hỏi UI', A: 'A thử', B: 'B thử', C: 'C thử', D: 'D thử' });
   await window.webContents.executeJavaScript('document.querySelector("input[name=correct_option][value=B]").click()');
+  if (bankForm) {
+    step = 'Bản nháp có dấu qua hai lần nối lại, không phát sinh ghi';
+    const js = source => window.webContents.executeJavaScript(source);
+    const snapshot = () => js("JSON.stringify([...new FormData(document.querySelector('#editor'))])");
+    const before = await snapshot();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      relay.disconnect(true);
+      await waitFor(() => has('Đăng xuất trên máy này'));
+      assert.ok(await js("!document.querySelector('#editor')"));
+      relay.resume();
+      await waitFor(() => has('Đã khôi phục bản nháp'));
+      await waitFor(() => js("!!document.querySelector('[name=topic_id]')?.value && !document.querySelector('#editor fieldset').disabled"));
+      assert.equal(await snapshot(), before);
+    }
+    await click('Đăng xuất', '#examdesk .side');
+    await waitFor(() => has('Bỏ nháp và đăng xuất'));
+    await click('Ở lại', 'dialog');
+    assert.equal(await snapshot(), before);
+    step = 'UTF-8 sát giới hạn và focus ở trường vượt byte';
+    for (const [field, limit] of [['prompt', 4096], ['A', 1024], ['B', 1024], ['C', 1024], ['D', 1024]]) {
+      const prefix = 'ế🙂';
+      for (const delta of [-1, 0, 1]) {
+        await fill({ [field]: prefix + 'a'.repeat(limit + delta - Buffer.byteLength(prefix)) });
+        const invalid = await js("document.querySelector('[name=" + field + "]').getAttribute('aria-invalid')");
+        assert.equal(invalid, String(delta > 0));
+        assert.ok(await js(`(() => {
+          const box = document.querySelector('[name=${field}]').getBoundingClientRect();
+          const form = document.querySelector('#editor').getBoundingClientRect();
+          return box.left >= form.left && box.right <= form.right && form.left >= 0 && form.right <= innerWidth;
+        })()`), 'Long UTF-8 input must fit inside the visible editor');
+      }
+      await clickBank('Lưu câu hỏi');
+      assert.equal(await js('document.activeElement.name'), field);
+      assert.ok(await has('Vượt 1 byte'));
+      let restoredValue = field + ' thử';
+      if (field === 'prompt') {
+        restoredValue = 'Câu hỏi UI';
+      }
+      await fill({ [field]: restoredValue });
+    }
+    assert.equal(bankWrites, writesBeforeInvalid);
+    console.log('PASS draft: reconnect twice, cancel logout, byte bounds, focus and zero writes');
+  }
   await window.webContents.executeJavaScript('document.querySelector("input[name=trial][value=D]").click()');
   if (bankForm) {
     await checkResponsive(window, 'bank-preview', ['.wpreview .bico', '.wbody label']);
@@ -268,6 +311,38 @@ async function checkBankForms() {
   const unchanged = await window.webContents.executeJavaScript(
     'window.desktop.listAdminTopics({active:false,after_id:null}).then(r=>r.body.items.find(x=>x.name==="Chủ đề đã sửa"))');
   assert.deepEqual(unchanged, inactive, 'home navigation must not save the admin draft');
+  if (bankForm) {
+    step = 'Nháp chủ đề khôi phục qua TCP và bị bỏ sau đăng xuất có xác nhận';
+    await clickBank('Quản lý chủ đề');
+    await clickBank('Thêm chủ đề');
+    await fill({ name: 'Nháp chủ đề chưa gửi ế🙂' });
+    const writesBeforeDraft = bankWrites;
+    relay.disconnect(true);
+    await waitFor(() => has('Đăng xuất trên máy này'));
+    relay.resume();
+    await waitFor(() => has('Đã khôi phục bản nháp'));
+    await waitFor(() => window.webContents.executeJavaScript(
+      'document.querySelector("input[name=name]")?.value === "Nháp chủ đề chưa gửi ế🙂"'));
+    assert.equal(bankWrites, writesBeforeDraft, 'restoring a topic must not write');
+    await click('Đăng xuất', '#examdesk .side');
+    await waitFor(() => has('Bỏ nháp và đăng xuất'));
+    await click('Ở lại', 'dialog');
+    assert.equal(await window.webContents.executeJavaScript('document.querySelector("input[name=name]").value'), 'Nháp chủ đề chưa gửi ế🙂');
+    await click('Đăng xuất', '#examdesk .side');
+    await click('Bỏ nháp và đăng xuất', 'dialog');
+    await waitFor(() => has(logoutText));
+    await clickBank('Kết nối lại');
+    await waitFor(() => has('Đã kết nối máy chủ'));
+    await fill({ username: 'seed_admin', password: 'fixture-admin-pass' });
+    await click('Đăng nhập');
+    await waitFor(() => has('Ngân hàng câu hỏi'));
+    assert.equal(await window.webContents.executeJavaScript('document.querySelector(".bank-editor")'), null);
+    assert.equal(await has('Đã khôi phục bản nháp'), false);
+    const topics = await bridge.request('admin.topic.list', { active: null, after_id: null });
+    assert.equal(topics.body.items.some(item => item.name === 'Nháp chủ đề chưa gửi ế🙂'), false);
+    assert.equal(bankWrites, writesBeforeDraft, 'discard/logout must not save draft data');
+    console.log('PASS topic draft: TCP resume, cancel logout, explicit discard and fresh login without draft or write');
+  }
 }
 
 /** @brief Kiểm phân trang bằng renderer/C/SQLite thật; chỉ gây lỗi đọc ở fixture, không dùng DB operator. */
@@ -328,6 +403,26 @@ async function checkBankPagination() {
   assert.ok(bankListReads - readsBefore >= 3, 'câu dài phải ghép nhiều frame thật thành một trang 20 câu');
   assert.equal(await has('Xem thêm'), false);
   await checkResponsive(window, 'bank-pagination', ['.bank-filters select', '.bank-pagination button']);
+  step = 'bank keyboard focus stays above the pagination footer';
+  window.setContentSize(760, 520);
+  await window.webContents.executeJavaScript(`document.querySelector('.bank-table tbody button').focus()`);
+  for (let index = 0; index < 40; index++) {
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+    await window.webContents.executeJavaScript('new Promise(done => requestAnimationFrame(done))');
+    const visible = await window.webContents.executeJavaScript(`(() => {
+      const focused = document.activeElement;
+      if (!focused?.closest('.bank-table')) {
+        return true;
+      }
+      const rect = focused.getBoundingClientRect();
+      const footer = document.querySelector('.bank-pagination').getBoundingClientRect();
+      return rect.top >= 0 && rect.bottom <= Math.min(innerHeight, footer.top) + 1;
+    })()`);
+    assert.ok(visible, 'focused bank action must not be covered by the pagination footer');
+  }
+  window.setContentSize(1120, 760);
+  console.log('PASS bank keyboard: 40 Tab steps at 760x520 with no focused bank action under the footer');
 
   step = 'bank pagination failure retains complete previous page and retries target';
   await window.webContents.executeJavaScript('document.querySelector(".bank-list").scrollTo({ top: 650 })');
