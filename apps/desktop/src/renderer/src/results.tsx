@@ -1,15 +1,19 @@
 /** @file Hiển thị trạng thái sau nộp và kết quả khi API công bố dữ liệu. */
+import { AccountControls } from './account-shell';
 
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { PublishedResult, RoomResults, RoomView } from '../../shared/desktop-api';
-import submissionArt from './assets/submission-confirmed.png';
-import roomArt from './assets/submission-room.png';
-import './results.css';
-
+import { ResultShell } from './result-shell';
+import { Icon } from './room-icon';
 import { ResultDetails } from './result-details';
-import { Breadcrumbs, type BreadcrumbLink } from './breadcrumbs';
+import type { BreadcrumbLink } from './breadcrumbs';
 import { ResultHistoryList, resultReasons as reasons, resultDates as dates, resultDecimals as decimals } from './result-history';
 import { roomDuration } from './room-time';
+
+/** @brief Chuẩn hóa tên để tìm không dấu trong bảng điểm đã công bố. @param value Tên hoặc tài khoản hiển thị. @return Chuỗi dùng để so khớp cục bộ. */
+function normalizeName(value: string) {
+  return value.toLocaleLowerCase('vi').normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
+}
 
 const submissionTime = new Intl.DateTimeFormat('vi-VN', { timeStyle: 'medium', hourCycle: 'h23' });
 
@@ -43,76 +47,36 @@ function SubmissionWaiting({ room: { room }, topicName, connected, remaining, fi
   const { easy_count, medium_count, hard_count, duration_seconds } = room.config;
   const questionCount = easy_count + medium_count + hard_count;
 
-  return <section className="results-page submission-page" aria-labelledby="results-title">
-    <header className="results-heading">
-      <div className="page-heading">
-        <Breadcrumbs onHome={onHome} parents={[{ label: room.name, onClick: onBack }]} current="Trạng thái bài thi" />
-        <h1 id="results-title">Trạng thái bài thi</h1>
-        <p>Theo dõi bài đã nộp và thời điểm công bố kết quả.</p>
-      </div>
-      <span className="submission-status" role="status">{publicationStatus}</span>
+  return <ResultShell title="Trạng thái bài thi" onHome={onHome} section="rooms" parents={[{ label: room.name, onClick: onBack }]}>
+    <header className="l-hero results-heading">
+      <div><h1>Trạng thái bài thi</h1><div className="l-flex l-meta">
+        <span id="submission-room-name">{room.name}</span><span>{topicName}</span>
+        <span>{questionCount} câu hỏi · {roomDuration(duration_seconds * 1000)}</span>
+      </div></div><span role="status">{publicationStatus}</span>
     </header>
-
-    <div className="submission-grid">
-      <div className="submission-column">
-        <article className="results-hero results-submission" aria-labelledby="submission-title">
-          <div>
-            <span className="results-tag"><span aria-hidden="true">✓ </span>Đã nộp bài</span>
-            <h2 id="submission-title">Bạn đã nộp bài thành công!</h2>
-            <p>Bài làm đã khóa. Bạn không thể sửa đáp án nữa.</p>
-            {finalizedAt != null && <p className="results-submission-meta">Nộp lúc <strong>{submissionTime.format(finalizedAt)}</strong></p>}
-          </div>
-          <img src={submissionArt} alt="" width="528" height="339" />
-        </article>
-
-        <section className="results-card" aria-labelledby="submission-steps-title">
-          <h2 id="submission-steps-title">Tiến trình buổi thi</h2>
-          <ol className="submission-steps">
-            <li><span aria-hidden="true">✓</span>Đã nộp bài</li>
-            <li aria-current="step"><span aria-hidden="true">2</span>Chờ phòng kết thúc</li>
-            <li><span aria-hidden="true">3</span>Công bố kết quả</li>
-          </ol>
-          <div className="submission-explanation" role="status">
-            <strong>Vì sao chưa có điểm?</strong>
-            <p>{publicationNote}</p>
-          </div>
-        </section>
-      </div>
-
-      <div className="submission-column">
-        <section className="results-card submission-room" aria-labelledby="submission-room-name">
-          <p className="submission-room-label">Phòng thi của bạn</p>
-          <div className="submission-room-cover">
-            <img src={roomArt} alt="" width="720" height="252" />
-            <strong>{topicName}</strong>
-          </div>
-          <h2 id="submission-room-name">{room.name}</h2>
-          <p className="submission-room-state" role="status">{roomStatus}</p>
-          <dl className="submission-room-facts">
-            <div><dt>Số câu hỏi</dt><dd>{questionCount} câu</dd></div>
-            <div><dt>Thời lượng</dt><dd>{roomDuration(duration_seconds * 1000)}</dd></div>
-          </dl>
-          <div className="submission-clock">
-            <span>Thời gian phòng còn</span>
-            {connected && <strong>{roomDuration(remaining).padStart(5, '0')}</strong>}
-            {!connected && <strong aria-label="Chưa đồng bộ">—</strong>}
-            {room.deadline_at !== null && <small>Kết thúc lúc {submissionTime.format(room.deadline_at)}</small>}
-          </div>
-          {onRefresh && <button className="secondary" type="button" onClick={onRefresh} disabled={!connected}>Làm mới trạng thái</button>}
-        </section>
-
-        <aside className="submission-note">
-          <strong>Trong thời gian chờ</strong>
-          <p>Khi phòng kết thúc, bạn có thể bắt đầu hoạt động mới.</p>
-        </aside>
-      </div>
+    <div className="paper">
+      <section className="l-box rwait">
+        <Icon name="checkCircle"/>
+        <h2 id="submission-title">Bạn đã nộp bài thành công!</h2>
+        <p>Bài làm đã khóa. Bạn không thể sửa đáp án nữa.</p>
+        {finalizedAt != null && <p>Nộp lúc <b>{submissionTime.format(finalizedAt)}</b></p>}
+        <p role="status">{publicationNote}</p>
+        <div className="ra submission-footer">
+          <button className="vbtn" onClick={onHome}>Về danh sách phòng</button>
+          <button className="vbtn navy" onClick={onBack}>Về phòng thi</button>
+        </div>
+      </section>
+      <aside className="l-box rwaitside submission-room">
+        <div className="submission-clock">Thời gian phòng còn<br/>
+          <strong>{connected ? roomDuration(remaining).padStart(5, '0') : '—'}</strong>
+        </div>
+        {room.deadline_at !== null && <div className="rline">Kết thúc lúc <b>{submissionTime.format(room.deadline_at)}</b></div>}
+        <div className="rline">Phòng #{room.room_id} <b>{roomStatus}</b></div>
+        {onRefresh && <button className="vbtn" disabled={!connected} onClick={onRefresh}>
+          <Icon name="refresh"/>Làm mới trạng thái</button>}
+      </aside>
     </div>
-
-    <footer className="submission-footer">
-      <button className="secondary" type="button" onClick={onHome}>Về danh sách phòng</button>
-      <button className="primary" type="button" onClick={onBack}>Về phòng thi</button>
-    </footer>
-  </section>;
+  </ResultShell>;
 }
 
 /**
@@ -138,12 +102,13 @@ export function Results({ room, topicName = 'Tất cả chủ đề', attemptId,
   onBack: () => void; onHome: () => void; onRefresh?: () => void; onPersonal?: () => void; onBoard?: () => void;
 }) {
   const roomId = room?.room.room_id ?? null;
+  const userId = useContext(AccountControls)?.user?.user_id;
   const [data, setData] = useState<PublishedResult | RoomResults | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [query, setQuery] = useState('');
   const [history, setHistory] = useState(false);
-  const [details, setDetails] = useState(room !== null && attemptId !== null && released);
+
 
   useEffect(() => {
     setData(null);
@@ -216,9 +181,9 @@ export function Results({ room, topicName = 'Tất cả chủ đề', attemptId,
       board = data;
     }
   }
-  const search = query.trim().toLocaleLowerCase('vi');
+  const search = normalizeName(query.trim());
   const shown = board?.items.filter(({ user }) =>
-    `${user.display_name} ${user.username}`.toLocaleLowerCase('vi').includes(search));
+    normalizeName(`${user.display_name} @${user.username}`).includes(search));
   if (!released && room !== null) {
     return <SubmissionWaiting room={room} topicName={topicName} connected={connected} remaining={remaining}
       finalizedAt={finalizedAt} onBack={onBack} onHome={onHome} onRefresh={onRefresh} />;
@@ -238,76 +203,55 @@ export function Results({ room, topicName = 'Tất cả chủ đề', attemptId,
     return <ResultsHistory onHome={onHome} />;
   }
 
-  const detailsToggle = <button className="link" aria-expanded={details} onClick={() => setDetails(!details)}>
-    {details ? 'Ẩn chi tiết' : 'Xem lại từng câu'}
-  </button>;
-
-  return <section className="results-page" aria-labelledby="results-title">
-    <header className="results-heading">
-      <div className="page-heading"><Breadcrumbs onHome={onHome} parents={breadcrumbParents} current={title} /><h1 id="results-title" aria-live="polite">{title}</h1></div>
-      <div className="results-actions">
-        <button className="secondary" disabled={!connected} onClick={() => {
-          onRefresh?.();
-          setRevision((value) => value + 1);
-        }}>Làm mới trạng thái</button>
-        {personal && historyEnabled && <button className="secondary" onClick={() => setHistory(true)}>Lịch sử cá nhân</button>}
-        {personal && onBoard && <button className="primary" onClick={onBoard}>Bảng kết quả phòng</button>}
-        {onPersonal && <button className="primary" onClick={onPersonal}>Kết quả của tôi</button>}
+  let section: 'history' | 'rooms' | 'practice' = 'practice';
+  if (!historyEnabled) {
+    section = 'history';
+  } else if (room !== null) {
+    section = 'rooms';
+  }
+  const name = room?.room.name ?? (personal?.kind === 'EXAM' ? 'Phòng #' + personal.room_id : 'Luyện tập cá nhân');
+  return <ResultShell title={title} onHome={onHome} parents={breadcrumbParents} section={section}>
+    <header className="l-hero results-heading">
+      <div><h1 id="results-title" aria-live="polite">{title}</h1>
+        {(personal || board) && <div className="l-flex l-meta">
+          <span>{name}</span><span className="status WAITING"><b/>Đã công bố</span>
+          {personal && <span>{personal.score.total_count} câu hỏi</span>}
+        </div>}
+      </div>
+      <div className="ra results-actions">
+        <button className="vbtn refresh" aria-label="Làm mới trạng thái" title="Làm mới trạng thái" disabled={!connected}
+          onClick={() => { onRefresh?.(); setRevision(value => value + 1); }}><Icon name="refresh"/></button>
+        {personal && historyEnabled && <button className="vbtn" onClick={() => setHistory(true)}>
+          <Icon name="history"/>Lịch sử cá nhân</button>}
+        {personal && onBoard && <button className="vbtn blue" onClick={onBoard}>Bảng kết quả phòng</button>}
+        {onPersonal && <button className="vbtn blue" onClick={onPersonal}>Kết quả của tôi</button>}
       </div>
     </header>
-
-    {!connected && <p className="notice" role="status">Mất kết nối. Kết quả sẽ được đọc lại khi kết nối phục hồi.</p>}
-    {connected && error && <p className="notice" role="status">{error}</p>}
-    {connected && released && !personal && !board && !error && <p className="notice" role="status">Đang đọc kết quả…</p>}
-
-    {personal && <section className="results-summary" aria-label="Tổng quan kết quả">
-      <div className="results-summary-score"><h2>Điểm của bạn</h2>
-        <p className="results-score" data-testid="personal-score">{decimals.format(Number(personal.score.score_text))}<small> / 10</small></p>
+    {!connected && <p role="status">Mất kết nối. Kết quả sẽ được đọc lại khi kết nối phục hồi.</p>}
+    {connected && error && <p role="status">{error}</p>}
+    {connected && !personal && !board && !error && <p role="status">Đang đọc kết quả…</p>}
+    {personal && <ResultDetails key={personal.attempt_id} result={personal}/>}
+    {board && room && <section className="l-box results-board">
+      <div className="rline rtools"><h2>{board.items.length} thành viên có kết quả công bố</h2>
+        <input type="search" aria-label="Tìm thành viên" placeholder="Tìm tên hoặc tài khoản…"
+          value={query} onChange={event => setQuery(event.target.value)}/>
       </div>
-      <div className="results-summary-count"><h2>Số câu đúng</h2>
-        <p><strong>{personal.score.correct_count} / {personal.score.total_count}</strong><small> câu</small></p>
-        <progress aria-label="Số câu đúng" value={personal.score.correct_count} max={personal.score.total_count} />
-      </div>
-      <div className="results-summary-meta">
-        <div><h2>{room?.room.name ?? (personal.kind === 'PRACTICE' ? 'Luyện tập cá nhân' : 'Thi phòng #' + personal.room_id)}</h2>
-          <span className="results-tag">✓ Đã công bố</span></div>
-        <dl><dt>Thời điểm chốt</dt><dd>{dates.format(personal.finalized_at)}</dd>
-          <dt>Cách kết thúc</dt><dd>{reasons[personal.finalize_reason]}</dd></dl>
-      </div>
-    </section>}
-
-    {personal && <div className="results-review">
-      {!details && <div className="results-actions">{detailsToggle}</div>}
-      {details && <ResultDetails key={personal.attempt_id} attemptId={personal.attempt_id} totalCount={personal.score.total_count}>
-        {detailsToggle}
-      </ResultDetails>}
-    </div>}
-
-    {board && room && <div className="results-board">
-      <article className="results-hero"><span className="results-tag">✓ Đã công bố</span>
-        <h2>{room.room.name}</h2><p>{board.items.length} thành viên có kết quả công bố</p>
-      </article>
-      <article className="results-card">
-        <div className="results-heading"><h2>Kết quả thành viên</h2>
-          <label>Tìm thành viên <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-        </div>
-        <div className="results-table" tabIndex={0} role="region" aria-label="Bảng điểm thành viên">
+      <div className="rtable results-table" tabIndex={0} role="region" aria-label="Bảng điểm thành viên">
           <table><thead><tr><th scope="col">Thành viên</th><th scope="col">Đúng / tổng</th><th scope="col">Điểm / 10</th>
             <th scope="col">Thời điểm chốt</th><th scope="col">Lý do chốt</th></tr></thead>
-            <tbody>{shown?.map(({ user, result }) => <tr key={user.user_id}>
-              <th scope="row">{user.display_name}<small>@{user.username}</small></th>
+            <tbody>{shown?.map(({ user, result }) => <tr key={user.user_id} className={user.user_id === userId ? 'mine' : undefined}>
+              <td><b>{user.display_name}</b><small>@{user.username}</small></td>
               <td>{result.score.correct_count} / {result.score.total_count}</td>
               <td><strong>{decimals.format(Number(result.score.score_text))}</strong></td>
               <td>{dates.format(result.finalized_at)}</td><td>{reasons[result.finalize_reason]}</td>
             </tr>)}</tbody>
           </table>
-        </div>
-        {shown?.length === 0 && <p>Không có thành viên phù hợp.</p>}
-      </article>
-    </div>}
-  </section>;
-}
 
+        {shown?.length === 0 && <p>Không có thành viên phù hợp.</p>}
+      </div>
+    </section>}
+  </ResultShell>;
+}
 
 /**
  * @brief Xem chi tiết bằng màn điểm hiện có và giữ trang lịch sử khi quay lại.
@@ -316,7 +260,7 @@ export function Results({ room, topicName = 'Tất cả chủ đề', attemptId,
 export function ResultsHistory({ onHome }: { onHome(): void }) {
   const [selected, setSelected] = useState<string | null>(null);
   return <>
-    <div hidden={selected !== null}><ResultHistoryList onHome={onHome} onSelect={setSelected} /></div>
+    <ResultHistoryList hidden={selected !== null} onHome={onHome} onSelect={setSelected} />
     {selected !== null && <Results key={selected} room={null} attemptId={selected} released connected
       remaining={0} historyEnabled={false} onHome={onHome} parents={[{ label: 'Lịch sử cá nhân', onClick: () => setSelected(null) }]}
       onBack={() => setSelected(null)} />}
