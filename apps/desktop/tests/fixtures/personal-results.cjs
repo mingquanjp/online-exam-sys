@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
  * @param context Client/helper UI thuộc suite, chỉ dùng DB thử do suite tạo và tự dọn.
  * @note Bộ dài và fault chỉ thay phản hồi đọc ở bridge test; không sửa server, DB hay API sản phẩm.
  */
-async function checkPersonalResults({ member, click, fill, waitFor, checkResponsive }) {
+async function checkPersonalResults({ member, click, waitFor, checkResponsive }) {
   const window = member.window;
   const request = member.bridge.request.bind(member.bridge);
   const started = await request('practice.start', {
@@ -52,7 +52,7 @@ async function checkPersonalResults({ member, click, fill, waitFor, checkRespons
     }
     const limit = body.limit ?? 5;
     let count = limit;
-    if (shortPages && type === 'attempt.items') {
+    if (shortPages) {
       count = Math.min(2, limit);
     }
     let items = fixture.questions;
@@ -75,6 +75,14 @@ async function checkPersonalResults({ member, click, fill, waitFor, checkRespons
       fault = null;
       reply.body = { ...reply.body, items: items.map(item => ({ ...item, position: item.position + 1 })) };
     }
+    if (fault === 'cursor' && type === 'result.items') {
+      fault = null;
+      reply.body = { ...reply.body, next_after_position: 999 };
+    }
+    if (fault === 'attempt' && type === 'attempt.items') {
+      fault = null;
+      reply.body = { ...reply.body, attempt_id: '999999' };
+    }
     if (fault === 'empty' && type === 'attempt.items') {
       fault = null;
       reply.body = { ...reply.body, items: [] };
@@ -91,49 +99,21 @@ async function checkPersonalResults({ member, click, fill, waitFor, checkRespons
     return reply;
   };
 
-  /** @brief Đọc DOM độc lập sau thao tác; không suy đạt từ lời gọi API thành công. @return Snapshot phần xem lại. */
-  async function snapshot() {
-    return window.webContents.executeJavaScript(`(() => {
-      const section = document.querySelector('.result-details');
-      return {
-        ready: section?.getAttribute('aria-busy') === 'false' && !section.querySelector('[role=alert]'),
-        positions: [...document.querySelectorAll('.result-detail-item')].map(row => Number(row.id.replace('result-question-', ''))),
-        current: section?.querySelector('.result-pagination [aria-current=page]')?.textContent,
-        jump: section?.querySelector('select')?.value,
-        error: Boolean(section?.querySelector('[role=alert]')),
-        focus: document.activeElement.id,
-        focusVisible: document.activeElement.getBoundingClientRect().top >= 0 &&
-          document.activeElement.getBoundingClientRect().top < innerHeight,
-        states: [...document.querySelectorAll('.result-question-status')].map(item => item.textContent),
-        labels: [...document.querySelectorAll('.result-option-status')].map(item => ({text:item.textContent, height:item.getBoundingClientRect().height})),
-        summary: document.querySelector('[data-testid=personal-score]')?.textContent,
-        previous: section?.querySelector('.result-pagination button:first-child')?.disabled,
-        next: section?.querySelector('.result-pagination button:last-child')?.disabled,
-      };
-    })()`);
+  const js = expression => window.webContents.executeJavaScript(expression);
+  async function expectQuestion(position, total) {
+    await waitFor(() => js(`document.querySelector('.result-detail-item')?.id === 'result-question-${position}'`));
+    assert.equal(await js('document.querySelectorAll(".tiles12 button").length'), total);
+    assert.equal(await js('document.querySelector(".tiles12 [aria-current=step]").textContent'), String(position));
+    assert.equal(await js('document.querySelector(".qnav button:first-child").disabled'), position === 1);
+    assert.equal(await js('document.querySelector(".qnav button:last-child").disabled'), position === total);
+    assert.equal(await js('document.querySelectorAll(".result-detail-item").length'), 1);
   }
-
-  /** @brief Đợi trang hoàn chỉnh rồi đối chiếu dải câu, không chấp nhận trang cũ dưới nhãn mới. @param page Trang. @param total Tổng câu. */
-  async function expectPage(page, total) {
-    const start = (page - 1) * 5;
-    const positions = Array.from({ length: Math.min(5, total - start) }, (_, index) => start + index + 1);
-    await waitFor(async () => {
-      const view = await snapshot();
-      return view.ready && view.current === String(page) && view.positions.join() === positions.join();
-    });
-    const view = await snapshot();
-    assert.equal(view.previous, page === 1);
-    assert.equal(view.next, page === Math.ceil(total / 5));
-    assert.ok(view.labels.every(label => label.height > 1), 'answer labels must be visible');
-  }
-
-  /** @brief Mở cùng kết quả từ lịch sử để remount scope chi tiết, giữ đường dẫn thật của app. */
   async function openResult() {
-    await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".history-list button") !== null'));
+    await waitFor(() => js('document.querySelector(".history-list button") !== null'));
     await click(member, 'Xem kết quả #' + id, '.history-list');
-    await waitFor(async () => Boolean((await snapshot()).summary));
-    await click(member, 'Xem lại từng câu', '.results-review');
   }
+  const back = () => click(member, 'Lịch sử cá nhân', '.results-page .breadcrumbs');
+  const jump = position => js(`document.querySelector('.tiles12 button:nth-child(${position})').click()`);
 
   /** @brief Dựng bộ câu dài giả từ schema câu công khai, không đọc bank hoặc DB thật. @param total Tổng câu giả. */
   function setFixture(total) {
@@ -178,101 +158,77 @@ async function checkPersonalResults({ member, click, fill, waitFor, checkRespons
   try {
     await click(member, 'Lịch sử cá nhân', '.account-navigation');
     await openResult();
-    await expectPage(1, 7);
-    await click(member, 'Trang tiếp', '.result-pagination');
-    await expectPage(2, 7);
-    assert.equal((await snapshot()).focus, 'result-detail-title');
-    assert.equal((await snapshot()).summary.trim(), published.body.result.score.score_text.replace('.', ',') + ' / 10');
-    await click(member, 'Lịch sử cá nhân', '.results-page:has([data-testid=personal-score]) .breadcrumbs');
-    console.log('PASS personal results: seven real published questions, server score, previous/next and review focus.');
-
+    await expectQuestion(1, 7);
+    await click(member, 'Câu tiếp', '.qnav');
+    await expectQuestion(2, 7);
+    assert.equal(await js('document.activeElement.classList.contains("rtask")'), true);
+    await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+    await expectQuestion(3, 7);
+    await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))`);
+    await expectQuestion(2, 7);
+    await js(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+    await expectQuestion(2, 7);
+    assert.equal(await js('document.querySelector("[data-testid=personal-score]").textContent.trim()'),
+      published.body.result.score.score_text.replace('.', ',') + ' / 10');
+    await back();
+    console.log('PASS personal results: server score and keyboard focus.');
     for (const total of [7, 30, 100]) {
       setFixture(total);
       await openResult();
-      await expectPage(1, total);
-      const view = await snapshot();
-      assert.deepEqual(view.states.slice(0, 3), ['✓ Đúng', '✕ Sai', '— Bỏ trống']);
-      assert.ok(view.labels.some(label => label.text.includes('Bạn chọn · Sai')));
-      assert.ok(view.labels.some(label => label.text.includes('Đáp án đúng')));
-      await checkResponsive(window, 'personal-results-' + total, ['.results-summary', '#result-detail-title', '.result-jump select', '.result-pagination button:last-child']);
-      await fill(member, { result_question: total });
-      await expectPage(Math.ceil(total / 5), total);
-      assert.equal((await snapshot()).focus, 'result-question-' + total);
-      assert.equal((await snapshot()).focusVisible, true);
-      assert.equal((await snapshot()).jump, String(total));
-      await click(member, 'Trang 1', '.result-pagination');
-      await expectPage(1, total);
-      // Cùng trang vẫn nhảy được đến đúng câu, không đọc lại mạng.
+      await expectQuestion(1, total);
+      assert.equal(await js('document.querySelector(".result-question-status").textContent'), 'Đúng');
       const beforeJump = reads.length;
-      await fill(member, { result_question: 3 });
-      assert.equal((await snapshot()).focus, 'result-question-3');
-      assert.equal((await snapshot()).focusVisible, true);
-      assert.equal((await snapshot()).jump, '3');
+      await click(member, 'Xem câu sai tiếp theo', '.rmap');
+      await expectQuestion(2, total);
+      assert.equal(await js('document.querySelector(".result-question-status").textContent'), 'Sai');
+      assert.deepEqual(await js('[...document.querySelectorAll(".result-option-status")].map(el => el.textContent).sort()'),
+        ['Bạn chọn · Sai', 'Đáp án đúng'].sort());
+      await jump(3);
+      await expectQuestion(3, total);
+      assert.equal(await js('document.querySelector(".result-question-status").textContent'), 'Bỏ trống');
       assert.equal(reads.length, beforeJump);
-      const seen = [];
-      for (let page = 1; page <= Math.ceil(total / 5); page++) {
-        await expectPage(page, total);
-        seen.push(...(await snapshot()).positions);
-        if (page < Math.ceil(total / 5)) {
-          await click(member, 'Trang tiếp', '.result-pagination');
-        }
+      await checkResponsive(window, 'personal-results-' + total, ['.results-summary', '#result-detail-title', '.qnav button:last-child']);
+      await jump(total);
+      await expectQuestion(total, total);
+      assert.equal(await js('document.activeElement.classList.contains("rtask")'), true);
+      for (let pos = 1; pos <= total; pos++) {
+        await jump(pos);
+        await expectQuestion(pos, total);
+        assert.equal(await js('document.querySelector("#result-detail-title").textContent'), fixture.questions[pos - 1].prompt);
       }
-      assert.deepEqual(seen, Array.from({ length: total }, (_, index) => index + 1));
-      await click(member, 'Lịch sử cá nhân', '.results-page:has([data-testid=personal-score]) .breadcrumbs');
+      assert.ok(reads.every(read => read.limit >= 1 && read.limit <= 5));
+      await back();
     }
-    console.log('PASS personal results fixtures: 7/30/100, every position once, direct jumps, long content and visible right/wrong/blank labels at five window sizes.');
-
-    setFixture(1);
-    await openResult();
-    await waitFor(async () => (await snapshot()).ready);
-    assert.deepEqual((await snapshot()).positions, [1]);
-    assert.equal(await window.webContents.executeJavaScript('document.querySelector(".result-pagination")'), null);
-    await click(member, 'Lịch sử cá nhân', '.results-page:has([data-testid=personal-score]) .breadcrumbs');
+    console.log('PASS V13: all positions, states, long prompts, 7/30/100 questions and bounded requests.');
     setFixture(7);
     shortPages = true;
-    reads.length = 0;
-    await openResult();
-    await expectPage(1, 7);
-    assert.deepEqual(reads.filter(row => row.type === 'attempt.items').map(row => [row.after_position, row.limit]), [[0, 5], [2, 3], [4, 1]]);
-    assert.deepEqual(reads.filter(row => row.type === 'result.items').map(row => [row.after_position, row.limit]), [[0, 2], [2, 2], [4, 1]]);
-    shortPages = false;
-    for (const failure of ['failure', 'mismatch', 'empty']) {
+    for (const failure of ['failure', 'mismatch', 'empty', 'partial', 'cursor', 'attempt']) {
       fault = failure;
-      await click(member, 'Trang tiếp', '.result-pagination');
-      await waitFor(async () => (await snapshot()).error);
-      assert.deepEqual((await snapshot()).positions, []);
+      await openResult();
+      await waitFor(() => js('Boolean(document.querySelector(".result-details [role=alert]"))'));
+      assert.equal(await js('document.querySelectorAll(".result-detail-item").length'), 0);
       await click(member, 'Thử lại chi tiết', '.result-details');
-      await expectPage(2, 7);
-      await click(member, 'Trang trước', '.result-pagination');
-      await expectPage(1, 7);
+      await expectQuestion(1, 7);
+      await jump(7);
+      await expectQuestion(7, 7);
+      await back();
     }
-    shortPages = true;
-    await click(member, 'Trang tiếp', '.result-pagination');
-    await expectPage(2, 7);
-    fault = 'partial';
-    await click(member, 'Trang trước', '.result-pagination');
-    await waitFor(async () => (await snapshot()).error);
-    assert.deepEqual((await snapshot()).positions, [], 'a later chunk failure must not expose an incomplete logical page');
-    await click(member, 'Thử lại chi tiết', '.result-details');
-    await expectPage(1, 7);
-    shortPages = false;
+    await openResult();
+    await expectQuestion(1, 7);
     fault = 'hold';
-    await click(member, 'Trang tiếp', '.result-pagination');
+    await jump(7);
     await waitFor(() => release !== null);
-    const held = await window.webContents.executeJavaScript(`({rows:document.querySelectorAll('.result-detail-item').length, disabled:[...document.querySelectorAll('.result-pagination button,.result-details select')].every(button=>button.disabled)})`);
-    assert.equal(held.rows, 0);
-    assert.equal(held.disabled, true);
-    await click(member, 'Lịch sử cá nhân', '.results-page:has([data-testid=personal-score]) .breadcrumbs');
+    assert.equal(await js('document.querySelectorAll(".result-detail-item").length'), 0);
+    await back();
+    await waitFor(() => js('Boolean(document.querySelector(".history-list"))'));
     const beforeRelease = reads.length;
     release();
-    // Đọc độc lập ở lượt event sau khi phản hồi cũ đã có cơ hội về renderer.
     await new Promise(done => setTimeout(done, 100));
-    assert.equal(await window.webContents.executeJavaScript('document.querySelector(".result-details")'), null);
-    assert.equal(reads.length, beforeRelease, 'unmounted review must not start the paired result request');
-    console.log('PASS personal results faults: short transport pages, retry, mismatched/empty pages, no stale rows while loading and late reply ignored after leaving.');
+    assert.equal(await js('document.querySelector(".result-details")'), null);
+    assert.equal(reads.length, beforeRelease);
+    console.log('PASS V13: short pages, invalid cursors, retry, stale responses.');
   } finally {
     member.bridge.request = request;
   }
 }
-
 module.exports = { checkPersonalResults };

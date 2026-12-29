@@ -1,5 +1,5 @@
 /* Khung dùng chung của phòng chờ và bài thi. */
-#examdesk :is(#lobby, #attempt) {
+#examdesk :is(#lobby, #attempt, #published) {
   & {
     --pad: clamp(18px, 1.7vw, 26px);
     padding-top: clamp(18px, 3.4vh, 34px);

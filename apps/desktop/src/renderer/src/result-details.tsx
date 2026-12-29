@@ -1,230 +1,239 @@
-/** @file Đọc từng trang chi tiết của bài đã công bố kết quả. */
-
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { AttemptItem, ResultItem } from '../../shared/desktop-api';
+/** Xem lại bài đã công bố. Chỉ tải nội dung nhóm 5 câu đang xem. */
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { AttemptItem, PublishedResult, ResultItem } from '../../shared/desktop-api';
+import { Icon } from './room-icon';
+import { resultDates, resultDecimals, resultReasons } from './result-history';
 
 const RESULT_PAGE_SIZE = 5;
-type ReviewedItem = AttemptItem & Pick<ResultItem, 'selected_option' | 'is_correct' | 'correct_option'>;
+/**
+ * @brief Phân loại trạng thái câu từ kết quả máy chủ, không tự chấm lại đáp án.
+ * @param item Lựa chọn và kết quả đã công bố của một câu.
+ * @return Nhãn CSS tương ứng đúng, sai hoặc bỏ trống.
+ */
+function questionState(item: ResultItem) {
+  if (item.selected_option === null) {
+    return 'blank13';
+  }
+  if (item.is_correct) {
+    return 'good';
+  }
+  return 'bad';
+}
+const labels = { good: 'Đúng', bad: 'Sai', blank13: 'Bỏ trống' };
+const signs = { good: 'check', bad: 'x', blank13: 'minus' } as const;
 
 /**
- * @brief Trình bày câu đã công bố, ghi rõ lựa chọn và đáp án thay vì chỉ dùng màu.
- * @param item Câu gốc và kết quả cùng position đã được đối chiếu.
- * @return Thẻ xem lại một câu, không cho sửa đáp án.
+ * @brief Đọc đủ dải vị trí qua API có thể trả trang ngắn, kiểm đúng bài và cursor.
+ * @param request API chỉ đọc kết quả hoặc nội dung đề có sẵn trong bridge.
+ * @param result Kết quả đã công bố do máy chủ trả về.
+ * @param start Vị trí đã đọc trước dải cần lấy.
+ * @param end Vị trí cuối cùng cần lấy, bao gồm vị trí này.
+ * @param signal Hủy nhận dữ liệu cũ khi đổi bài, đổi nhóm câu hoặc rời màn hình.
+ * @return Các hàng liên tiếp trong dải; ném lỗi nếu phản hồi không khớp.
  */
-function ReviewedQuestion({ item }: { item: ReviewedItem }) {
-  let status = 'incorrect';
-  let statusLabel = '✕ Sai';
-  let selectedLabel = 'Đã chọn ' + item.selected_option;
-  if (item.selected_option === null) {
-    status = 'blank';
-    statusLabel = '— Bỏ trống';
-    selectedLabel = 'Chưa trả lời';
-  } else if (item.is_correct) {
-    status = 'correct';
-    statusLabel = '✓ Đúng';
+async function readRange<T extends { position: number }>(
+  request: (args: { attempt_id: string; after_position: number; limit: number }) =>
+    Promise<{ ok: boolean; body: { attempt_id: string; items: T[]; next_after_position: number | null; has_more: boolean } | null }>,
+  result: PublishedResult, start: number, end: number, signal: AbortSignal,
+) {
+  const rows: T[] = [];
+  while (start < end) {
+    const limit = Math.min(RESULT_PAGE_SIZE, end - start);
+    const reply = await request({ attempt_id: result.attempt_id, after_position: start, limit });
+    signal.throwIfAborted();
+    const data = reply.body;
+    if (!reply.ok || data?.attempt_id !== result.attempt_id || !data.items.length || data.items.length > limit ||
+        data.items.some((item, i) => item.position !== start + i + 1)) {
+      throw new Error('Invalid result page');
+    }
+    start += data.items.length;
+    const more = start < result.score.total_count;
+    let expectedCursor: number | null = null;
+    if (more) {
+      expectedCursor = start;
+    }
+    if (data.has_more !== more || data.next_after_position !== expectedCursor) {
+      throw new Error('Invalid result cursor');
+    }
+    rows.push(...data.items);
   }
-  let correctOption = item.correct_option;
-  if (item.is_correct && item.selected_option !== null) {
-    correctOption = item.selected_option;
-  }
-
-  return <article className="result-detail-item" id={`result-question-${item.position}`} tabIndex={-1}
-    aria-labelledby={`result-question-title-${item.position}`}>
-    <header className="result-question-heading">
-      <h3 id={`result-question-title-${item.position}`}>Câu {item.position}<span>{item.topic_name}</span></h3>
-      <span className="result-question-status" data-result={status}>{statusLabel}</span>
-    </header>
-    <div className="result-question-content">
-      <p className="result-question-prompt">{item.prompt}</p>
-      <div>
-        <ul className="result-options">{Object.entries(item.options).map(([choice, text]) => {
-          let optionStatus: 'correct' | 'incorrect' | undefined;
-          let label: string | undefined;
-          if (choice === correctOption) {
-            optionStatus = 'correct';
-            label = '✓ Đáp án đúng';
-            if (choice === item.selected_option) {
-              label = '✓ Bạn chọn · Đúng';
-            }
-          } else if (choice === item.selected_option) {
-            optionStatus = 'incorrect';
-            label = '✕ Bạn chọn · Sai';
-          }
-          return <li key={choice} data-result={optionStatus}>
-            <span className="result-option-letter">{choice}</span><span>{text}</span>
-            {label && <span className="result-option-status">{label}</span>}
-          </li>;
-        })}</ul>
-        <p className="result-answer-summary">{selectedLabel} · Đáp án đúng: <strong>{correctOption}</strong></p>
-      </div>
-    </div>
-  </article>;
+  return rows;
 }
 
 /**
- * @brief Xem lại từng trang năm câu bằng API vị trí hiện có, chỉ ghép đề/kết quả khớp nhau.
- * @param attemptId Bài của chính chủ đã được xác nhận công bố ở màn điểm.
- * @param totalCount Tổng câu từ điểm máy chủ, dùng cho phân trang và nhảy đến câu.
- * @param children Nút ẩn chi tiết do màn kết quả sở hữu, giữ callback hiện có.
- * @return Phần chi tiết có phân trang, trạng thái đọc/lỗi và thử lại trang hiện tại.
+ * @brief Hiển thị từng câu và bản đồ kết quả, chỉ tải nội dung nhóm đang xem.
+ * @param result Kết quả của chính chủ đã được máy chủ xác nhận công bố.
+ * @return Màn xem lại chỉ đọc; điểm dùng nguyên giá trị máy chủ.
  */
-export function ResultDetails({ attemptId, totalCount, children }: { attemptId: string; totalCount: number; children: ReactNode }) {
-  const [rows, setRows] = useState<ReviewedItem[]>([]);
-  const [page, setPage] = useState(1);
-  const [selectedPosition, setSelectedPosition] = useState(1);
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState('');
+export function ResultDetails({ result }: { result: PublishedResult }) {
+  const { correct_count: correct, total_count: total, score_text: score } = result.score;
+  const [index, select] = useState(0);
+  const [items, setItems] = useState<ResultItem[]>([]);
+  const [questions, setQuestions] = useState<AttemptItem[]>([]);
   const [retry, setRetry] = useState(0);
-  const section = useRef<HTMLElement>(null);
-  const focusPosition = useRef<number | null>(null);
-  const pageCount = Math.ceil(totalCount / RESULT_PAGE_SIZE);
-  const after = (page - 1) * RESULT_PAGE_SIZE;
-  const end = Math.min(after + RESULT_PAGE_SIZE, totalCount);
-
-  /** @brief Đưa focus/cuộn đến đầu phần xem lại hoặc câu vừa chọn sau khi trang đã sẵn sàng. */
-  function focusReview(): void {
-    const position = focusPosition.current;
-    if (position === null) {
-      return;
-    }
-    let target = section.current?.querySelector<HTMLElement>('#result-detail-title');
-    if (position > 0) {
-      target = section.current?.querySelector<HTMLElement>(`#result-question-${position}`);
-    }
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: 'start' });
-    focusPosition.current = null;
-  }
-
-  /**
-   * @brief Thay trang đang xem, xóa nội dung cũ trước khi đổi nhãn trang.
-   * @param target Trang đích trong các trang được tính từ tổng câu.
-   * @param position Câu cần focus; 0 là tiêu đề phần xem lại.
-   */
-  function navigate(target: number, position = 0): void {
-    if (busy) {
-      return;
-    }
-    focusPosition.current = position;
-    let selected = position;
-    if (selected === 0) {
-      selected = (target - 1) * RESULT_PAGE_SIZE + 1;
-    }
-    setSelectedPosition(selected);
-    if (target === page) {
-      focusReview();
-      return;
-    }
-    setRows([]);
-    setError('');
-    setBusy(true);
-    setPage(target);
-  }
+  const [mapError, setMapError] = useState(false);
+  const [pageError, setPageError] = useState(false);
+  const card = useRef<HTMLElement>(null);
+  const start = Math.floor(index / RESULT_PAGE_SIZE) * RESULT_PAGE_SIZE;
 
   useEffect(() => {
-    let active = true;
-    setRows([]);
-    setBusy(true);
-    setError('');
-
-    /** @brief Lấp đầy trang hiển thị nếu giới hạn byte khiến API trả ít hơn số câu yêu cầu. */
-    async function read(): Promise<void> {
-      const paired: ReviewedItem[] = [];
-      let cursor = after;
-      while (cursor < end) {
-        const limit = end - cursor;
-        const questionReply = await window.desktop.listAttemptItems({
-          attempt_id: attemptId, after_position: cursor, limit,
-        });
-        if (!active) {
-          return;
+    const controller = new AbortController();
+    setMapError(false);
+    setItems([]);
+    void readRange<ResultItem>(window.desktop.listResultItems, result, 0, total, controller.signal)
+      .then(rows => {
+        if (rows.filter(item => item.is_correct).length !== correct) {
+          throw new Error('Invalid score');
         }
-        const questions = questionReply.body;
-        if (!questionReply.ok || questions?.attempt_id !== attemptId || questions.items.length === 0 ||
-            questions.items.length > limit ||
-            questions.items.some((item, index) => item.position !== cursor + index + 1)) {
-          throw new Error('Attempt page unavailable');
+        if (!controller.signal.aborted) {
+          setItems(rows);
         }
-        const lastPosition = cursor + questions.items.length;
-        let expectedNext: number | null = null;
-        if (lastPosition < totalCount) {
-          expectedNext = lastPosition;
+      }).catch(() => {
+        if (!controller.signal.aborted) {
+          setMapError(true);
         }
-        if (questions.next_after_position !== expectedNext) {
-          throw new Error('Attempt cursor does not match page');
-        }
-        const resultReply = await window.desktop.listResultItems({
-          attempt_id: attemptId, after_position: cursor, limit: questions.items.length,
-        });
-        if (!active) {
-          return;
-        }
-        const graded = resultReply.body;
-        if (!resultReply.ok || graded?.attempt_id !== attemptId || graded.items.length !== questions.items.length ||
-            graded.next_after_position !== questions.next_after_position ||
-            graded.items.some((item, index) => item.position !== questions.items[index].position)) {
-          throw new Error('Result page does not match attempt');
-        }
-        paired.push(...questions.items.map((question, index) => ({ ...question, ...graded.items[index] })));
-        cursor = lastPosition;
-      }
-      setRows(paired);
-    }
-
-    void read().catch(() => {
-      if (active) {
-        setError('Chưa đọc được phần chi tiết. Hãy thử lại.');
-      }
-    }).finally(() => {
-      if (active) {
-        setBusy(false);
-      }
-    });
-    return () => { active = false; };
-  }, [attemptId, after, end, totalCount, retry]);
+      });
+    return () => controller.abort();
+  }, [result, total, correct, retry]);
 
   useEffect(() => {
-    if (!busy && !error) {
-      focusReview();
+    const controller = new AbortController();
+    setPageError(false);
+    setQuestions([]);
+    void readRange<AttemptItem>(window.desktop.listAttemptItems, result, start, Math.min(total, start + RESULT_PAGE_SIZE), controller.signal)
+      .then(rows => {
+        if (!controller.signal.aborted) {
+          setQuestions(rows);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setPageError(true);
+        }
+      });
+    return () => controller.abort();
+  }, [result, start, total, retry]);
+
+  const tiles = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = tiles.current;
+    const current = list?.children[index];
+    if (!list || !current) {
+      return;
     }
-  }, [busy, error, rows]);
+    const box = list.getBoundingClientRect();
+    const tile = current.getBoundingClientRect();
+    if (tile.top < box.top) {
+      list.scrollTop += tile.top - box.top - 6;
+    } else if (tile.bottom > box.bottom) {
+      list.scrollTop += tile.bottom - box.bottom + 6;
+    }
+  }, [index, items]);
 
-  const visiblePages = Array.from({ length: pageCount }, (_, index) => index + 1).filter((number) =>
-    number === 1 || number === pageCount || Math.abs(number - page) <= 1 ||
-    (page <= 3 && number <= 3) || (page >= pageCount - 2 && number >= pageCount - 2));
+  /** @brief Chọn câu trong phạm vi bài và đưa focus về thẻ xem lại. @param next Chỉ số câu bắt đầu từ 0. */
+  function go(next: number) {
+    if (next < 0 || next >= total) {
+      return;
+    }
+    select(next);
+    card.current?.focus({ preventScroll: true });
+    card.current?.scrollIntoView({ block: 'nearest' });
+  }
+  useEffect(() => {
+    /** @brief Chỉ điều hướng bằng phím khi focus nằm trong thẻ câu hỏi. @param event Sự kiện bàn phím hiện tại. */
+    function key(event: KeyboardEvent) {
+      if (event.altKey || event.ctrlKey || event.metaKey || !card.current?.contains(event.target as Node)) {
+        return;
+      }
+      if (event.key === 'ArrowRight') {
+        go(index + 1);
+      }
+      if (event.key === 'ArrowLeft') {
+        go(index - 1);
+      }
+    }
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [index, total]);
 
-  return <section className="result-details" ref={section} aria-labelledby="result-detail-title" aria-busy={busy}>
-    <div className="result-review-toolbar">
-      <div><h2 id="result-detail-title" tabIndex={-1}>Xem lại bài làm</h2>
-        <p className="result-page-range" role="status" aria-live="polite" aria-atomic="true">
-          Câu {after + 1}–{end} trong tổng số {totalCount} câu · Trang {page}/{pageCount}
-        </p>
+  const item = items[index];
+  const q = questions.find(question => question.position === index + 1);
+  const blank = items.filter(i => i.selected_option === null).length;
+  const wrong = items.filter(i => questionState(i) === 'bad');
+  const nextWrong = wrong.find(i => i.position > index + 1) ?? wrong[0];
+  let answer = item?.correct_option;
+  if (item?.is_correct) {
+    answer = item.selected_option ?? undefined;
+  }
+  const error = mapError || pageError;
+  let content: ReactNode;
+  if (error) {
+    content = <div role="alert">Chưa đọc được phần chi tiết. <button className="vbtn" onClick={() => setRetry(retry + 1)}>Thử lại chi tiết</button></div>;
+  } else if (!item || !q) {
+    content = <p role="status">Đang đọc chi tiết…</p>;
+  } else {
+    content = <div className="result-detail-item" id={'result-question-' + q.position}>
+            <h2 id="result-detail-title">{q.prompt}</h2>
+            <ul>{Object.entries(q.options).map(([choice, text]) => {
+              const right = choice === answer;
+              const mine = choice === item.selected_option;
+              let label = 'Bạn chọn · Sai';
+              let optionClass = '';
+              let optionResult: 'correct' | 'incorrect' | undefined;
+              let optionIcon: 'check' | 'x' = 'x';
+              if (right) {
+                label = 'Đáp án đúng';
+                if (mine) {
+                  label = 'Bạn chọn · Đúng';
+                }
+                optionClass = 'good';
+                optionResult = 'correct';
+                optionIcon = 'check';
+              } else if (mine) {
+                optionClass = 'bad';
+                optionResult = 'incorrect';
+              }
+              return <li key={choice} className={'opt ' + optionClass} data-result={optionResult}>
+                <strong>{choice}</strong><span>{text}</span>
+                {(right || mine) && <div className="rlabel result-option-status"><Icon name={optionIcon}/>{label}</div>}
+              </li>;
+            })}</ul>
+          </div>;
+  }
+  return <div className="paper result-details">
+    <article className="l-box task rtask" tabIndex={-1} ref={card} aria-label="Xem lại bài làm">
+      <div className="qbar" aria-live="polite"><div><b>Câu {index + 1}</b> / {total}</div>
+        {item && <span className={'badge13 result-question-status ' + questionState(item)}>
+          <Icon name={signs[questionState(item)]}/>{labels[questionState(item)]}</span>}
       </div>
-      <div className="result-review-actions"><label className="result-jump">Đến câu <select name="result_question" disabled={busy} value={selectedPosition}
-        onChange={(event) => {
-          const position = Number(event.target.value);
-          navigate(Math.ceil(position / RESULT_PAGE_SIZE), position);
-        }}>
-        {Array.from({ length: totalCount }, (_, index) => <option key={index + 1} value={index + 1}>Câu {index + 1}</option>)}
-      </select></label>{children}</div>
-    </div>
-    {busy && <p role="status">Đang đọc chi tiết…</p>}
-    {error && <p className="notice error" role="alert">{error} <button className="secondary" onClick={() => setRetry(retry + 1)}>Thử lại chi tiết</button></p>}
-    {!busy && !error && <div className="result-question-list">{rows.map((item) => <ReviewedQuestion key={item.position} item={item} />)}</div>}
-    {pageCount > 1 && <nav className="result-pagination list-pagination" aria-label="Phân trang câu hỏi">
-      <button className="secondary" disabled={busy || page === 1} onClick={() => navigate(page - 1)}>Trang trước</button>
-      {visiblePages.map((number, index) => {
-        let current: 'page' | undefined;
-        if (number === page) {
-          current = 'page';
-        }
-        return <Fragment key={number}>
-          {index > 0 && number > visiblePages[index - 1] + 1 && <span aria-hidden="true">…</span>}
-          <button className="secondary result-page-number" aria-label={`Trang ${number}`} aria-current={current}
-            disabled={busy} onClick={() => navigate(number)}>{number}</button>
-        </Fragment>;
-      })}
-      <button className="secondary" disabled={busy || page === pageCount} onClick={() => navigate(page + 1)}>Trang tiếp</button>
-    </nav>}
-  </section>;
+      <div className="content">
+        {content}
+      </div>
+      <div className="qnav">
+        <button className="vbtn" disabled={!index} onClick={() => go(index - 1)}><Icon name="prev"/>Câu trước</button>
+        <span className="rtiny">Xem lại bài làm</span>
+        <button className="vbtn blue" disabled={index + 1 === total} onClick={() => go(index + 1)}>Câu tiếp<Icon name="next"/></button>
+      </div>
+    </article>
+    <aside className="l-box rmap results-summary">
+      <div className="rscore"><div className="gauge" data-testid="personal-score">
+        <svg viewBox="0 0 120 120" fill="none" strokeWidth="8" aria-hidden="true">
+          <circle cx="60" cy="60" r="54" stroke="#e5edfa"/>
+          <circle cx="60" cy="60" r="54" stroke="var(--action)" strokeLinecap="round" pathLength="100" strokeDasharray={100 * correct / total + ' 100'}/>
+        </svg><b>{resultDecimals.format(Number(score))}</b> / 10</div>
+        <div className="rstats">
+          <span className="good"><i/>Đúng<b>{correct}</b></span>
+          <span className="bad"><i/>Sai<b>{items.length ? wrong.length : '…'}</b></span>
+          <span className="blank13"><i/>Bỏ trống<b>{items.length ? blank : '…'}</b></span>
+        </div>
+      </div>
+      <div className="rmeta"><b>{resultReasons[result.finalize_reason]}</b><span>{resultDates.format(result.finalized_at)}</span></div>
+      <h2>Danh sách câu hỏi</h2>
+      <div className="tiles12" ref={tiles}>{items.map((row, i) =>
+        <button key={row.position} className={questionState(row)} aria-current={index === i ? 'step' : undefined}
+          aria-label={'Câu ' + row.position + ' · ' + labels[questionState(row)]} onClick={() => go(i)}>{row.position}</button>)}</div>
+      {nextWrong && <div className="sendArea"><button className="vbtn navy" onClick={() => go(nextWrong.position - 1)}>
+        Xem câu sai tiếp theo<Icon name="next"/></button></div>}
+    </aside>
+  </div>;
 }

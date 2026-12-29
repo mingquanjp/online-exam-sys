@@ -425,8 +425,8 @@ app.whenReady().then(async () => {
       'document.querySelector(".results-page [data-testid=personal-score]") !== null'));
     await checkpoint(member, 'Luyện tập cá nhân');
     step = 'SCRUM-57 mở chi tiết bài luyện từ lịch sử';
-    await click(member, 'Xem lại từng câu', '.results-page:has([data-testid="personal-score"])');
-    await checkpoint(member, 'Đã chọn A');
+    await waitFor(() => member.window.webContents.executeJavaScript(
+      'document.querySelector(".result-option-status")?.textContent.includes("Bạn chọn") === true'));
     await checkResponsive(member.window, 'practice-history-detail', ['.breadcrumbs', '[data-testid=personal-score]']);
     await click(member, 'Lịch sử cá nhân', '.results-page:has([data-testid="personal-score"]) .breadcrumbs');
     await checkpoint(member, '2 lượt trên trang này');
@@ -890,7 +890,7 @@ app.whenReady().then(async () => {
   await checkpoint(member, 'Đang kết nối máy chủ…');
   relay.resume();
   await waitFor(() => member.bridge.status.transport === 'CONNECTED' && member.bridge.status.auth === 'AUTHENTICATED');
-  await checkpoint(member, 'Đã nộp bài');
+  await checkpoint(member, 'Bạn đã nộp bài thành công!');
   assert.equal(submissionsOnWire.length, 2);
   assert.equal(submissions(), 1);
   const submitted = await member.bridge.request('attempt.get', { attempt_id: b.body.my_attempt_id });
@@ -905,9 +905,9 @@ app.whenReady().then(async () => {
   assert.equal(await member.window.webContents.executeJavaScript('document.querySelector("#submission-room-name")?.textContent'), runningRoom.name);
   assert.equal(await has(member, 'Bạn đang tham gia phòng thi #'), false);
   assert.equal(await has(member, 'Kết quả sẽ tự hiện khi phòng kết thúc.'), true);
-  assert.equal(await member.window.webContents.executeJavaScript('document.querySelector(".submission-steps [aria-current=step]")?.textContent'), '2Chờ phòng kết thúc');
+  assert.equal(await member.window.webContents.executeJavaScript('document.querySelector(".results-heading [role=status]")?.textContent'), 'Chờ công bố');
   assert.match(await member.window.webContents.executeJavaScript('document.querySelector(".submission-clock strong")?.textContent'), /^\d{2}:\d{2}$/);
-  await checkResponsive(member.window, 'submission-wait', ['#submission-title', '#submission-room-name', '.submission-room > button', '.submission-footer .primary']);
+  await checkResponsive(member.window, 'submission-wait', ['#submission-title', '#submission-room-name', '.submission-room > button', '.submission-footer .navy']);
   assert.equal(await member.window.webContents.executeJavaScript(`document.querySelector('.exam-page fieldset')`), null);
   assert.equal(requests.some((row) => row.index === 1 && row.type === 'result.get'), false);
   await click(member, 'Về danh sách phòng', '.submission-footer');
@@ -917,7 +917,7 @@ app.whenReady().then(async () => {
   await click(member, 'Về phòng hiện tại');
   await checkpoint(member, 'Thời gian thi còn');
   await click(member, 'Mở bài của tôi');
-  await checkpoint(member, 'Đã nộp bài');
+  await checkpoint(member, 'Bạn đã nộp bài thành công!');
   if (deadlineCase) {
     step = 'SCRUM-54 máy chủ chốt đủ 60 giây khi host offline';
     hostRelay.hold('answer.save');
@@ -995,10 +995,9 @@ app.whenReady().then(async () => {
   assert.ok(['A', 'B', 'C', 'D'].includes(blank.body.items[0].correct_option));
   assert.equal((await host.bridge.request('result.items', memberAttempt)).error.code, 'NOT_FOUND');
   await checkpoint(member, 'Xem lại bài làm');
-  await checkpoint(member, 'Đã chọn B');
-  await checkpoint(member, 'Chưa trả lời');
+  await waitFor(() => member.window.webContents.executeJavaScript('document.querySelector(".result-option-status") !== null'));
   await checkResponsive(member.window, 'result-detail', ['#result-detail-title', '.results-actions']);
-  const rows = await member.window.webContents.executeJavaScript(`Array.from(
+  const readColors = () => member.window.webContents.executeJavaScript(`Array.from(
     document.querySelectorAll('.result-detail-item'), (row) => Array.from(
       row.querySelectorAll('li[data-result]'), (option) => ({
         choice: option.textContent.trim()[0], state: option.dataset.result,
@@ -1007,21 +1006,24 @@ app.whenReady().then(async () => {
           getComputedStyle(option.querySelector('.result-option-status')).clipPath === 'none',
       }),
     ),
-  ).slice(0, 2)`);
-  const [answeredColors, blankColors] = rows;
+  )[0]`);
+  const answeredColors = await readColors();
+  await click(member, 'Câu tiếp', '.qnav');
+  await checkpoint(member, 'Bỏ trống');
+  const blankColors = await readColors();
   assert.deepEqual(blankColors, [
-    { choice: blank.body.items[0].correct_option, state: 'correct', color: 'rgb(40, 103, 71)', labelVisible: true },
+    { choice: blank.body.items[0].correct_option, state: 'correct', color: 'rgb(5, 116, 87)', labelVisible: true },
   ]);
   const selectedColor = answeredColors.find(({ choice }) => choice === 'B');
   if (answered.is_correct) {
     assert.deepEqual(answeredColors, [
-      { choice: 'B', state: 'correct', color: 'rgb(40, 103, 71)', labelVisible: true },
+      { choice: 'B', state: 'correct', color: 'rgb(5, 116, 87)', labelVisible: true },
     ]);
   } else {
     assert.equal(answeredColors.length, 2);
-    assert.deepEqual(selectedColor, { choice: 'B', state: 'incorrect', color: 'rgb(161, 59, 70)', labelVisible: true });
+    assert.deepEqual(selectedColor, { choice: 'B', state: 'incorrect', color: 'rgb(189, 56, 64)', labelVisible: true });
     assert.deepEqual(answeredColors.find(({ state }) => state === 'correct'), {
-      choice: answered.correct_option, state: 'correct', color: 'rgb(40, 103, 71)', labelVisible: true,
+      choice: answered.correct_option, state: 'correct', color: 'rgb(5, 116, 87)', labelVisible: true,
     });
   }
   await click(member, 'Lịch sử cá nhân', '.results-page');
@@ -1043,7 +1045,7 @@ app.whenReady().then(async () => {
   await checkpoint(host, 'Chủ phòng kết thúc');
   await checkpoint(host, 'Nộp sớm');
   assert.equal(await host.window.webContents.executeJavaScript(`document.querySelectorAll('.results-table tbody tr').length`), 2);
-  await checkResponsive(host.window, 'results-board', ['.results-table', '.results-heading input']);
+  await checkResponsive(host.window, 'results-board', ['.results-table', '.rtools input']);
   host.window.setContentSize(760, 520);
   await host.window.webContents.executeJavaScript(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`);
   assert.equal(await host.window.webContents.executeJavaScript(`document.documentElement.scrollWidth <= innerWidth`), true);

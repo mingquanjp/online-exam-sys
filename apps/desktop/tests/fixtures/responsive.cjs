@@ -45,9 +45,9 @@ async function checkResponsive(window, name, selectors = []) {
             const rect = element.getBoundingClientRect();
             return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
           };
-          return { meta: bounds(row.querySelector('.history-meta')),
-            metrics: [...row.querySelectorAll('.history-metric')].map(bounds),
-            button: bounds(row.querySelector('button')) };
+          return { meta: bounds(row.querySelector('.hkind')),
+            metrics: [...row.querySelectorAll('.hn, .hscore')].map(bounds),
+            button: bounds(row.querySelector('.hopen')) };
         });
         const breadcrumbs = [...document.querySelectorAll('.breadcrumbs')].filter(visible).map(nav => {
           const rect = nav.getBoundingClientRect();
@@ -111,11 +111,11 @@ async function checkResponsive(window, name, selectors = []) {
         let resultLayout = null;
         if (resultSummary && visible(resultSummary)) {
           const bounds = element => element?.getBoundingClientRect().toJSON();
-          const question = document.querySelector('.result-question-content');
+          const question = document.querySelector('.result-details');
           resultLayout = {
-            summary: bounds(resultSummary), account: pageBounds,
-            scoreLabel: bounds(resultSummary.querySelector('.results-summary-score h2')),
-            countLabel: bounds(resultSummary.querySelector('.results-summary-count h2')),
+            summary: bounds(question), account: pageBounds,
+            scoreLabel: bounds(resultSummary.querySelector('.gauge')),
+            countLabel: bounds(resultSummary.querySelector('.rstats')),
             questionColumns: question && getComputedStyle(question).gridTemplateColumns.split(' ').length,
             questionCount: document.querySelectorAll('.result-detail-item').length,
             labelsVisible: [...document.querySelectorAll('.result-option-status')].every(label =>
@@ -196,12 +196,12 @@ async function checkResponsive(window, name, selectors = []) {
           assert.ok(Math.abs(result.account.left - result.summary.left) <= 1, `${context}: result shares account left gutter`);
           assert.ok(Math.abs(result.account.right - result.summary.right) <= 1, `${context}: result shares account right gutter`);
         }
-        assert.ok(Math.abs(result.scoreLabel.top - result.countLabel.top) <= 1, `${context}: metric labels share a baseline`);
-        assert.ok(result.questionCount <= 5, `${context}: review must not append older pages`);
+        assert.ok(Math.abs(result.scoreLabel.top + result.scoreLabel.height / 2 - result.countLabel.top - result.countLabel.height / 2) <= 1, `${context}: score and legend are vertically centered`);
+        assert.ok(result.questionCount <= 1, `${context}: review must not append older pages`);
         assert.equal(result.labelsVisible, true, `${context}: answer states need visible text`);
         if (result.questionColumns) {
           let expectedColumns = 2;
-          if (layout.contentWidth <= 1000) {
+          if (width <= 800) {
             expectedColumns = 1;
           }
           assert.equal(result.questionColumns, expectedColumns, `${context}: question layout adapts to available width`);
@@ -279,7 +279,7 @@ async function checkResponsive(window, name, selectors = []) {
         }
         assert.ok(row.metrics[0].right <= row.metrics[1].left, `${context}: metric columns overlap`);
         assert.ok(Math.abs(row.button.left - first.button.left) <= 1, `${context}: action column must align`);
-        if (layout.contentWidth > 900) {
+        if (width > 600) {
           assert.ok(row.meta.right <= row.metrics[0].left && row.metrics[1].right <= row.button.left,
             `${context}: desktop history columns overlap`);
         } else {

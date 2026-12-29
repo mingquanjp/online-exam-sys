@@ -171,8 +171,8 @@ export function RoomDirectory(props: Props) {
  * @param props Điều hướng về danh sách và khóa thao tác khi chờ phản hồi.
  * @return Sidebar dùng AccountControls hiện có, không tạo phiên hoặc API mới.
  */
-export function RoomSidebar({ home, busy, setMobile, practice = false }: {
-  home: () => void; busy: boolean; practice?: boolean; setMobile: (open: boolean) => void;
+export function RoomSidebar({ home, busy, setMobile, practice = false, history = false }: {
+  home: () => void; busy: boolean; practice?: boolean; history?: boolean; setMobile: (open: boolean) => void;
 }) {
   const shell = useContext(AccountControls);
   const [menu, setMenu] = useState<'profile' | null>(null);
@@ -206,10 +206,10 @@ export function RoomSidebar({ home, busy, setMobile, practice = false }: {
       </button>
       <button className="mobile exit-side" onClick={()=>setMobile(false)} aria-label="Đóng"><Icon name="x" /></button>
       <nav className="nav" aria-label="Điều hướng chính">
-        <button className={practice ? 'nav-btn' : 'nav-btn current'} title="Phòng thi" aria-current={practice ? undefined : 'page'} disabled={busy} onClick={home} aria-label="Phòng thi"><Icon name="rooms" /><span>Phòng thi</span></button>
+        <button className={practice || history ? 'nav-btn' : 'nav-btn current'} title="Phòng thi" aria-current={practice || history ? undefined : 'page'} disabled={busy} onClick={home} aria-label="Phòng thi"><Icon name="rooms" /><span>Phòng thi</span></button>
         <button className={practice ? 'nav-btn current' : 'nav-btn'} aria-current={practice ? 'page' : undefined} title="Luyện tập" aria-label="Luyện tập cá nhân" disabled={busy || shell?.disabled.practice}
           onClick={()=>shell?.onSelect('practice')}><Icon name="pencil" /><span>Luyện tập</span></button>
-        <button className="nav-btn" title="Lịch sử" aria-label="Lịch sử cá nhân" disabled={busy || shell?.disabled.history}
+        <button className={history ? 'nav-btn current' : 'nav-btn'} aria-current={history ? 'page' : undefined} title="Lịch sử" aria-label="Lịch sử cá nhân" disabled={busy || shell?.disabled.history}
           onClick={()=>shell?.onSelect('history')}><Icon name="history" /><span>Lịch sử</span></button>
       </nav>
       <div className="utilities" ref={tools}>

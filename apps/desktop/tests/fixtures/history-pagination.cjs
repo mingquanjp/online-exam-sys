@@ -67,9 +67,9 @@ async function checkHistoryPagination({ member, click, waitFor, checkResponsive 
     return window.webContents.executeJavaScript(`(() => {
       const nav = document.querySelector('.history-pagination');
       return {
-        ids: [...document.querySelectorAll('.history-list li button')].map(button => button.textContent.replace('Xem kết quả #', '')),
-        bars: [...document.querySelectorAll('.history-bars li > span:last-child')].map(span => span.textContent),
-        summary: document.querySelector('#history-chart-title + p')?.textContent,
+        ids: [...document.querySelectorAll('.history-list li button')].map(button => button.getAttribute('aria-label').replace('Xem kết quả #', '')),
+        bars: [...document.querySelectorAll('.history-bars button b')].map(span => span.textContent),
+        summary: document.querySelector('.havg span')?.textContent,
         current: nav?.querySelector('[aria-current=page]').textContent,
         previousDisabled: nav?.querySelector('button:first-child').disabled,
         nextDisabled: nav?.querySelector('button:last-child').disabled,
@@ -91,7 +91,9 @@ async function checkHistoryPagination({ member, click, waitFor, checkResponsive 
   async function expectPage(number, expected, hasMore) {
     await waitFor(async () => {
       const view = await snapshot();
-      return !view.loading && !view.error && view.current === `Trang ${number}` && view.ids.length === expected.length;
+      return !view.loading && !view.error && view.current === `Trang ${number}` &&
+        JSON.stringify(view.ids) === JSON.stringify(expected.map(result => result.attempt_id)) &&
+        view.previousDisabled === (number === 1) && view.nextDisabled === !hasMore;
     });
     const view = await snapshot();
     assert.equal(view.refreshCount, 1, 'one history refresh action when the page is available');
@@ -102,8 +104,8 @@ async function checkHistoryPagination({ member, click, waitFor, checkResponsive 
     if (expected.length > 0) {
       assert.ok(view.summary.includes(`${expected.length} lượt trên trang này`));
     }
-    assert.equal(view.previousDisabled, number === 1);
-    assert.equal(view.nextDisabled, !hasMore);
+    assert.equal(view.previousDisabled, number === 1, 'previous state: ' + JSON.stringify({number, view}));
+    assert.equal(view.nextDisabled, !hasMore, 'next state: ' + JSON.stringify({number, hasMore, view}));
   }
 
   try {
@@ -138,14 +140,20 @@ async function checkHistoryPagination({ member, click, waitFor, checkResponsive 
     })()`);
     await expectPage(2, results.slice(6, 12), true);
     assert.equal(reads.length, before + 1, 'double click must not skip a cursor or duplicate a read');
-    const top = await window.webContents.executeJavaScript(`({ top: document.querySelector('[aria-labelledby=history-title]').getBoundingClientRect().top,
+    const top = await window.webContents.executeJavaScript(`({ top: document.querySelector('#published').getBoundingClientRect().top,
       padding: parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0 })`);
-    assert.ok(Math.abs(top.top - top.padding) <= 1, 'new page scrolls to its heading');
+    assert.ok(Math.abs(top.top - top.padding) <= 1, 'new page scrolls to its heading ' + JSON.stringify(top));
     const selected = results[7];
+    // Electron ẩn không bảo đảm phát focusin khi cửa sổ không active ở macOS.
+    // Phát sự kiện DOM để kiểm liên kết biểu đồ/dòng, không đưa cửa sổ ra trước.
+    await window.webContents.executeJavaScript(`document.querySelector('.history-bars button')
+      .dispatchEvent(new FocusEvent('focusin', { bubbles: true }))`);
+    await waitFor(() => window.webContents.executeJavaScript(`document.querySelectorAll('.history-list .linked').length === 1`));
     await click(member, 'Xem kết quả #' + selected.attempt_id, '.history-list');
     await waitFor(() => window.webContents.executeJavaScript('document.querySelector("[data-testid=personal-score]") !== null'));
     await click(member, 'Lịch sử cá nhân', '.results-page:has([data-testid=personal-score]) .breadcrumbs');
     await expectPage(2, results.slice(6, 12), true);
+    await waitFor(() => window.webContents.executeJavaScript(`document.activeElement.id === 'history-${selected.attempt_id}'`));
     await click(member, 'Trang tiếp', '.history-pagination');
     await expectPage(3, results.slice(12), false);
     await click(member, 'Trang trước', '.history-pagination');
@@ -176,7 +184,7 @@ async function checkHistoryPagination({ member, click, waitFor, checkResponsive 
     view = await snapshot();
     assert.ok(view.loading && view.previousDisabled && view.nextDisabled);
     await click(member, 'Phòng thi', '.breadcrumbs');
-    await waitFor(() => window.webContents.executeJavaScript('document.querySelector(".room-directory-toolbar") !== null'));
+    await waitFor(() => window.webContents.executeJavaScript('document.querySelector("#examdesk[data-screen=directory] #filters") !== null'));
     await click(member, 'Lịch sử cá nhân', '.account-navigation');
     await expectPage(1, results.slice(0, 6), true);
     release();
