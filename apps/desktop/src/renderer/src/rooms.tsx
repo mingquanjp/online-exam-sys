@@ -1,6 +1,6 @@
 /** @file Điều phối danh sách phòng, cấu hình, phòng chờ và lệnh của thành viên/chủ phòng. */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Available, CurrentState, RoomPage, Reply, RoomConfig, RoomState, RoomSummary, RoomView, Topic } from '../../shared/desktop-api';
 import { PracticeForm } from './practice-form';
 import { RoomLobby } from './room-lobby';
@@ -253,8 +253,9 @@ export function PracticeSetup({ busy, message, onStart, onBack }: {
 }
 
 /** @brief Phòng UI chỉ dùng API public; dữ liệu bền, quyền và hạn vẫn do server quyết định. */
-export function Rooms({ userId, connected, activity, onState }: {
+export function Rooms({ userId, connected, activity, onState, accountSummary }: {
   userId: string; connected: boolean; activity: CurrentState['activity']; onState: (state: CurrentState) => void;
+  accountSummary: ReactNode;
 }) {
   const [screen, setScreen] = useState<'directory' | 'edit' | 'lobby' | 'exam' | 'board'>(() => {
     if (activity.kind === 'ROOM') {
@@ -615,8 +616,8 @@ export function Rooms({ userId, connected, activity, onState }: {
   const waiting = trusted && view?.room.state === 'WAITING' && remaining > 0;
 
   if (screen === 'board' && host && view?.room.state === 'ENDED') {
-    return <Results key={roomId} room={view} attemptId={null} released connected={connected} remaining={0}
-      onHome={() => setScreen('directory')} onBack={() => setScreen('lobby')} onRefresh={refresh} onPersonal={() => setScreen('exam')} />;
+    return <>{accountSummary}<Results key={roomId} room={view} attemptId={null} released connected={connected} remaining={0}
+      onHome={() => setScreen('directory')} onBack={() => setScreen('lobby')} onRefresh={refresh} onPersonal={() => setScreen('exam')} /></>;
   }
   if (screen === 'exam' && current && (view.room.state === 'RUNNING' || view.room.state === 'ENDED') && view.my_attempt_id) {
     if (view.room.state === 'ENDED') {
@@ -624,12 +625,12 @@ export function Rooms({ userId, connected, activity, onState }: {
       if (host) {
         onBoard = () => setScreen('board');
       }
-      return <Results key={view.my_attempt_id} room={view} attemptId={view.my_attempt_id} released connected={connected}
-        remaining={0} onRefresh={refresh} onHome={() => setScreen('directory')} onBack={() => setScreen('lobby')} onBoard={onBoard} />;
+      return <>{accountSummary}<Results key={view.my_attempt_id} room={view} attemptId={view.my_attempt_id} released connected={connected}
+        remaining={0} onRefresh={refresh} onHome={() => setScreen('directory')} onBack={() => setScreen('lobby')} onBoard={onBoard} /></>;
     }
-    return <Exam key={view.my_attempt_id} backLabel="Về phòng thi" connected={connected} attemptId={view.my_attempt_id}
+    return <>{accountSummary}<Exam key={view.my_attempt_id} backLabel="Về phòng thi" connected={connected} attemptId={view.my_attempt_id}
       onHome={() => setScreen('directory')}
-      publication={{ room: view, topicName, remaining, onRefresh: refresh }} onBack={() => setScreen('lobby')} />;
+      publication={{ room: view, topicName, remaining, onRefresh: refresh }} onBack={() => setScreen('lobby')} /></>;
   }
   let breadcrumbCurrent = 'Chi tiết phòng';
   const refreshLabel = 'Làm mới phòng';
@@ -641,7 +642,7 @@ export function Rooms({ userId, connected, activity, onState }: {
     messageRole = 'alert';
   }
   if (screen === 'directory') {
-    return <RoomDirectory userId={userId} activity={activity} catalog={catalog} page={page}
+    return <RoomDirectory userId={userId} activity={activity} catalog={catalog} page={page} accountSummary={accountSummary}
       pageNo={directory?.number ?? pageNo} pageFilter={directory?.filter ?? filter} loading={listLoading}
       limit={ROOM_PAGE_SIZE} first={directory?.offset ?? offset} elapsed={Math.max(0, clock - (directory?.receivedAt ?? 0))}
       filter={filter} query={query}
@@ -734,7 +735,7 @@ export function Rooms({ userId, connected, activity, onState }: {
       }
     }
 
-    return <RoomLobby key={room.room_id} view={view} userId={userId} topic={topicName} remaining={remaining}
+    return <>{accountSummary}<RoomLobby key={room.room_id} view={view} userId={userId} topic={topicName} remaining={remaining}
       host={host} busy={busy} connected={connected} trusted={trusted} locked={locked}
       feedback={!edit && feedback} refresh={refresh} home={() => setScreen('directory')} exam={() => setScreen('exam')}
       request={action => setConfirm({ action, version: room.config_version })}
@@ -764,9 +765,10 @@ export function Rooms({ userId, connected, activity, onState }: {
         }} />}
       {action && <ConfirmRoom action={action} roomName={room.name} busy={busy} disabled={locked || !canConfirm}
         onCancel={() => setConfirm(null)} onConfirm={applyAction} />}
-    </RoomLobby>;
+    </RoomLobby></>;
   }
   return <section className="rooms-workspace" data-screen={screen} data-active-room={false} aria-label="Phòng thi">
+    {accountSummary}
     <div className="room-heading"><div className="page-heading">
       {<Breadcrumbs onHome={() => setScreen('directory')}
         current={breadcrumbCurrent} disabled={busy} />}

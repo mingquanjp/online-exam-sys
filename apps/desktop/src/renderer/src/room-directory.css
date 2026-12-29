@@ -205,6 +205,10 @@
 #examdesk .activity-text strong,#examdesk .activity-text span{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 #examdesk .activity-text strong{font-weight:620;font-size:1rem}
 #examdesk .activity-text span{color:var(--sub)}
+#examdesk .practice-activity{flex-wrap:wrap}
+#examdesk .practice-activity .activity-text{flex:1 1 190px}
+#examdesk .practice-activity .activity-text :is(strong,span){white-space:normal}
+#examdesk .practice-activity .btn{margin-inline-start:auto}
 #examdesk .offline-note{color:var(--amber);background:color-mix(in srgb,var(--amber) 8%,var(--panel))}
 #examdesk #toast{position:fixed;bottom:max(22px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 30px);z-index:19;pointer-events:none}
 #examdesk #toast>div{display:flex;align-items:center;justify-content:center;gap:10px;background:var(--menu);border:1px solid var(--hover-border);padding:13px 18px;border-radius:12px;font-size:.9rem;font-weight:500;box-shadow:0 6px 32px #0004;animation:ed-appear .19s ease-out}
@@ -990,8 +994,7 @@
 html:has(#examdesk){scrollbar-gutter:stable;scroll-padding-top:0}
 body:has(#examdesk dialog[open]){overflow:hidden}
 .account-shell:has(#examdesk), .account-shell:has(#examdesk) > .account-page {display:contents}
-.account-shell:has(#examdesk) > :is(.account-header,.account-sidebar),
-.account-page:has(#examdesk) > .account-summary:has([data-kind="NONE"]):not(:has(button,[role=alert],[role=status])) {display:none}
+.account-shell:has(#examdesk) > :is(.account-header,.account-sidebar) {display:none}
 #examdesk{margin:0;min-height:100dvh;padding-bottom:0;letter-spacing:-.018em}
 #examdesk .desk-main{container-type:normal}
 #examdesk :is(h1,h2,h3,p,dl,dd,fieldset){margin-block-start:0}
