@@ -1,0 +1,464 @@
+/* V15 · giữ nguyên các biến màu và khung bài thi V12. */
+#examdesk[data-screen="exam"] #published.practice-page {
+  & {
+    outline: none;
+    --p: clamp(20px,2vw,32px);
+    --sp: clamp(18px,2.9vh,32px);
+    --bd: #d4dfed;
+    font-size: 15px;
+  }
+  & .l-hero {
+    position: static;
+  }
+  & .l-hero .vbtn {
+    min-height: 39px;
+  }
+  & svg {
+    width: 18px;
+    height: 18px;
+    flex: none;
+  }
+  .ptime,.pcontrol,.pname,.pchoice,.plegend,.ptopic,.pstat,.picon,.pfoot,.pbar,.pentry {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .pstat,.pbar,.pentry {
+    justify-content: space-between;
+  }
+  & .pform {
+    padding: var(--p);
+    gap: var(--sp);
+    justify-content: space-between;
+  }
+  & .plabel,& .ptitle {
+    display: block;
+    letter-spacing: -.02em;
+    font-size: 16px;
+    font-weight: 640;
+    color: var(--ink);
+    line-height: 1.4;
+  }
+  & .ptitle {
+    font-size: 18px;
+    letter-spacing: -.03em;
+  }
+  .ptopic {
+    position: relative;
+    margin-top: 10px;
+  }
+  .ptopic svg {
+    position: absolute;
+    left: 15px;
+    pointer-events: none;
+    color: var(--muted);
+  }
+  .ptopic svg:last-child {
+    right: 14px;
+    left: auto;
+  }
+  .ptopic select,.pclock input {
+    width: 100%;
+    height: 46px;
+    color: var(--ink);
+    font-size: 15px;
+    border: 1px solid var(--bd);
+    border-radius: 10px;
+    appearance: none;
+    background: white;
+    padding: 0 40px 0 43px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .ptopic select:hover,.ptime button:hover,.pcontrol:hover {
+    border-color: #8eafe6;
+  }
+  .ptime {
+    margin-top: 10px;
+    gap: 9px;
+  }
+  .ptime button {
+    flex: 1;
+    height: 44px;
+    color: var(--sub);
+    border: 1px solid var(--bd);
+    font-weight: 550;
+    font-size: 14px;
+    border-radius: 10px;
+    justify-content: center;
+    white-space: nowrap;
+    gap: 6px;
+  }
+  .ptime button:last-child {
+    flex: 1.25;
+  }
+  .ptime button[aria-pressed=true] {
+    background: #edf4ff;
+    box-shadow: inset 0 0 0 .5px var(--action);
+    color: var(--accent);
+    border-color: var(--action);
+    font-weight: 620;
+  }
+  .pgroup {
+    border-top: 1px solid var(--line);
+    padding-top: var(--sp);
+  }
+  & .pbar {
+    margin-bottom: 5px;
+  }
+  .psub,.pentry small,.pstat,.pfoot small {
+    font-size: 13px;
+    color: var(--muted);
+    font-weight: 450;
+  }
+  .pentry {
+    padding: clamp(12px,1.83vh,22px) 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .pname {
+    width: 35%;
+    font-weight: 590;
+    gap: 12px;
+  }
+  .picon {
+    justify-content: center;
+    border-radius: 10px;
+    background: var(--tint);
+    height: 36px;
+    width: 36px;
+    color: var(--tone);
+  }
+  .picon i {
+    background: currentColor;
+    width: 4px;
+    border-radius: 2px;
+    display: block;
+  }
+  .picon {
+    align-items: flex-end;
+    padding-bottom: 10px;
+    gap: 3px;
+  }
+  .picon i:nth-child(1) {
+    height: 7px;
+  }
+  .picon i:nth-child(2) {
+    height: 12px;
+  }
+  .picon i:nth-child(3) {
+    height: 17px;
+  }
+  .lv0 {
+    --tone: #10866e;
+    --tint: #e6f7f1;
+  }
+  .lv1 {
+    --tone: #346ede;
+    --tint: #ebf2ff;
+  }
+  .lv2 {
+    --tone: #dc8226;
+    --tint: #fff3e3;
+  }
+  .picon i.dim {
+    opacity: .22;
+  }
+  .pentry small {
+    flex: 1;
+  }
+  .pcontrol {
+    border-radius: 10px;
+    border: 1px solid var(--bd);
+    height: 42px;
+    width: 145px;
+    gap: 0;
+    overflow: hidden;
+    background: white;
+  }
+  .pcontrol:focus-within {
+    border-color: var(--action);
+    box-shadow: 0 0 0 3px #2058cc19;
+  }
+  .pcontrol button {
+    width: 40px;
+    height: 100%;
+    display: grid;
+    place-items: center;
+    color: var(--sub);
+  }
+  .pcontrol button:enabled:hover {
+    color: var(--accent);
+    background: var(--wash);
+  }
+  .pcontrol button:disabled {
+    opacity: .3;
+  }
+  .pcontrol input {
+    width: 0;
+    flex: 1;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    text-align: center;
+    font-size: 16px;
+    font-weight: 620;
+    color: var(--ink);
+    padding: 0;
+    height: 100%;
+  }
+  .pentry.invalid small,.perror {
+    color: #af3437;
+  }
+  .invalid .pcontrol {
+    border-color: #d76b69;
+  }
+  .paside {
+    padding-top: var(--p);
+    align-items: stretch;
+  }
+  .paside>.ptitle {
+    padding: 0 var(--pad);
+  }
+  .pring {
+    display: grid;
+    place-content: center;
+    text-align: center;
+    position: relative;
+    width: clamp(128px,19vh,182px);
+    aspect-ratio: 1;
+    margin: clamp(16px,2.75vh,32px) auto 18px;
+    color: var(--muted);
+    font-size: 14px;
+    gap: 2px;
+  }
+  & .pring svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform: rotate(-90deg);
+  }
+  .pring b {
+    font-size: clamp(32px,5vh,44px);
+    letter-spacing: -.05em;
+    color: var(--ink);
+    line-height: 1.1;
+  }
+  .plegend {
+    justify-content: center;
+    gap: 16px;
+    font-size: 13px;
+    color: var(--sub);
+    margin-bottom: var(--sp);
+  }
+  .plegend span {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .plegend i {
+    width: 9px;
+    height: 9px;
+    border-radius: 3px;
+    background: var(--tone);
+  }
+  .plegend b {
+    color: var(--ink);
+    font-weight: 630;
+  }
+  .pstats {
+    padding: 18px 0;
+    margin: 0 var(--pad);
+    border-top: 1px solid var(--line);
+    display: grid;
+    gap: 14px;
+  }
+  .pstat {
+    font-size: 14px;
+  }
+  .pstat b {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .pstat span {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .pfoot {
+    margin-top: auto;
+    flex-direction: column;
+    padding: 18px var(--pad);
+    background: var(--foot);
+    border-top: 1px solid var(--line);
+    text-align: center;
+    gap: 11px;
+  }
+  .pfoot .vbtn {
+    width: 100%;
+    min-height: 46px;
+    font-size: 15px;
+  }
+  .pfoot small {
+    line-height: 1.5;
+  }
+  .pclock {
+    display: flex;
+    gap: 16px;
+    margin: 6px 0 12px;
+  }
+  .pclock input {
+    margin-top: 6px;
+    padding: 0 12px;
+    cursor: text;
+  }
+  .perror {
+    font-size: 14px;
+    line-height: 1.5;
+    margin-top: 9px;
+  }
+  @media(max-width:1140px) {
+    .ptime {
+      gap: 6px;
+    }
+    .ptime button {
+      font-size: 13px;
+    }
+    .pcontrol {
+      width: 119px;
+    }
+    .pname {
+      gap: 7px;
+    }
+    .pentry small {
+      font-size: 12px;
+    }
+    & .paper {
+      gap: 15px;
+    }
+  }
+  @media(max-width:1010px) {
+    .pentry {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 3px;
+    }
+    .pname {
+      width: auto;
+    }
+    .pentry small {
+      grid-column: 1;
+      margin-left: 43px;
+    }
+    .pcontrol {
+      grid-column: 2;
+      grid-row: 1/3;
+    }
+    .ptime {
+      flex-wrap: wrap;
+    }
+    .ptime button {
+      min-width: 70px;
+    }
+  }
+  @media(max-width:820px) {
+    & .paper {
+      grid-template-columns: 1fr;
+    }
+    .paside .pring {
+      width: 118px;
+    }
+    .pfoot {
+      padding: 14px;
+    }
+    .pentry {
+      display: flex;
+    }
+    .pname {
+      width: 36%;
+    }
+    .pentry small {
+      margin: 0;
+    }
+  }
+  @media(max-width:600px) {
+    & {
+      --p: 17px;
+      --sp: 19px;
+    }
+    & .l-hero .vbtn {
+      padding: 0 10px;
+    }
+    & .l-hero .vbtn span {
+      display: none;
+    }
+    .pentry {
+      display: grid;
+    }
+    .pentry small {
+      margin-left: 43px;
+    }
+    .pname {
+      width: auto;
+    }
+    .ptime button {
+      min-width: 27%;
+    }
+    .ptime button:last-child {
+      flex: 2;
+    }
+    .pcontrol {
+      width: 110px;
+    }
+    .pcontrol button {
+      width: 32px;
+    }
+    .pbar .psub {
+      font-size: 12px;
+    }
+    & .plabel {
+      font-size: 15px;
+    }
+    .pentry {
+      font-size: 14px;
+    }
+    .picon {
+      width: 32px;
+      height: 32px;
+      padding-bottom: 8px;
+    }
+    .pstat {
+      font-size: 13px;
+    }
+    .pgroup .psub {
+      max-width: 100px;
+      text-align: right;
+    }
+  }
+  .pentry:last-of-type {
+    border: 0;
+    padding-bottom: 0;
+  }
+  .pcontrol input {
+    min-width: 0;
+  }
+  .pcontrol button {
+    flex-shrink: 0;
+  }
+  .pclock label {
+    flex: 1;
+    min-width: 0;
+  }
+  .pform button:disabled {
+    cursor: default;
+  }
+  .pform select {
+    min-width: 0;
+  }
+  .pentry input::-webkit-inner-spin-button {
+    appearance: none;
+  }
+  .paside .pfoot button:disabled {
+    opacity: .5;
+  }
+}

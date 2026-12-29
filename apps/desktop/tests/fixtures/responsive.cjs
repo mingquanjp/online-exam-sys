@@ -354,7 +354,7 @@ async function checkResponsive(window, name, selectors = []) {
         assert.equal(layout.roomColumns, columns, `${context}: six-card CSS fixture columns`);
       }
       if (name.startsWith('auth-')) {
-        assert.equal(layout.artVisible, width > 900, `${context}: illustration breakpoint`);
+        assert.equal(layout.artVisible, width > 760, `${context}: illustration breakpoint`);
       }
       const reachableSelectors = [...selectors];
       if (layout.examLayout && !layout.modalOpen) {

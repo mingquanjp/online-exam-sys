@@ -153,7 +153,7 @@ app.whenReady().then(async () => {
       webPreferences: { backgroundThrottling: false, preload: resolve(__dirname, '../out/preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
     const client = { window, bridge: null, failStart: false, waitingExpired: false, unknownCreate: false, pendingFixture: null, holdSave: false, releaseSave: null, rejectState: false,
       dropDomain: false, resultPending: false, holdCancel: false, releaseCancel: null, unknownCancel: false,
-      cancelReason: undefined };
+      cancelReason: undefined, practiceStartGate: null };
     const bridge = new ClientBridge({ executable: resolve(root, 'build/dev/bin/exam-client'), args: ['--config', configPath], config,
       onChanged: (kind) => {
         if (!window.isDestroyed()) {
@@ -200,6 +200,9 @@ app.whenReady().then(async () => {
             }, reject);
           };
         });
+      }
+      if (type === 'practice.start' && client.practiceStartGate) {
+        return client.practiceStartGate.then(() => request(type, body, receiptScope));
       }
       const result = request(type, body, receiptScope);
       if (type === 'answer.save' && client.holdSave) {
@@ -335,6 +338,14 @@ app.whenReady().then(async () => {
     return;
   }
   if (practiceCase) {
+    async function configurePractice() {
+      await checkpoint(member, 'câu có sẵn');
+      await fill(member, { count_0: 1, count_1: 0, count_2: 0 });
+      await click(member, 'Tùy chỉnh');
+      await fill(member, { practice_minutes: 1, practice_seconds: 0 });
+      await click(member, 'Áp dụng', '#pop');
+      await checkpoint(member, '60 giây');
+    }
     step = 'SCRUM-56 mất ACK start và lấy lại bài luyện qua reconnect';
     const config = { topic_id: null, easy_count: 1, medium_count: 0, hard_count: 0, duration_seconds: 60 };
     const room = await host.bridge.request('room.create', { name: 'Phòng kiểm activity', config });
@@ -343,12 +354,38 @@ app.whenReady().then(async () => {
     assert.equal(blocked.error.code, 'ACTIVE_ACTIVITY');
 
     await click(member, 'Luyện tập cá nhân');
-    await checkpoint(member, 'Cấu hình luyện tập');
-    await checkResponsive(member.window, 'practice-setup', ['.room-studio', 'button[type="submit"]']);
-    await fill(member, { count_0: 1, duration_seconds: 60 });
+    await checkpoint(member, 'Bài luyện tập của bạn');
+    await checkpoint(member, 'câu có sẵn');
+    await checkResponsive(member.window, 'practice-setup', ['.pform', '.ptime .pchoice', '#count-0', '#practice-start button']);
+    await click(member, '10 phút');
+    await checkpoint(member, '50 giây');
+    await click(member, 'Giảm số câu Dễ');
+    await checkpoint(member, '54,5 giây');
+    await click(member, 'Tăng số câu Dễ');
+    await checkpoint(member, '50 giây');
+    await fill(member, { count_0: 100 });
+    await checkpoint(member, 'Tổng số câu vượt quá 100');
+    assert.ok(await member.window.webContents.executeJavaScript('document.querySelector("#practice-start button").disabled'));
+    await click(member, 'Tùy chỉnh');
+    await fill(member, { practice_minutes: 120, practice_seconds: 1 });
+    await click(member, 'Áp dụng', '#pop');
+    await checkpoint(member, 'tổng không quá 120 phút');
+    await checkResponsive(member.window, 'practice-duration', ['.pclock input', '#pop .blue']);
+    await click(member, 'Hủy', '#pop');
+    await configurePractice();
+    // Giữ lệnh ở IPC để renderer kịp hiển thị trạng thái chờ trước khi relay cắt TCP.
+    let releasePracticeStart;
+    member.practiceStartGate = new Promise((resolve) => {
+      releasePracticeStart = resolve;
+    });
     relay.dropRequest('practice.start');
     await click(member, 'Bắt đầu luyện tập');
-    await waitFor(() => member.window.webContents.executeJavaScript('document.querySelector(".room-studio .breadcrumbs button")?.disabled === true'));
+    await waitFor(() => member.window.webContents.executeJavaScript(`
+      document.querySelector(".breadcrumbs button")?.disabled === true &&
+      document.querySelector("#practice-start button")?.disabled === true
+    `));
+    member.practiceStartGate = null;
+    releasePracticeStart();
     await checkpoint(member, 'Xác nhận gửi lại lượt luyện tập');
     await checkResponsive(member.window, 'practice-start-unconfirmed', ['.account-summary-actions button']);
     const startsBeforeCheck = practiceStarts.length;
@@ -397,7 +434,7 @@ app.whenReady().then(async () => {
 
     step = 'SCRUM-56 lượt luyện mới hết 60 giây và công bố trên UI';
     await click(member, 'Luyện tập cá nhân');
-    await fill(member, { count_0: 1, duration_seconds: 60 });
+    await configurePractice();
     await click(member, 'Bắt đầu luyện tập');
     await checkpoint(member, 'Câu 1 / 1');
     const next = await member.bridge.request('state.get', {});
