@@ -3,7 +3,7 @@
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ClientStatus, CurrentState, RoomConfig } from '../../shared/desktop-api';
-import { AccountShell, type AccountSection } from './account-shell';
+import { AccountShell, AppBrand, type AccountSection } from './account-shell';
 import { AuthForm, authError } from './auth-form';
 import { Exam } from './exam';
 import type { BankDraft } from './bank-editor';
@@ -93,7 +93,10 @@ function AdminAccount({ status, onLogout, csvImport, draft }: { draft: { current
     disabled={{ rooms: true, practice: true, history: true, bank: true }} logoutDisabled={false}
     onSelect={() => {}} onLogout={() => setConfirm(true)}>
     {connected && <QuestionBank draft={draft} api={window.desktop} csvImport={csvImport} />}
-    {!connected && <p className="notice" role="status">{connectionText(status)}</p>}
+    {!connected && <section className="session-state" role="status">
+      <Icon name="offline"/><h1>Kết nối máy chủ bị gián đoạn</h1>
+      <p>{connectionText(status)}</p>
+    </section>}
     {confirm && <LogoutDialog discard={Boolean(draft.current)} onCancel={() => setConfirm(false)} onConfirm={onLogout}
       description={exitWarning(draft.current, csvImport) ?? 'Bạn có thể đăng nhập lại để tiếp tục quản lý ngân hàng câu hỏi.'} />}
   </AccountShell>;
@@ -334,6 +337,10 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
       history: navigationBusy || !canLeaveForPersonal, bank: !connected || navigationBusy }}
     logoutDisabled={navigationBusy} onSelect={showSection} onLogout={() => setConfirm(true)}>
     {content}
+    {!connected && <section className="session-state" role="status">
+      <Icon name="offline"/><h1>Kết nối máy chủ bị gián đoạn</h1>
+      <p>{connectionText(status)}</p>
+    </section>}
     {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout} />}
   </AccountShell>;
 }
@@ -454,7 +461,10 @@ function App() {
   }
 
   if (loggingOut) {
-    return <main className="account-page"><section className="account-card" role="status">Đang đăng xuất…</section></main>;
+    return <main className="session-exit"><AppBrand/><section className="session-state" role="status">
+      <Icon name="exit"/><h1>Đang đăng xuất…</h1>
+      <p>Đang chờ xác nhận từ máy chủ.</p>
+    </section></main>;
   }
   if (status?.auth === 'AUTHENTICATED' && status.user !== null) {
     const context = `${status.server_instance_id}:${status.user.user_id}`;

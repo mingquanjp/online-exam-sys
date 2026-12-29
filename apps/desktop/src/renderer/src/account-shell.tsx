@@ -1,6 +1,5 @@
 import { createContext, type ReactNode } from 'react';
 import type { ClientStatus } from '../../shared/desktop-api';
-import brandImage from './assets/online-exam-brand.png';
 
 export type AccountSection = 'rooms' | 'practice' | 'history' | 'bank';
 
@@ -11,9 +10,11 @@ const items = [
   { section: 'bank', label: 'Ngân hàng câu hỏi', text: 'Ngân hàng câu hỏi', path: 'M4 5h16v15H4z M4 9h16 M9 9v11' },
 ] as const;
 
-/** @brief Nhận diện Online Exam dùng chung trên các màn của ứng dụng. */
+/** @brief Nhận diện Examdesk cho khung tài khoản khi màn chức năng chưa sẵn sàng. */
 export function AppBrand() {
-  return <a className="brand" href="#main"><img src={brandImage} alt="Online Exam" width="680" height="156" /></a>;
+  return <a className="brand" href="#main"><svg aria-hidden="true" width="33" height="33" viewBox="0 0 36 36">
+    <path fill="currentColor" d="M9 3h27l-6 8H3zM8 14h22l-6 8H2zM7 25h23l-6 8H1z"/>
+  </svg><strong>Examdesk</strong></a>;
 }
 
 /**

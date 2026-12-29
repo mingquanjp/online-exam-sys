@@ -182,9 +182,65 @@ dialog.logout-dialog {
   background: #fefeff;
 }
 .logout-dialog::backdrop { background: rgb(20 45 80 / 40%); }
-.logout-dialog h2 { font-size: 21px; margin: 0 0 12px; }
-.logout-dialog p { color: #354f70; min-height: 4.65em; line-height: 1.55; margin: 0; }
+.logout-dialog h2 { font-size: 21px; line-height: 1.35; letter-spacing: -.025em; margin: 0 0 12px; }
+.logout-dialog p { color: #354f70; line-height: 1.55; margin: 0; }
 .logout-dialog button { border-radius: var(--ui-radius); min-height: var(--ui-control); font-weight: 600; padding: 8px 16px; }
 .logout-dialog .secondary { color: #354f70; border-color: #cfdbea; }
 .logout-dialog .secondary:hover { background: #eaf2ff; }
 .logout-dialog .danger { background: #a13b46; border-color: #a13b46; }
+
+/* Các trạng thái ngoài màn chức năng không kế thừa token trong #examdesk. */
+.logout-dialog .primary { background: #18365e; border: 1px solid #18365e; color: #fff; }
+.logout-dialog .primary:hover:not(:disabled) { background: #253f67; }
+.logout-dialog .primary.danger { background: #a13b46; border-color: #a13b46; }
+.logout-dialog .primary.danger:hover:not(:disabled) { background: #832d37; }
+.logout-dialog button:focus-visible { outline: 3px solid #2058cc; outline-offset: 3px; }
+.logout-dialog .dialog-actions { gap: 10px; }
+
+/* Giữ nguyên AccountShell và các khóa thao tác khi đang đồng bộ/kết nối lại. */
+.account-shell:not(:has(#examdesk)), .session-exit {
+  font-family: ExamdeskInter, "Segoe UI", sans-serif;
+  color: #142d50;
+  background: #f3f6fb;
+  --primary: #18365e;
+  --muted: #526b8c;
+  --line: #dfe6ef;
+}
+.account-shell:not(:has(#examdesk)) .account-header { background: #fefeff; }
+.account-shell:not(:has(#examdesk)) .account-sidebar { background: #fefeff; }
+.account-shell:not(:has(#examdesk)) .brand, .session-exit .brand {
+  color: #2058cc; gap: 10px; font-size: 23px; letter-spacing: -.045em;
+}
+.account-shell:not(:has(#examdesk)) .brand strong, .session-exit .brand strong { color: #142d50; }
+.account-shell:not(:has(#examdesk)) .account-name { color: #142d50; }
+.account-shell:not(:has(#examdesk)) .account-navigation button,
+.account-shell:not(:has(#examdesk)) .account-logout { color: #526b8c; }
+.account-shell:not(:has(#examdesk)) .account-sidebar button:hover:not(:disabled),
+.account-shell:not(:has(#examdesk)) .account-navigation [aria-current="page"] {
+  color: #2058cc; background: #eaf2ff;
+}
+.session-state {
+  width: min(100%, 560px); margin: clamp(32px, 10vh, 96px) auto;
+  padding: clamp(24px, 4vw, 40px); border: 1px solid #dfe6ef;
+  border-radius: 18px; background: #fefeff; color: #142d50; text-align: center;
+  overflow-wrap: anywhere;
+}
+.session-state > .icon {
+  display: block; width: 36px; height: 36px; margin: 0 auto 20px; color: #526b8c;
+}
+.session-state h1 { font-size: clamp(21px, 2.5vw, 26px); line-height: 1.35; margin: 0 0 12px; }
+.session-state p { color: #526b8c; font-size: 14px; line-height: 1.6; margin: 0; }
+.session-exit { min-height: 100dvh; padding: 24px var(--page-gutter); }
+.session-exit .brand { width: fit-content; }
+@media (max-width: 600px) {
+  .account-shell:not(:has(#examdesk)) { --sidebar-width: 56px; }
+  .account-shell:not(:has(#examdesk)) .account-header { gap: 8px; padding-inline: 12px; }
+  .account-shell:not(:has(#examdesk)) .account-actions { gap: 6px; flex-wrap: wrap; }
+  .account-shell:not(:has(#examdesk)) .account-connection { padding-right: 0; border: 0; }
+  .account-shell:not(:has(#examdesk)) .account-connection .connection { font-size: 11px; }
+  .account-shell:not(:has(#examdesk)) .account-identity { max-width: 120px; }
+  .account-shell:not(:has(#examdesk)) .brand { font-size: 20px; gap: 6px; }
+  .account-shell:not(:has(#examdesk)) > .account-page { padding-inline: 16px; }
+  .logout-dialog .dialog-actions { flex-direction: column-reverse; }
+  .logout-dialog .dialog-actions button { width: 100%; white-space: normal; }
+}
