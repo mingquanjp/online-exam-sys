@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { AdminTopic, DesktopAPI, Difficulty, Page, PendingOperation, QuestionDraft, QuestionFilter, QuestionListItem, Reply } from '../../shared/desktop-api';
-import { BankEditorForm, type BankEditor } from './bank-editor';
+import { BankEditorForm, type BankEditor, type BankDraft } from './bank-editor';
 import { useNotice } from './use-notice';
 import { BankShell, BankList, BankDialog, difficultyLabels } from './bank-parts';
 import { Icon } from './room-icon';
@@ -24,7 +24,7 @@ const fieldLabels: Record<string, string> = { name: 'Tên chủ đề', topic_id
  * @param csvImport Đợt nhập CSV do App giữ qua reconnect; không thay sổ pending của main.
  * @returns Danh sách/form ngân hàng với điều hướng nội bộ và recovery hiện có.
  */
-export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: CsvImportController }) {
+export function QuestionBank({ api, csvImport, draft }: { draft: { current: BankDraft | null }; api: DesktopAPI; csvImport: CsvImportController }) {
   const [request, setRequest] = useState({ filters: allFilters, cursors: [null] as (string | null)[], scrollTop: 0 as number | null });
   const query = request.filters;
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -34,10 +34,14 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [topicError, setTopicError] = useState(false);
-  const [showTopics, setShowTopics] = useState(false);
+  const [restored, setRestored] = useState(() => draft.current);
+  const [showTopics, setShowTopics] = useState(restored?.editor.kind === 'topic');
+  const [pendingReady, setPendingReady] = useState(!restored);
+  const [pendingFailed, setPendingFailed] = useState(false);
+  const [retryPending, setRetryPending] = useState(0);
   const [topicStatus, setTopicStatus] = useState('');
   const [requestedTopicPage, setTopicPage] = useState(1);
-  const [editor, setEditor] = useState<BankEditor | null>(null);
+  const [editor, setEditor] = useState<BankEditor | null>(restored?.editor ?? null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [notice, setNotice] = useNotice();
@@ -46,7 +50,7 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
   const revision = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const [discard, setDiscard] = useState<boolean | null>(null);
-  const dirty = useRef(false);
+  const dirty = useRef(Boolean(restored));
   const savedScroll = useRef<number | null>(0);
 
   useEffect(() => {
@@ -153,13 +157,22 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
 
   useEffect(() => {
     let active = true;
+    let sequence = 0;
     /** @brief Đọc lại pending quản trị khi kết nối phục hồi hoặc registry thay đổi. */
     function refreshPending(): void {
+      const current = ++sequence;
       void api.getPendingOperations().then(({ items }) => {
-        if (active) {
+        if (active && current === sequence) {
+          setPendingFailed(false);
+          setPendingReady(true);
           setPending(items.find((item) => item.operation_id !== null && item.type.startsWith('admin.')) ?? null);
         }
-      }).catch(() => {});
+      }).catch(() => {
+        if (active && current === sequence) {
+          setPendingFailed(true);
+          setPendingReady(false);
+        }
+      });
     }
     const unsubscribe = api.onPendingChanged(refreshPending);
     refreshPending();
@@ -167,7 +180,7 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
       active = false;
       unsubscribe();
     };
-  }, [api]);
+  }, [api, retryPending]);
 
   /**
    * @brief Đọc trang đích; giữ trang cũ nếu tải lỗi, bỏ trang cũ khi đổi bộ lọc.
@@ -219,6 +232,8 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
       savedScroll.current = list.current.scrollTop || window.scrollY;
     }
     dirty.current = false;
+    setRestored(null);
+    draft.current = null;
     setEditor(next);
     setConflict(false);
     setSaveError('');
@@ -254,6 +269,7 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
         }
         setEditor({ kind: 'question', item: current });
       }
+      setRestored(null);
       setConflict(false);
       setSaveError('');
       setNotice({ text: 'Đã tải bản mới. Kiểm tra nội dung, nhập lại thay đổi cần giữ rồi bấm Lưu.', autoDismiss: true });
@@ -266,7 +282,7 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
 
   /** @brief Gửi một mutation qua bridge. Chỉ đóng form khi nhận kết quả đã ghi. */
   async function save(send: () => Promise<Reply>): Promise<void> {
-    if (saving || conflict || pending !== null) {
+    if (!pendingReady || saving || conflict || pending !== null) {
       return;
     }
     setSaving(true);
@@ -275,6 +291,10 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
     try {
       const reply = await send();
       if (reply.ok && reply.effect === 'APPLIED') {
+        if (draft.current?.editor === editor) {
+          draft.current = null;
+        }
+        setRestored(null);
         setEditor(null);
         setNotice({ text: 'Đã lưu thay đổi.', autoDismiss: true });
         read(query, cursors, savedScroll.current);
@@ -304,6 +324,10 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
     try {
       const reply = await api.getBankReceipt({ operation_id: pending.operation_id });
       if (reply.ok && reply.body?.found) {
+        if (draft.current?.editor === editor) {
+          draft.current = null;
+        }
+        setRestored(null);
         setEditor(null);
         setConflict(false);
         setNotice({ text: 'Máy chủ xác nhận đã lưu thay đổi.', autoDismiss: true });
@@ -381,6 +405,9 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
       </BankDialog>}
       {notice && <p className="balert" role="status">{notice.text}</p>}
       {saveError && <p className="bank-topic-error" role="alert">{saveError}</p>}
+      {pendingFailed && <div className="balert" role="alert">
+        Chưa đọc được trạng thái lưu. <button className="vbtn" onClick={() => setRetryPending(value => value + 1)}>Thử lại</button>
+      </div>}
       {pending?.status === 'UNKNOWN' && <div className="bank-actions">
         <p role="status">Có thao tác quản trị chưa xác nhận.</p>
         <button className="vbtn" disabled={saving} onClick={() => void checkReceipt()}>Kiểm tra biên nhận</button>
@@ -388,9 +415,16 @@ export function QuestionBank({ api, csvImport }: { api: DesktopAPI; csvImport: C
       {editor !== null && <>
         {conflict && <button className="vbtn" disabled={saving}
           onClick={() => void loadLatest()}>Tải bản mới</button>}
-        <BankEditorForm key={editor.item?.version ?? 'new'} editor={editor} topics={topics}
-          locked={saving || conflict || pending !== null} onCancel={() => navigate(showTopics)} onDirty={value => { dirty.current = value; }}
-          initialTopic={query.topic_id ?? ''} initialDifficulty={query.difficulty ?? 'EASY'}
+        {restored?.editor === editor && <p className="balert" role="status">
+          Đã khôi phục bản nháp trên máy này. Kiểm tra nội dung trước khi lưu.</p>}
+        <BankEditorForm restored={restored?.editor === editor ? restored : undefined} key={editor.item?.version ?? 'new'} editor={editor} topics={topics}
+          locked={!pendingReady || saving || conflict || pending !== null} onCancel={() => navigate(showTopics)}
+          onDirty={value => {
+            dirty.current = value !== null;
+            draft.current = value;
+          }}
+          initialTopic={restored?.editor === editor ? restored.initialTopic : query.topic_id ?? ''}
+          initialDifficulty={restored?.editor === editor ? restored.initialDifficulty : query.difficulty ?? 'EASY'}
           onSaveTopic={(name, active) => {
             if (editor.kind !== 'topic') {
               return;

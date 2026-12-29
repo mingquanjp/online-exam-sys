@@ -5,7 +5,13 @@
   background: #f7f7f5;
   font-synthesis: none;
   line-height: 1.5;
-  --primary: #4d50bd;
+  --primary: #18365e;
+  --ui-focus: #2058cc;
+  --ui-control: 44px;
+  --ui-compact: 36px;
+  --ui-large: 48px;
+  --ui-icon: 18px;
+  --ui-radius: 10px;
   --muted: #666873;
   --line: #e3e3e9;
   --page-max: 1440px;
@@ -19,7 +25,7 @@ button { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .55; }
 a { color: inherit; }
 button, input { transition: border-color .15s, background .15s; }
-button:focus-visible, a:focus-visible { outline: 3px solid #a7a5e2; outline-offset: 3px; }
+button:focus-visible, a:focus-visible { outline: 3px solid var(--ui-focus); outline-offset: 3px; }
 .brand { display: inline-flex; align-items: center; gap: 9px; font-size: 23px; font-weight: 750; color: var(--primary); text-decoration: none; }
 .brand img { display: block; width: 174px; height: auto; }
 h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.025em; line-height: 1.25; }
@@ -33,7 +39,7 @@ h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.025em; line-height: 1.2
 .field-error:empty { display: none; }
 .primary, .secondary { border-radius: 9px; min-height: 42px; padding: 10px 17px; font-size: 14px; font-weight: 650; }
 .primary { border: 1px solid var(--primary); background: var(--primary); color: white; }
-.primary:hover:not(:disabled) { background: #3d40a5; }
+.primary:hover:not(:disabled) { background: #1245ac; }
 .primary.danger { background: #a13b46; border-color: #a13b46; }
 .primary.danger:hover:not(:disabled) { background: #832d37; }
 .secondary { border: 1px solid var(--line); background: white; color: #3d3e58; }
@@ -160,3 +166,25 @@ dialog p { color: var(--muted); font-size: 14px; }
 @media (max-height: 700px) {
   footer { padding-block: 12px; }
 }
+
+/* Xác nhận thoát nằm ngoài khung #examdesk, kể cả khi mất kết nối. */
+#access16 .logout-dialog button { width: auto; margin: 0; height: auto; padding: 8px 16px; }
+#access16 .logout-dialog .secondary { background: white; border: 1px solid #cfdbea; color: #354f70; }
+#access16 .logout-dialog .primary { background: var(--primary); color: white; }
+#access16 .logout-dialog .primary.danger { background: #a13b46; }
+dialog.logout-dialog {
+  font-family: ExamdeskInter, "Segoe UI", sans-serif;
+  width: min(480px, calc(100% - 32px));
+  padding: 24px;
+  color: #142d50;
+  border-color: #dfe6ef;
+  border-radius: 16px;
+  background: #fefeff;
+}
+.logout-dialog::backdrop { background: rgb(20 45 80 / 40%); }
+.logout-dialog h2 { font-size: 21px; margin: 0 0 12px; }
+.logout-dialog p { color: #354f70; min-height: 4.65em; line-height: 1.55; margin: 0; }
+.logout-dialog button { border-radius: var(--ui-radius); min-height: var(--ui-control); font-weight: 600; padding: 8px 16px; }
+.logout-dialog .secondary { color: #354f70; border-color: #cfdbea; }
+.logout-dialog .secondary:hover { background: #eaf2ff; }
+.logout-dialog .danger { background: #a13b46; border-color: #a13b46; }

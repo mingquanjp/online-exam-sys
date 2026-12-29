@@ -10,8 +10,8 @@ import './exam.css';
 export const difficultyLabels = { EASY: 'Dễ', MEDIUM: 'Trung bình', HARD: 'Khó' };
 
 /** @brief Điều hướng quản trị, dùng cùng hồ sơ và trạng thái kết nối với sidebar thí sinh. */
-export function BankShell({ children, topics, busy, navigate, current, parents, mode }: {
-  children: ReactNode; topics: boolean; busy: boolean; navigate(topics: boolean): void;
+export function BankShell({ children, topics, busy, logoutBusy = busy, navigate, current, parents, mode }: {
+  children: ReactNode; topics: boolean; busy: boolean; logoutBusy?: boolean; navigate(topics: boolean): void;
   current: string; parents?: BreadcrumbLink[]; mode: string;
 }) {
   const [mobile, setMobile] = useState(false);
@@ -21,7 +21,7 @@ export function BankShell({ children, topics, busy, navigate, current, parents, 
     navigate(topic);
   }
   return <section id="examdesk" data-screen="exam" data-theme="light" className={mobile ? 'show-side' : ''}>
-    <RoomSidebar home={() => open(false)} admin={{ topics, open }} busy={busy} setMobile={setMobile}/>
+    <RoomSidebar home={() => open(false)} admin={{ topics, open }} busy={busy} logoutBusy={logoutBusy} setMobile={setMobile}/>
     <div id="published" className={'wrap desk-main bank ' + mode}>
       <div className="l-top"><div className="l-flex">
         <button className="mobile" aria-label="Mở điều hướng" onClick={() => setMobile(true)}><Icon name="menu"/></button>

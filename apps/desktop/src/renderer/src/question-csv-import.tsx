@@ -118,7 +118,7 @@ export function QuestionCsvImport({ controller, topics, onClose }: {
       Cho phép sử dụng câu hỏi sau khi nhập</label>
     {batch.topicId && topicInvalid && <p role="alert" className="balert">Chủ đề chưa khả dụng. Chọn chủ đề đang sử dụng hoặc bỏ chọn cho phép sử dụng.</p>}
   </>;
-  return <BankShell current="Nhập CSV" mode="import19" topics={false} navigate={close} busy={locked || batch.phase === 'unknown'}>
+  return <BankShell current="Nhập CSV" mode="import19" topics={false} navigate={close} logoutBusy={locked} busy={locked || batch.phase === 'unknown'}>
     <section className="csv-import" aria-labelledby="csv-title">
       <header className="l-hero"><h1 id="csv-title">Nhập câu hỏi từ CSV</h1>
         {step === 1 && <button className="vbtn" aria-label="Tải file mẫu" onClick={downloadTemplate}><Icon name="download"/>Tải tệp mẫu</button>}
@@ -181,7 +181,8 @@ export function QuestionCsvImport({ controller, topics, onClose }: {
           </div>
         </div>
         <div className="csv-config csummary">{destination}</div>
-        <div className="csv-table">{shown.map(row =>
+        <div className="csv-table" key={String(errorsOnly) + '-' + page}
+          role="region" aria-label="Câu hỏi trên trang xem trước" tabIndex={0}>{shown.map(row =>
           <details key={row.number} className="cquestion">
             <summary><span className="bid">#{row.number}</span>
               <span className="cbody">{row.cells[0] || 'Thiếu nội dung'}{row.error && <span className="cerr">{row.error}</span>}</span>

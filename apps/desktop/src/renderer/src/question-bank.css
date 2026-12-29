@@ -22,13 +22,13 @@
     gap: 12px;
   }
   .bank-view svg,#pop svg {
-    width: 18px;
-    height: 18px;
+    width: var(--ui-icon);
+    height: var(--ui-icon);
     flex: none;
   }
   .bank-view .vbtn {
     white-space: nowrap;
-    min-height: 41px;
+    min-height: var(--ui-control);
   }
   .bline,.bbar,.bpage,.btitle,.bflex,.blevel,.bstate,.btools,.bopts,.bnote {
     display: flex;
@@ -248,7 +248,7 @@
     color: var(--muted);
   }
   .bank-view .bpage .vbtn {
-    min-height: 35px;
+    min-height: var(--ui-compact);
     padding: 0 11px;
     font-size: 13px;
   }
@@ -1111,6 +1111,12 @@
     gap: var(--vg);
     min-width: 0;
   }
+  .wgrid .ed, .wanswers {
+    min-width: 0;
+  }
+  .wgrid .ed>fieldset {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .wopt {
     flex-wrap: wrap;
     gap: 0;
@@ -1181,6 +1187,9 @@
     }
     .bbox {
       overflow: visible;
+    }
+    .btable button {
+      scroll-margin-block: 12px 84px;
     }
     .bpage {
       z-index: 2;

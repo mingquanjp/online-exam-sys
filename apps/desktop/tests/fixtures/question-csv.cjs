@@ -70,7 +70,18 @@ async function checkCsvImport({ window, bridge, relay, clickBank, select, fill, 
   await clickBank('Chỉ xem câu lỗi');
   assert.equal(await window.webContents.executeJavaScript('document.querySelectorAll(".csv-table details").length'), 1);
   await checkResponsive(window, 'csv-errors', ['.csv-table summary', '.csv-config select', '.csv-submit button']);
-  await upload('', 'sai.csv', [0xff, 0xfe, 0x61]);
+  for (const width of [760, 800, 840, 841]) {
+    window.setContentSize(width, 768);
+    const aligned = await window.webContents.executeJavaScript(`(async () => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const status = document.querySelector('.cquestion summary .cinline').getBoundingClientRect();
+      const arrow = document.querySelector('.cquestion summary > svg').getBoundingClientRect();
+      return status.width >= 70 && arrow.left >= status.right && Math.abs(arrow.top - status.top) < 10;
+    })()`);
+    assert.ok(aligned, 'Nhãn lỗi CSV cùng hàng với mũi tên tại ' + width);
+  }
+  window.setContentSize(1120, 760);
+  await upload('', 'sai.csv' , [0xff, 0xfe, 0x61]);
   await waitFor(() => has('Không đọc được file UTF-8'));
   await upload(header, 'sai.xlsx');
   await waitFor(() => has('Chọn file .csv UTF-8'));
@@ -150,8 +161,30 @@ async function checkCsvImport({ window, bridge, relay, clickBank, select, fill, 
   assert.equal(readQuestions(notSavedTopic).length, 0);
   assert.equal(await has('Tiếp tục nhập 7 câu'), false, 'receipt not found cannot permit a new operation ID');
   assert.equal(bridge.getPendingOperations().items.filter((item) => item.type === 'admin.question.create').length, 1);
-  await clickBank('Đăng xuất');
+  // Chỉ chấp nhận thao tác từ sidebar thực, không gọi click() lên nút ẩn trong AccountShell.
+  await checkResponsive(window, 'csv-no-receipt', ['#examdesk .side-action', '.csv-progress button']);
+  const point = await window.webContents.executeJavaScript(`(() => {
+    const button = document.querySelector('#examdesk .side-action');
+    const rect = button.getBoundingClientRect();
+    const x = Math.floor(rect.left + rect.width / 2);
+    const y = Math.floor(rect.top + rect.height / 2);
+    if (button.disabled || !rect.width || !rect.height || !button.contains(document.elementFromPoint(x, y))) {
+      return null;
+    }
+    return { x, y };
+  })()`);
+  assert.ok(point, 'Đăng xuất trên sidebar phải nhận được thao tác chuột');
+  for (const type of ['mouseDown', 'mouseUp']) {
+    window.webContents.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 });
+  }
   await waitFor(() => window.webContents.executeJavaScript('document.querySelector("dialog")?.open === true'));
+  assert.ok(await has('1 câu chưa xác nhận, 6 câu chưa gửi'));
+  await clickBank('Ở lại');
+  assert.equal(readQuestions(notSavedTopic).length, 0);
+  assert.ok(await has('Kiểm tra biên nhận câu đang chờ'));
+  for (const type of ['mouseDown', 'mouseUp']) {
+    window.webContents.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 });
+  }
   await clickBank('Xác nhận đăng xuất');
   await waitFor(() => has('Máy chủ đã xác nhận thu hồi phiên'));
   await clickBank('Kết nối lại');

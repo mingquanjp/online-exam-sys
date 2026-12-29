@@ -184,6 +184,8 @@ export function PracticeForm({ catalog, busy, submit, back, message }: PracticeP
           if (!locked) void submit({ topic_id: topic || null, easy_count: counts[0], medium_count: counts[1],
             hard_count: counts[2], duration_seconds: seconds });
         }}>
+          <span className="pcompact">{invalid ? 'Kiểm tra số câu' : total + ' câu'} · {Math.floor(seconds / 60)} phút
+            {seconds % 60 ? ' ' + seconds % 60 + ' giây' : ''}</span>
           <button type="submit" className="vbtn navy" disabled={locked}><Icon name="play"/>
             {busy ? 'Đang xác nhận…' : 'Bắt đầu luyện tập'}</button>
           <small>Xem kết quả ngay sau khi nộp bài.</small>

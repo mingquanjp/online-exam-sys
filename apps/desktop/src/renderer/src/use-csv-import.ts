@@ -219,7 +219,7 @@ export function useCsvImport(api: DesktopAPI, status: ClientStatus | null) {
         publish({ ...batch, next, phase, operationId: null,
           message: 'Máy chủ xác nhận đã lưu câu đang chờ. Chỉ tiếp tục các câu chưa gửi.' });
       } else {
-        publish({ ...batch, operationId, message: 'Chưa xác nhận được kết quả. Kết nối lại rồi kiểm tra biên nhận; không nhập lại file.' });
+        publish({ ...batch, operationId, message: 'Chưa xác nhận được kết quả. Hãy kiểm tra lại biên nhận sau hoặc đăng xuất. Không nhập lại tệp khi chưa kiểm tra ngân hàng.' });
       }
     } catch {
       if (version === generation.current) {

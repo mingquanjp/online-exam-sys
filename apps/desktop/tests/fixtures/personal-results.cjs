@@ -200,6 +200,33 @@ async function checkPersonalResults({ member, click, waitFor, checkResponsive })
       await back();
     }
     console.log('PASS V13: all positions, states, long prompts, 7/30/100 questions and bounded requests.');
+    for (const wrongCount of [0, 1]) {
+      setFixture(7);
+      fixture.graded = fixture.graded.map((row, index) => {
+        const correct = row.correct_option ?? row.selected_option;
+        if (wrongCount === 1 && index === 1) {
+          return { position: row.position, is_correct: false, correct_option: correct,
+            selected_option: ['A', 'B', 'C', 'D'].find(choice => choice !== correct) };
+        }
+        return { position: row.position, selected_option: correct, is_correct: true };
+      });
+      fixture.result.score = { correct_count: 7 - wrongCount, total_count: 7,
+        score_text: ((7 - wrongCount) / 7 * 10).toFixed(2) };
+      await openResult();
+      await expectQuestion(1, 7);
+      assert.equal(await js('document.querySelectorAll(".rmap .sendArea button").length'), wrongCount);
+      if (wrongCount === 1) {
+        await click(member, 'Xem câu sai tiếp theo', '.rmap');
+        await expectQuestion(2, 7);
+        assert.equal(await js('document.querySelectorAll(".rmap .sendArea button").length'), 0,
+          'the only wrong question must not offer a jump back to itself');
+        await jump(1);
+        await expectQuestion(1, 7);
+        assert.equal(await js('document.querySelectorAll(".rmap .sendArea button").length'), 1);
+      }
+      await back();
+    }
+    console.log('PASS wrong-question shortcut: no wrong answers, one wrong answer and no self-loop');
     setFixture(7);
     shortPages = true;
     for (const failure of ['failure', 'mismatch', 'empty', 'partial', 'cursor', 'attempt']) {

@@ -200,8 +200,8 @@
   border: 1px solid #cfdbea;
   background: white;
   color: var(--sub);
-  border-radius: 10px;
-  min-height: 43px;
+  border-radius: var(--ui-radius);
+  min-height: var(--ui-control);
   padding: 0 17px;
   font-size: 14px;
   font-weight: 600;

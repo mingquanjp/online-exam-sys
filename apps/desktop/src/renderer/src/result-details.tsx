@@ -160,7 +160,7 @@ export function ResultDetails({ result }: { result: PublishedResult }) {
   const q = questions.find(question => question.position === index + 1);
   const blank = items.filter(i => i.selected_option === null).length;
   const wrong = items.filter(i => questionState(i) === 'bad');
-  const nextWrong = wrong.find(i => i.position > index + 1) ?? wrong[0];
+  const nextWrong = wrong.find(i => i.position > index + 1) ?? wrong.find(i => i.position !== index + 1);
   let answer = item?.correct_option;
   if (item?.is_correct) {
     answer = item.selected_option ?? undefined;
@@ -228,12 +228,12 @@ export function ResultDetails({ result }: { result: PublishedResult }) {
         </div>
       </div>
       <div className="rmeta"><b>{resultReasons[result.finalize_reason]}</b><span>{resultDates.format(result.finalized_at)}</span></div>
+      {nextWrong && <div className="sendArea"><button className="vbtn navy" onClick={() => go(nextWrong.position - 1)}>
+        Xem câu sai tiếp theo<Icon name="next"/></button></div>}
       <h2>Danh sách câu hỏi</h2>
       <div className="tiles12" ref={tiles}>{items.map((row, i) =>
         <button key={row.position} className={questionState(row)} aria-current={index === i ? 'step' : undefined}
           aria-label={'Câu ' + row.position + ' · ' + labels[questionState(row)]} onClick={() => go(i)}>{row.position}</button>)}</div>
-      {nextWrong && <div className="sendArea"><button className="vbtn navy" onClick={() => go(nextWrong.position - 1)}>
-        Xem câu sai tiếp theo<Icon name="next"/></button></div>}
     </aside>
   </div>;
 }

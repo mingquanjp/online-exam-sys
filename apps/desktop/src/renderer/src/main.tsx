@@ -6,6 +6,7 @@ import type { ClientStatus, CurrentState, RoomConfig } from '../../shared/deskto
 import { AccountShell, type AccountSection } from './account-shell';
 import { AuthForm, authError } from './auth-form';
 import { Exam } from './exam';
+import type { BankDraft } from './bank-editor';
 import { QuestionBank } from './question-bank';
 import { useCsvImport, type CsvImportController } from './use-csv-import';
 import { ResultsHistory } from './results';
@@ -38,8 +39,8 @@ function connectionText(status: ClientStatus | null): string {
  * @param props Nội dung theo vai trò và callback hủy/xác nhận đăng xuất hiện có.
  * @returns Hộp thoại xác nhận đăng xuất.
  */
-function LogoutDialog({ onCancel, onConfirm, description = 'Bài đã lưu vẫn được giữ trên máy chủ. Đăng xuất không tự nộp bài hoặc rời phòng.' }: {
-  onCancel: () => void; onConfirm: () => void; description?: string;
+function LogoutDialog({ onCancel, onConfirm, discard = false, description = 'Bài đã lưu vẫn được giữ trên máy chủ. Đăng xuất không tự nộp bài hoặc rời phòng.' }: {
+  onCancel: () => void; onConfirm: () => void; discard?: boolean; description?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -48,14 +49,36 @@ function LogoutDialog({ onCancel, onConfirm, description = 'Bài đã lưu vẫn
       dialog.current?.close();
     };
   }, []);
-  return <dialog ref={dialog} onCancel={onCancel} aria-labelledby="logout-title" aria-describedby="logout-description">
+  return <dialog className="logout-dialog" ref={dialog} onCancel={onCancel} aria-labelledby="logout-title" aria-describedby="logout-description">
     <h2 id="logout-title">Đăng xuất?</h2>
     <p id="logout-description">{description}</p>
     <div className="dialog-actions">
       <button className="secondary" autoFocus onClick={onCancel}>Ở lại</button>
-      <button className="primary" onClick={onConfirm}>Xác nhận đăng xuất</button>
+      <button className={discard ? 'primary danger' : 'primary'} onClick={onConfirm}>
+        {discard ? 'Bỏ nháp và đăng xuất' : 'Xác nhận đăng xuất'}
+      </button>
     </div>
   </dialog>;
+}
+
+/**
+ * @brief Nêu rõ nháp và tiến độ CSV cục bộ bị bỏ khi người dùng kết thúc phiên.
+ * @param draft Bản nháp trong RAM của cùng phiên quản trị, không gửi lên máy chủ.
+ * @param csv Trạng thái nhập và đối soát do controller hiện có sở hữu.
+ * @return Cảnh báo tương ứng; undefined để dùng thông báo đăng xuất mặc định.
+ */
+function exitWarning(draft: BankDraft | null, csv: CsvImportController): string | undefined {
+  if (draft) {
+    return 'Bản nháp ' + (draft.editor.kind === 'topic' ? 'chủ đề' : 'câu hỏi') +
+      ' chưa lưu sẽ bị mất khi đăng xuất. Chọn Ở lại để tiếp tục soạn.';
+  }
+  const batch = csv.state;
+  if (batch?.phase === 'unknown' || batch?.phase === 'paused' || batch?.phase === 'running') {
+    const uncertain = Number(batch.phase !== 'paused' && batch.next < batch.rows.length);
+    return 'Đã lưu ' + batch.next + ' câu, ' + uncertain + ' câu chưa xác nhận, ' +
+      (batch.rows.length - batch.next - uncertain) + ' câu chưa gửi. Đăng xuất sẽ bỏ tiến độ trên máy. Kiểm tra ngân hàng trước khi nhập lại.';
+  }
+  return undefined;
 }
 
 /**
@@ -63,16 +86,16 @@ function LogoutDialog({ onCancel, onConfirm, description = 'Bài đã lưu vẫn
  * @param props Phiên đã xác thực và callback logout hiện có.
  * @returns Workspace ngân hàng hoặc trạng thái kết nối theo phiên ADMIN.
  */
-function AdminAccount({ status, onLogout, csvImport }: { status: ClientStatus; onLogout(): void; csvImport: CsvImportController }) {
+function AdminAccount({ status, onLogout, csvImport, draft }: { draft: { current: BankDraft | null }; status: ClientStatus; onLogout(): void; csvImport: CsvImportController }) {
   const [confirm, setConfirm] = useState(false);
   const connected = status.transport === 'CONNECTED';
   return <AccountShell user={status.user} connected={connected} connection={connectionText(status)} active="bank"
     disabled={{ rooms: true, practice: true, history: true, bank: true }} logoutDisabled={false}
     onSelect={() => {}} onLogout={() => setConfirm(true)}>
-    {connected && <QuestionBank api={window.desktop} csvImport={csvImport} />}
+    {connected && <QuestionBank draft={draft} api={window.desktop} csvImport={csvImport} />}
     {!connected && <p className="notice" role="status">{connectionText(status)}</p>}
-    {confirm && <LogoutDialog onCancel={() => setConfirm(false)} onConfirm={onLogout}
-      description="Bạn có thể đăng nhập lại để tiếp tục quản lý ngân hàng câu hỏi." />}
+    {confirm && <LogoutDialog discard={Boolean(draft.current)} onCancel={() => setConfirm(false)} onConfirm={onLogout}
+      description={exitWarning(draft.current, csvImport) ?? 'Bạn có thể đăng nhập lại để tiếp tục quản lý ngân hàng câu hỏi.'} />}
   </AccountShell>;
 }
 
@@ -319,6 +342,8 @@ function Account({ status, onLogout }: { status: ClientStatus; onLogout: () => v
 function App() {
   const [status, setStatus] = useState<ClientStatus | null>(null);
   const csvImport = useCsvImport(window.desktop, status);
+  const draft = useRef<BankDraft | null>(null);
+  const draftOwner = useRef<string | null>(null);
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [notice, setNotice] = useNotice();
@@ -342,6 +367,17 @@ function App() {
       const version = ++sequence;
       void api.getStatus().then((value) => {
         if (!disposed && version === sequence) {
+          // Chỉ nối lại bản nháp trong cùng phiên quản trị. Không lưu xuống đĩa.
+          if (value.auth === 'AUTHENTICATED' || value.auth === 'REAUTH_REQUIRED' || value.bridge === 'CLOSED') {
+            let owner: string | null = null;
+            if (value.auth === 'AUTHENTICATED' && value.user?.role === 'ADMIN') {
+              owner = value.server_instance_id + ':' + value.user.user_id;
+            }
+            if (owner === null || owner !== draftOwner.current) {
+              draft.current = null;
+            }
+            draftOwner.current = owner;
+          }
           setStatus(value);
           if (value.auth === 'AUTHENTICATED') {
             setConfirmLocalLogout(false);
@@ -368,6 +404,8 @@ function App() {
       return;
     }
     logoutInFlight.current = true;
+    draft.current = null;
+    draftOwner.current = null;
     csvImport.reset();
     setConfirmLocalLogout(false);
     setLoggingOut(true);
@@ -421,7 +459,7 @@ function App() {
   if (status?.auth === 'AUTHENTICATED' && status.user !== null) {
     const context = `${status.server_instance_id}:${status.user.user_id}`;
     if (status.user.role === 'ADMIN') {
-      return <AdminAccount key={context} csvImport={csvImport} status={status} onLogout={() => void logout()} />;
+      return <AdminAccount draft={draft} key={context} csvImport={csvImport} status={status} onLogout={() => void logout()} />;
     }
     return <Account key={context} status={status} onLogout={() => void logout()} />;
   }
@@ -472,7 +510,7 @@ function App() {
         </div>
         {canLogoutLocally &&
           <button className="secondary" onClick={() => setConfirmLocalLogout(true)}>Đăng xuất trên máy này</button>}
-        {confirmLocalLogout && <LogoutDialog onCancel={() => setConfirmLocalLogout(false)} onConfirm={() => void logout()} />}
+        {confirmLocalLogout && <LogoutDialog discard={Boolean(draft.current)} description={exitWarning(draft.current, csvImport)} onCancel={() => setConfirmLocalLogout(false)} onConfirm={() => void logout()} />}
       </section>
     </main>
   </div>;

@@ -168,8 +168,14 @@ export function ResultHistoryList({ onHome, onSelect, hidden }: { hidden: boolea
       <ul className="history-list">{items.map(item => {
         const exam = item.kind === 'EXAM';
         return <li key={item.attempt_id}>
-          <button aria-label={'Xem kết quả #' + item.attempt_id} id={'history-' + item.attempt_id} {...highlightProps(item.attempt_id)}
+          <button aria-label={'Xem kết quả #' + item.attempt_id} aria-labelledby={'history-info-' + item.attempt_id}
+            id={'history-' + item.attempt_id} {...highlightProps(item.attempt_id)}
             className={'hrow ' + (exam ? 'test' : 'train') + (highlight === item.attempt_id ? ' linked' : '')}>
+            <span hidden id={'history-info-' + item.attempt_id}>
+              Xem kết quả {exam ? 'phòng ' + item.room_id : 'luyện tập'}, {rowDate.format(item.finalized_at)}
+              {' ' + rowTime.format(item.finalized_at)}, {item.score.correct_count} trên {item.score.total_count} câu đúng,
+              {' ' + resultDecimals.format(Number(item.score.score_text))} điểm. {resultReasons[item.finalize_reason]}
+            </span>
             <span className="hkind"><i><Icon name={exam ? 'rooms' : 'pencil'}/></i>{exam ? 'Phòng #' + item.room_id : 'Luyện tập'}</span>
             <time dateTime={new Date(item.finalized_at).toISOString()}>{rowDate.format(item.finalized_at)}
               <small>{rowTime.format(item.finalized_at)}</small></time>

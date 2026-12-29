@@ -313,6 +313,29 @@ app.whenReady().then(async () => {
     step = 'room pagination';
     const { checkRoomPagination } = require('./fixtures/room-pagination.cjs');
     await checkRoomPagination({ host, member, click, fill, waitFor, checkResponsive });
+    step = 'room dialog preserves filtered card geometry';
+    const directoryWindow = member.window;
+    directoryWindow.setContentSize(1366, 768);
+    await directoryWindow.webContents.executeJavaScript(`document.querySelector('[data-filter=CANCELLED]').click()`);
+    await waitFor(() => directoryWindow.webContents.executeJavaScript(
+      'document.querySelector(".room-grid")?.getAttribute("aria-busy") === "false" && document.querySelectorAll(".room-card").length >= 3'));
+    const geometry = () => directoryWindow.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.room-card')).slice(0,3).map(card => {
+      const rect = card.getBoundingClientRect();
+      return {left:rect.left,width:rect.width};
+    })`);
+    const originalCards = await geometry();
+    for (let index = 0; index < 3; index++) {
+      await directoryWindow.webContents.executeJavaScript(`document.querySelectorAll('.room-card h2 button')[${index}].click()`);
+      await waitFor(() => directoryWindow.webContents.executeJavaScript('document.querySelector("#modal")?.open === true'));
+      const cards = await geometry();
+      for (let column = 0; column < cards.length; column++) {
+        assert.ok(Math.abs(cards[column].left - originalCards[column].left) <= 1 &&
+          Math.abs(cards[column].width - originalCards[column].width) <= 1, 'opening a dialog must not shrink or move room cards');
+      }
+      await click(member, 'Đóng hộp thoại', '#modal');
+      await waitFor(() => directoryWindow.webContents.executeJavaScript('document.querySelector("#modal") === null'));
+    }
+    console.log('PASS room dialogs: three filtered rooms keep card width and horizontal position');
     failed = false;
     return;
   }
@@ -797,7 +820,7 @@ app.whenReady().then(async () => {
   const examSize = host.window.getContentSize();
   host.window.setContentSize(760, 520);
   await host.window.webContents.executeJavaScript('new Promise(done => requestAnimationFrame(done))');
-  await click(host, 'Danh sách câu', '.qnav');
+  await click(host, 'Danh sách câu và nộp bài', '.qnav');
   assert.equal(await host.window.webContents.executeJavaScript(
     'document.activeElement.matches(".tiles12 [aria-current=step]")'), true);
   await waitFor(() => host.window.webContents.executeJavaScript(`(() => {

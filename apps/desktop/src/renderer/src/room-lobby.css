@@ -439,7 +439,7 @@
     flex-wrap: wrap;
   }
   .l-action .btn {
-    height: 44px;
+    height: var(--ui-control);
     flex: 1;
     padding: 0 14px;
     font-size: 14px;
@@ -551,6 +551,7 @@
     }
   }
   @media (max-width: 760px) {
+    .l-find { width: 180px; }
     .l-layout {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -775,3 +776,15 @@
   flex-wrap: wrap;
   gap: 10px;
 }
+
+/* Khi thiếu chiều cao, nhóm thao tác nằm ngay sau tên và đồng hồ. */
+#examdesk #lobby > .l-action {
+  margin: 0 0 14px;
+  justify-content: flex-end;
+}
+#examdesk #lobby > .l-action .btn {
+  flex: 0 1 auto;
+  min-width: 134px;
+}
+#examdesk #lobby > .l-action .primary { min-width: 178px; }
+#examdesk #lobby > .l-action .l-danger { margin-right: auto; }
